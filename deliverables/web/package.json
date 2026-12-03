@@ -1,0 +1,22 @@
+{
+  "name": "dowel-studio",
+  "version": "1.1.1",
+  "description": "销钉工坊：浏览器里给 3D 打印模型加销钉（纯前端，模型不上传）",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@comfyorg/fbx-exporter-three": "^1.0.2",
+    "esbuild": "^0.28.2",
+    "jszip": "^3.10.2",
+    "manifold-3d": "^3.5.5",
+    "puppeteer-core": "^26.0.0",
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.0"
+  },
+  "type": "module"
+}

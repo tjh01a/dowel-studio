@@ -1,0 +1,10 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
+const page = await browser.newPage();
+await page.setCacheEnabled(false);
+page.on('pageerror', e => console.log('PAGEERROR:', e.message));
+page.on('console', m => console.log('CONSOLE', m.type(), m.text().slice(0, 400)));
+await page.goto('http://127.0.0.1:8123/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await new Promise(r => setTimeout(r, 3000));
+console.log('HAS', await page.evaluate(() => ({ dowel: !!window.__dowel, err: window.__lastError || null })));
+await page.close(); await browser.disconnect();

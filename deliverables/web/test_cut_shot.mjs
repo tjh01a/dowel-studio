@@ -1,0 +1,26 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
+const page = await browser.newPage();
+await page.setViewport({ width: 1600, height: 1000 });
+await page.setCacheEnabled(false);
+page.on('pageerror', e => console.log('PAGEERROR', e.message.slice(0, 200)));
+await page.goto('http://127.0.0.1:8123/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.waitForFunction(() => window.__dowel);
+await (await page.$('#fileInput')).uploadFile('C:/Users/10104/Downloads/hZm-Vyft11gS4Csri1dbK.fbx');
+await page.waitForFunction(() => window.__dowel.state.parts.length >= 15, { timeout: 180000 });
+await page.evaluate(() => { window.__dowel.selectByName('part_11'); window.__dowel.selectByName('part_2', true); });
+await page.waitForFunction(() => window.__dowel.state.info, { timeout: 60000 });
+await page.click('#btnStep3');
+await new Promise(r => setTimeout(r, 400));
+await page.evaluate(() => { window.__dowel.setCut('plane'); window.__dowel.setCutParam('cutSize', 18); });
+await new Promise(r => setTimeout(r, 500));
+await page.screenshot({ path: 'shots/64_cut_plane_view.png' });
+await page.click('#btnStep4');
+await new Promise(r => setTimeout(r, 300));
+await page.evaluate(() => window.__dowel.generate());
+await page.waitForFunction(() => window.__dowel.state.history.length === 1, { timeout: 180000 });
+await new Promise(r => setTimeout(r, 800));
+await page.click('#btnExplode');   // 合拢
+await new Promise(r => setTimeout(r, 700));
+await page.screenshot({ path: 'shots/65_cut_assembled.png' });
+await page.close(); await browser.disconnect();

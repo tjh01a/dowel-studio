@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>销钉工坊 · 已拆件加销钉</title>
+<link rel="stylesheet" href="style.css" />
+<link rel="icon" href="data:," />
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <div class="logo">D</div>
+      <div class="brand-text"><b>销钉工坊</b><span>Dowel Studio</span></div>
+    </div>
+    <div id="fileInfo" class="file-info">拖入模型开始</div>
+    <div class="top-actions">
+      <button id="btnUndo" class="ghost" disabled>撤销</button>
+    </div>
+  </header>
+
+  <aside id="panel">
+    <nav id="stepper" class="stepper">
+      <button class="step on" data-step="1"><b>1</b><span>导入</span></button>
+      <button class="step" data-step="2" disabled><b>2</b><span>选关节</span></button>
+      <button class="step" data-step="3" disabled><b>3</b><span>布点</span></button>
+      <button class="step" data-step="4" disabled><b>4</b><span>加销钉</span></button>
+    </nav>
+
+    <section class="card step-card" data-for="1">
+      <div class="card-head"><h3>① 导入模型</h3><span class="badge">第 1 步</span></div>
+      <div class="drop" id="dropCard">
+        <input type="file" id="fileInput" multiple accept=".stl,.obj,.3mf,.glb,.gltf,.fbx" hidden />
+        <div class="drop-title">把模型拖进来</div>
+        <div class="drop-sub">STL / 3MF / OBJ / GLB / FBX，可多选</div>
+        <button id="btnPick" class="primary wide">选择文件</button>
+        <div class="hint">全部在本地浏览器里计算，模型不会上传。</div>
+      </div>
+    </section>
+
+    <section class="card step-card hidden" data-for="2">
+      <div class="card-head"><h3>② 选择相连的两个关节</h3><span id="partCount" class="badge">0</span></div>
+      <div class="legend">
+        <span><i class="dot a"></i>先点 A（挖孔件）</span>
+        <span><i class="dot b"></i>Shift 点 B（配合件）</span>
+      </div>
+      <div id="partList" class="part-list">
+        <div class="empty">还没有零件</div>
+      </div>
+      <div id="interfaceInfo" class="fit-note">在 3D 视图里点一个零件，再 Shift 点与它相连的那个。</div>
+      <button id="btnAnalyze" class="ghost wide">重新检测接口</button>
+      <button id="btnStep3" class="primary wide" disabled>下一步：选择布点位置 →</button>
+
+      <div class="divider"><span>或者：把一整块切开</span></div>
+      <button id="btnSplitStart" class="ghost wide">整件切割（切开一个零件）</button>
+
+      <div id="splitPanel" class="hidden">
+        <div class="segmented three" id="gizmoMode">
+          <button data-mode="translate" class="on">移动</button>
+          <button data-mode="rotate">旋转</button>
+          <button data-mode="scale">缩放</button>
+        </div>
+        <div id="splitInfo" class="fit-note"></div>
+
+        <div class="field">
+          <label>沿法线位置 <em id="splitPosVal">0.0 mm</em></label>
+          <input type="range" id="splitPos" min="-60" max="60" step="0.2" value="0" />
+        </div>
+        <div class="field two">
+          <div>
+            <label>旋转 <em id="splitRotVal">0°</em></label>
+            <input type="range" id="splitRot" min="-90" max="90" step="1" value="0" />
+          </div>
+          <div>
+            <label>大小 <em id="splitSizeVal">0 mm</em></label>
+            <input type="range" id="splitSize" min="4" max="120" step="1" value="20" />
+          </div>
+        </div>
+
+        <button id="btnLasso" class="ghost wide">圈选：在模型上画一圈定切面</button>
+        <div class="row2">
+          <button id="btnSplitFlip" class="ghost">翻转切面</button>
+          <button id="btnSplitOk" class="primary">确认切割</button>
+        </div>
+        <button id="btnSplitCancel" class="ghost wide" style="margin-top:8px">取消</button>
+      </div>
+    </section>
+
+    <section class="card step-card hidden" data-for="3">
+      <div class="card-head"><h3>③ 选择位置布点</h3><span class="badge">第 3 步</span></div>
+
+      <div class="field">
+        <label>类型</label>
+        <div class="segmented two" id="typeGroup">
+          <button data-type="plug">插销</button>
+          <button data-type="dowel" class="on">销钉</button>
+        </div>
+      </div>
+
+      <div class="field two">
+        <div>
+          <label>样式</label>
+          <select id="style">
+            <option value="prism">棱柱</option>
+            <option value="frustum">锥台</option>
+          </select>
+        </div>
+        <div>
+          <label>形状</label>
+          <select id="shape">
+            <option value="circle">圆</option>
+            <option value="square">方</option>
+            <option value="hex">六边</option>
+            <option value="triangle">三角</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>单侧深度 <em>mm</em></label>
+        <div class="dual">
+          <input type="number" id="depth" value="4" min="0.5" max="40" step="0.1" />
+          <input type="number" id="depthTol" value="0.10" min="0" max="1" step="0.01" class="tol" />
+          <span class="unit">深度公差</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>销钉直径 <em>mm</em></label>
+        <div class="dual">
+          <input type="number" id="size" value="2.0" min="0.8" max="30" step="0.1" />
+          <input type="number" id="sizeTol" value="0.20" min="0" max="1" step="0.01" class="tol" />
+          <span class="unit">配合间隙</span>
+        </div>
+      </div>
+
+      <div id="fitNote" class="fit-note"></div>
+
+      <div class="field">
+        <label>布点方式</label>
+        <div class="segmented two" id="placeGroup">
+          <button data-place="auto" class="on">自动（接触面中心）</button>
+          <button data-place="manual">手动放置</button>
+        </div>
+      </div>
+
+      <label class="check"><input type="checkbox" id="isolateBox" checked /> 只看 A+B</label>
+
+      <div id="manualBar" class="manual-bar hidden">
+        <span>在接口上点击放置 · 已放 <b id="manualCount">0</b> 根 · 右键删</span>
+        <button id="btnClearManual" class="mini">清空</button>
+      </div>
+
+      <div class="field">
+        <label>切面</label>
+        <div class="segmented two" id="cutGroup">
+          <button data-cut="none" class="on">保留原形</button>
+          <button data-cut="plane">平面切割</button>
+        </div>
+      </div>
+
+      <div id="cutPanel" class="hidden">
+        <div class="field">
+          <label>切面大小 <em id="cutSizeVal">16 mm</em></label>
+          <input type="range" id="cutSize" min="6" max="60" step="1" value="16" />
+        </div>
+        <div class="field two">
+          <div>
+            <label>左右倾斜 <em id="cutTiltUVal">0°</em></label>
+            <input type="range" id="cutTiltU" min="-35" max="35" step="1" value="0" />
+          </div>
+          <div>
+            <label>上下倾斜 <em id="cutTiltVVal">0°</em></label>
+            <input type="range" id="cutTiltV" min="-35" max="35" step="1" value="0" />
+          </div>
+        </div>
+        <div class="field">
+          <label>前后位置 <em id="cutOffsetVal">0.0 mm</em></label>
+          <input type="range" id="cutOffset" min="-5" max="5" step="0.1" value="0" />
+        </div>
+        <div class="note" style="margin-top:0">蓝框是切面：两边都会被切成平面，再打销钉孔。切面调大＝切得更平，调小＝只切接口这一块。</div>
+      </div>
+
+      <div class="field">
+        <label class="check"><input type="checkbox" id="clearFit" checked /> 消除互嵌（切面能真正对插）</label>
+        <div class="dual" style="margin-top:6px">
+          <input type="number" id="clearance" value="0.20" min="0" max="1" step="0.01" />
+          <select id="carveSide">
+            <option value="B">刻 B（推荐）</option>
+            <option value="A">刻 A</option>
+          </select>
+          <span class="unit">配合间隙 mm</span>
+        </div>
+      </div>
+
+      <div class="note" id="paramNote">销钉 Ø2.0 + 间隙 0.2 → 两件各开 Ø2.2 盲孔，另生成独立销钉。</div>
+
+      <div class="row2">
+        <button id="btnSavePlan" class="ghost">保存布点</button>
+        <button id="btnStep4" class="primary">下一步：加销钉 →</button>
+      </div>
+    </section>
+
+    <section class="card step-card hidden" data-for="4">
+      <div class="card-head"><h3>④ 在布点位置加销钉</h3><span class="badge">第 4 步</span></div>
+      <div class="note" style="margin-top:0">按第 3 步定好的位置做布尔：两件各挖盲孔，并生成独立销钉。</div>
+      <button id="btnGenerate" class="primary wide big">一键加销钉</button>
+
+      <section class="result hidden" id="resultCard">
+        <div class="card-head"><h3>结果</h3><span id="resultBadge" class="badge ok">完成</span></div>
+        <div id="resultBody" class="result-body"></div>
+      </section>
+
+      <button id="btnNextJoint" class="ghost wide hidden">继续下一个关节 →</button>
+    </section>
+
+    <section class="card hidden" id="historyCard">
+      <div class="card-head"><h3>已加销钉</h3><span id="historyCount" class="badge">0 组</span></div>
+      <div id="historyList" class="history-list"></div>
+    </section>
+
+    <section class="card hidden" id="exportCard">
+      <div class="card-head"><h3>导出</h3><span class="badge">第 4 步之后</span></div>
+      <div class="field" style="margin:0 0 8px">
+        <label>导出范围</label>
+        <select id="exportScope">
+          <option value="all">全部零件（完整模型）</option>
+          <option value="changed">仅修改的零件 + 销钉</option>
+        </select>
+      </div>
+      <div class="row2">
+        <button id="btnExportFbx" class="primary" disabled>导出 FBX</button>
+        <button id="btnExport3mf" class="primary" disabled>导出 3MF</button>
+      </div>
+      <div class="row2" style="margin-top:8px">
+        <button id="btnExport" class="ghost" disabled>导出 ZIP（STL）</button>
+      </div>
+      <div class="note" style="border:0;padding:6px 0 0;margin:0">3MF 保留颜色，可直接拖回 Bambu / Orca；FBX 一个文件零件分开原位；ZIP 是逐件 STL。</div>
+    </section>
+  </aside>
+
+  <main id="viewport">
+    <canvas id="c"></canvas>
+    <canvas id="lasso"></canvas>
+    <div id="hud" class="hud">
+      <span class="hud-step on"><b>1</b> 导入模型</span>
+      <span class="hud-step"><b>2</b> 左键选 A · 右键选 B</span>
+      <span class="hud-step"><b>3</b> 布点</span>
+      <span class="hud-step"><b>4</b> 加销钉</span>
+    </div>
+    <div id="selectionHud" class="selection-hud hidden"></div>
+    <div id="toast" class="toast hidden"></div>
+    <div id="loading" class="loading hidden">
+      <div class="spinner"></div><span id="loadingText">处理中…</span>
+    </div>
+    <div id="dropOverlay" class="drop-overlay hidden"><div>松开导入模型</div></div>
+    <div id="viewTools" class="view-tools hidden">
+      <button id="btnExplode">分离查看</button>
+      <button id="btnXray" class="on">透视</button>
+      <button id="btnSection">剖面</button>
+      <button id="btnIsolate">只看 A+B</button>
+    </div>
+    <div id="stats" class="stats"></div>
+  </main>
+</div>
+<script type="module" src="bundle.js?v=111"></script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+# ---- 依赖 ----
+**/node_modules/
+
+# ---- 本地工具产生的浏览器配置 / 调试缓存 ----
+deliverables/web/.pptr/
+deliverables/web/.edgeprof*/
+deliverables/dowel/addon/test_out*/
+
+# ---- 构建与测试的临时产物 ----
+deliverables/web/downloads/
+deliverables/web/fbxtest/
+deliverables/web/shots/
+deliverables/dowel/out_*/
+**/__pycache__/
+**/*.pyc
+**/*.log
+
+# ---- 大体积模型与压缩包（原始模型、逐版交付 zip 不入库）----
+deliverables/**/*.fbx
+deliverables/**/*.obj
+deliverables/**/*.3mf
+deliverables/**/*.zip
+deliverables/**/*.stl
+# 测试夹具保留，保证几何测试可复现
+!deliverables/web/testdata/*.stl
+!deliverables/web/testdata/*.3mf
+
+# ---- 发布产物（由 release/ 本地生成，只上传到 GitHub Release）----
+release/
+
+# ---- WorkBuddy 本地状态（应用注册、会话缓存、记忆目录）----
+.workbuddy/
+.workbuddy-ai/
+.wbapp_*.genie
+
+# ---- 系统 / 编辑器 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

@@ -1,0 +1,15 @@
+import fs from 'fs';
+import { parse3MF } from './src/threemf.js';
+import { build3MF } from './src/export3mf.js';
+const buf = fs.readFileSync('C:/Users/10104/Desktop/多色吸血魔兽.3mf');
+const res = await parse3MF(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), () => {});
+const t0 = Date.now();
+const { blob, triangles, objects } = await build3MF(res.parts, res.palette, () => {});
+const arr = new Uint8Array(await blob.arrayBuffer());
+fs.writeFileSync('downloads/full_out.3mf', arr);
+console.log('零件', objects, '三角', triangles, '耗时', Date.now()-t0, 'ms', '大小', (arr.length/1048576).toFixed(1), 'MB');
+const back = await parse3MF(arr.buffer, () => {});
+console.log('回读', back.parts.length, '零件, 色板', back.palette);
+const p0 = back.parts[0];
+const c = p0.geometry.attributes.color.array;
+console.log('回读首色', [c[0],c[1],c[2]].map(v=>Math.round(v*255)).join(','));
