@@ -204,7 +204,7 @@ check('不接触时第 3 步禁用', bad.btn3 === true);
 check('不接触有提示', /没有接触面|缝隙/.test(bad.hud), bad.hud.slice(0, 60));
 
 // ---------- 12. 重新载入模型后状态复位 ----------
-await (await page.$('#fileInput')).uploadFile('C:/Users/10104/WorkBuddy AI/2026-12-02-13-57-52/deliverables/web/testdata/part_11.stl', 'C:/Users/10104/WorkBuddy AI/2026-12-02-13-57-52/deliverables/web/testdata/part_2.stl');
+await (await page.$('#fileInput')).uploadFile('testdata/part_11.stl', 'testdata/part_2.stl');
 await page.waitForFunction(() => window.__dowel.state.parts.length === 2, { timeout: 120000 });
 await sleep(700);
 const rel = await ev(() => ({

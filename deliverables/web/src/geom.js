@@ -172,7 +172,13 @@ function hitsFrom(bvh, origin, dir) {
   const ray = new THREE.Ray(origin.clone(), dir.clone().normalize());
   const hits = bvh.raycast(ray, THREE.DoubleSide, 0, FAR * 2) || [];
   hits.sort((a, b) => a.distance - b.distance);
-  return hits;
+  // 射线打在三角剖分的公共边/顶点上会返回两个同距离命中，
+  // 不去重的话 tA/tB 会算出 0，被误判成“太薄”
+  const out = [];
+  for (const h of hits) {
+    if (!out.length || h.distance - out[out.length - 1].distance > 1e-3) out.push(h);
+  }
+  return out;
 }
 
 /* 沿销钉轴线探测两件的真实表面。
@@ -307,14 +313,35 @@ function geoToManifold(geometry) {
    输出改为非索引几何，避免相邻面颜色互相污染。 */
 export function transferColors(geo, srcMesh) {
   const src = srcMesh && srcMesh.geometry;
-  if (!src || !src.attributes.color || !src.attributes.position) return geo;
+  if (!src || !src.attributes.position) return geo;
+  const srcMask = src.userData && src.userData.faceMaskId;
+  if (!src.attributes.color && !srcMask) return geo;
+  if (!geo.index) return geo;
   const bvh = bvhOf(srcMesh);
   const idx = geo.index.array, pos = geo.attributes.position.array;
   const tri = idx.length / 3;
   const outPos = new Float32Array(tri * 9);
   const outCol = new Float32Array(tri * 9);
-  const sp = src.attributes.position.array;
-  const sc = src.attributes.color.array;
+  const outMask = srcMask ? new Uint32Array(tri) : null;
+  const srcTable = (src.userData.maskTable || ['']).slice();
+  const table = srcMask ? srcTable : null;
+  const tableMap = table ? new Map(table.map((s, i) => [s, i])) : null;
+  const internMask = (str) => {
+    if (!table) return 0;
+    let id = tableMap.get(str);
+    if (id === undefined) { id = table.length; table.push(str); tableMap.set(str, id); }
+    return id;
+  };
+  // 新生成的面（孔壁/切面）不复制长掩码（那是三角形内的细分编码），
+  // 只保留它所属的耗材号，避免语义错位
+  const flatten = (str) => {
+    for (let i = str.length - 1; i >= 0; i--) {
+      const v = parseInt(str[i], 16);
+      if (v) return (v & -v).toString(16).toUpperCase();
+    }
+    return '';
+  };
+  const sc = src.attributes.color ? src.attributes.color.array : null;
   const sIdx = src.index ? src.index.array : null;
   const c = new THREE.Vector3(), hitP = new THREE.Vector3();
 
@@ -325,12 +352,19 @@ export function transferColors(geo, srcMesh) {
     let r = 0.72, g = 0.72, bl = 0.72;
     if (hit && hit.faceIndex != null) {
       const f = hit.faceIndex;
-      let i0, i1, i2;
-      if (sIdx) { i0 = sIdx[f * 3]; i1 = sIdx[f * 3 + 1]; i2 = sIdx[f * 3 + 2]; }
-      else { i0 = f * 3; i1 = f * 3 + 1; i2 = f * 3 + 2; }
-      r = (sc[i0 * 3] + sc[i1 * 3] + sc[i2 * 3]) / 3;
-      g = (sc[i0 * 3 + 1] + sc[i1 * 3 + 1] + sc[i2 * 3 + 1]) / 3;
-      bl = (sc[i0 * 3 + 2] + sc[i1 * 3 + 2] + sc[i2 * 3 + 2]) / 3;
+      if (outMask) {
+        let s = srcTable[srcMask[f]] || '';
+        if (hit.distance > 0.02) s = flatten(s);
+        outMask[i] = internMask(s);
+      }
+      if (sc) {
+        let i0, i1, i2;
+        if (sIdx) { i0 = sIdx[f * 3]; i1 = sIdx[f * 3 + 1]; i2 = sIdx[f * 3 + 2]; }
+        else { i0 = f * 3; i1 = f * 3 + 1; i2 = f * 3 + 2; }
+        r = (sc[i0 * 3] + sc[i1 * 3] + sc[i2 * 3]) / 3;
+        g = (sc[i0 * 3 + 1] + sc[i1 * 3 + 1] + sc[i2 * 3 + 1]) / 3;
+        bl = (sc[i0 * 3 + 2] + sc[i1 * 3 + 2] + sc[i2 * 3 + 2]) / 3;
+      }
     }
     for (let k = 0; k < 3; k++) {
       const o = i * 9 + k * 3;
@@ -342,6 +376,11 @@ export function transferColors(geo, srcMesh) {
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
   out.setAttribute('color', new THREE.BufferAttribute(outCol, 3));
+  if (outMask) {
+    out.userData.faceMaskId = outMask;
+    out.userData.maskTable = table;
+  }
+  if (src.userData.baseExtruder) out.userData.baseExtruder = src.userData.baseExtruder;
   const seq = new Uint32Array(tri * 3);
   for (let i = 0; i < seq.length; i++) seq[i] = i;
   out.setIndex(new THREE.BufferAttribute(seq, 1));
@@ -382,14 +421,18 @@ function cylinder(radius, height, segments, base, axis, angle = 0) {
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize());
   if (angle) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), angle));
   const m = new THREE.Matrix4().compose(base, q, new THREE.Vector3(1, 1, 1));
-  return c.transform(m.elements);
+  const out = c.transform(m.elements);
+  c.delete();
+  return out;
 }
 
 function frustum(rLow, rHigh, height, segments, base, axis) {
   const c = wasm.Manifold.cylinder(height, rLow, rHigh, segments, false);
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize());
   const m = new THREE.Matrix4().compose(base, q, new THREE.Vector3(1, 1, 1));
-  return c.transform(m.elements);
+  const out = c.transform(m.elements);
+  c.delete();
+  return out;
 }
 
 /* ---------------------------------------------------------------- 切面 */
@@ -410,7 +453,9 @@ function planeCutter(center, u, v, n, d, size, keepAbove, depth) {
   const D = Math.max(depth, W * 3);
   const basis = new THREE.Matrix4().makeBasis(u, v, n);
   basis.setPosition(center);
-  const box = wasm.Manifold.cube([W, W, D], true).transform(basis.elements);
+  const cube = wasm.Manifold.cube([W, W, D], true);
+  const box = cube.transform(basis.elements);
+  cube.delete();
   const cut = keepAbove
     ? box.trimByPlane([n.x, n.y, n.z], d)
     : box.trimByPlane([-n.x, -n.y, -n.z], -d);
@@ -471,8 +516,9 @@ const EXPAND_DIRS = (() => {
 })();
 
 /* 间隙工具：以接触中心为心放大 (1 + c/R)，再沿法线平移 c。
+   dir=+1 用于刻 B（工具是 A，朝 +n 推向 B）；dir=-1 用于刻 A（工具是 B，朝 -n 推向 A）。
    对近似平面的接口，等效于把工具表面整体外推 c；只需两次变换，毫秒级。 */
-export function clearanceTool(man, n, center, c, R) {
+export function clearanceTool(man, n, center, c, R, dir = 1) {
   const k = 1 + c / Math.max(R, 0.5);
   const p = [center.x, center.y, center.z];
   let out = man.translate([-p[0], -p[1], -p[2]]);
@@ -480,7 +526,7 @@ export function clearanceTool(man, n, center, c, R) {
   out.delete(); out = sc;
   const back = out.translate(p);
   out.delete(); out = back;
-  const moved = out.translate([n.x * c, n.y * c, n.z * c]);
+  const moved = out.translate([n.x * c * dir, n.y * c * dir, n.z * c * dir]);
   out.delete();
   return moved;
 }
@@ -491,11 +537,85 @@ export function measureOverlap(meshA, meshB) {
   try {
     A = geoToManifold(meshA.geometry);
     B = geoToManifold(meshB.geometry);
-  } catch (e) { return null; }
+  } catch (e) {
+    if (A) A.delete();
+    if (B) B.delete();
+    return null;
+  }
   const inter = A.intersect(B);
+  if (String(inter.status()) !== 'NoError') {
+    inter.delete(); A.delete(); B.delete();
+    return null;
+  }
   const v = inter.volume();
   inter.delete(); A.delete(); B.delete();
   return v;
+}
+
+/* ---------------------------------------------------------------- 切削预览 */
+/* 返回即将被切掉的体积（只用于显示，不改零件）：
+   - 消除互嵌：被刻那一件与"外扩后的另一件"的交集
+   - 平面切割：A 被切掉的 +n 侧、B 被切掉的 -n 侧 */
+export function previewCarve(meshA, meshB, info, params) {
+  const n = cutNormal(info, params);
+  let A, B;
+  try {
+    A = geoToManifold(meshA.geometry);
+    B = geoToManifold(meshB.geometry);
+  } catch (e) {
+    return { items: [], error: e.message };
+  }
+  const items = [];
+  const push = (man, kind) => {
+    if (!man) return;
+    try {
+      if (String(man.status()) !== 'NoError') return;   // 交给 finally 统一 delete（delete 不幂等）
+      const v = man.volume();
+      if (v > 0.05) items.push({ geo: manifoldToGeometry(man), volume: v, kind });
+    } finally {
+      man.delete();
+    }
+  };
+
+  try {
+    if (params.cutMode === 'plane') {
+      const size = Math.max(3, params.cutSize || 16);
+      const point = info.center.clone().addScaledVector(info.normal, params.cutOffset || 0);
+      const d = point.dot(n);
+      const c = Math.max(0, Math.min(1, params.clearance ?? 0.2));
+      const cA = planeCutter(point, info.u, info.v, n, d, size, true, size * 4);
+      push(A.intersect(cA), 'A');
+      cA.delete();
+      const cB = planeCutter(point, info.u, info.v, n, d + c, size, false, size * 4);
+      push(B.intersect(cB), 'B');
+      cB.delete();
+      const vol = items.reduce((s, it) => s + it.volume, 0);
+      return { items, mode: 'plane', volume: vol };
+    }
+
+    if (params.clearInterference) {
+      const c = Math.max(0, Math.min(1, params.clearance ?? 0.2));
+      const side = params.carveSide === 'A' ? 'A' : 'B';
+      let R = 4;
+      if (info.hull && info.hull.length) {
+        for (const [hx, hy] of info.hull) R = Math.max(R, Math.hypot(hx, hy));
+      }
+      const tool = clearanceTool(side === 'B' ? A : B, n, info.center, c, R, side === 'B' ? 1 : -1);
+      const removed = (side === 'B' ? B : A).intersect(tool);
+      tool.delete();
+      push(removed, side);
+      const vol = items.reduce((s, it) => s + it.volume, 0);
+      return { items, mode: 'carve', side, volume: vol };
+    }
+
+    return { items, mode: 'none', volume: 0 };
+  } catch (e) {
+    items.forEach(it => it.geo.dispose());
+    return { items: [], error: e.message };
+  } finally {
+    A.delete();
+    B.delete();
+  }
 }
 
 /* ---------------------------------------------------------------- 生成 */
@@ -523,15 +643,15 @@ export function generate(meshA, meshB, info, params) {
     const nA = A.subtract(cA);
     cA.delete();
     if (String(nA.status()) !== 'NoError') {
-      nA.delete();
-      throw new Error('平面切割失败（' + nA.status() + '），把切面调小或挪一下位置再试。');
+      const st = nA.status(); nA.delete(); A.delete(); B.delete();
+      throw new Error('平面切割失败（' + st + '），把切面调小或挪一下位置再试。');
     }
     const cB = planeCutter(point, info.u, info.v, n, d + clearance0, size, false, size * 4);
     const nB = B.subtract(cB);
     cB.delete();
     if (String(nB.status()) !== 'NoError') {
-      nB.delete(); nA.delete();
-      throw new Error('平面切割失败（' + nB.status() + '），把切面调小或挪一下位置再试。');
+      const st = nB.status(); nB.delete(); nA.delete(); A.delete(); B.delete();
+      throw new Error('平面切割失败（' + st + '），把切面调小或挪一下位置再试。');
     }
     A.delete(); B.delete();
     A = nA; B = nB;
@@ -551,13 +671,13 @@ export function generate(meshA, meshB, info, params) {
     if (info.hull && info.hull.length) {
       for (const [hx, hy] of info.hull) R = Math.max(R, Math.hypot(hx, hy));
     }
-    const tool = clearanceTool(side === 'B' ? A : B, n, info.center, clearance, R);
+    const tool = clearanceTool(side === 'B' ? A : B, n, info.center, clearance, R, side === 'B' ? 1 : -1);
     const target = side === 'B' ? B : A;
     const next = target.subtract(tool);
     tool.delete();
     if (String(next.status()) !== 'NoError') {
-      next.delete();
-      throw new Error('消除互嵌失败（' + next.status() + '），可以把间隙改小一点再试。');
+      const st = next.status(); next.delete(); A.delete(); B.delete();
+      throw new Error('消除互嵌失败（' + st + '），可以把间隙改小一点再试。');
     }
     const vAfter = next.volume();
     carved = Math.max(0, vBefore - vAfter);
@@ -611,13 +731,15 @@ export function generate(meshA, meshB, info, params) {
 
     const nextA = trySub(Ah, mkA);
     if (!nextA) { rejected.push('A 件布尔失败（已跳过该位置）'); continue; }
-    const nextB = trySub(Bh, mkB);
+    // 插销（plug）只在 A 挖孔，B 上直接长销，不能再给 B 挖孔
+    const nextB = type === 'plug' ? Bh : trySub(Bh, mkB);
     if (!nextB) { nextA.delete(); rejected.push('B 件布尔失败（已跳过该位置）'); continue; }
 
     if (Ah !== A) Ah.delete();
-    if (Bh !== B) Bh.delete();
+    if (nextB !== Bh) { if (Bh !== B) Bh.delete(); }
     Ah = nextA; Bh = nextB;
-    kept.push({ p, plan });
+    const pegLen = type === 'plug' ? (plan.probe.aB + 0.7) - plan.aEnd : plan.len;
+    kept.push({ p, plan, pegLen });
   }
 
   if (!kept.length) {
@@ -630,18 +752,18 @@ export function generate(meshA, meshB, info, params) {
 
   // ⑤ 生成销钉
   const dowels = [], pegs = [];
-  for (const { p, plan } of kept) {
+  for (const { p, plan, pegLen } of kept) {
     const aB = plan.probe.aB;
     if (type === 'dowel') {
       const base = p.clone().addScaledVector(n, plan.aEnd);
       dowels.push(dowelSolid(plan.r, plan.len, seg, base, n, style));
     } else {
-      const dir = n.clone().negate();
-      const base = p.clone().addScaledVector(n, aB - 0.7);
-      const len = plan.aEnd - (aB - 0.7);
+      // 插销：从 A 的孔底一直长到 B 内部 0.7 mm，方向 +n
+      const len = Math.max(0.8, pegLen);
+      const base = p.clone().addScaledVector(n, plan.aEnd);
       const peg = style === 'frustum'
-        ? frustum(plan.r * 0.72, plan.r, len, seg, base, dir)
-        : cylinder(plan.r, len, seg, base, dir);
+        ? frustum(plan.r * 0.72, plan.r, len, seg, base, n)
+        : cylinder(plan.r, len, seg, base, n);
       pegs.push(peg);
     }
   }
@@ -653,11 +775,16 @@ export function generate(meshA, meshB, info, params) {
   }
   for (const solid of [Ah, Bh]) {
     if (String(solid.status()) !== 'NoError') {
-      throw new Error('布尔运算失败（' + solid.status() + '）：这个位置表面共面或太薄，换位置或把直径改小一点。');
+      const st = solid.status();
+      Ah.delete(); Bh.delete(); A.delete(); B.delete();
+      dowels.forEach(d => d.delete()); pegs.forEach(x => x.delete());
+      throw new Error('布尔运算失败（' + st + '）：这个位置表面共面或太薄，换位置或把直径改小一点。');
     }
   }
 
-  const colored = !!(meshA.geometry.attributes.color || meshB.geometry.attributes.color);
+  const colored = !!(meshA.geometry.attributes.color || meshB.geometry.attributes.color ||
+    (meshA.geometry.userData && meshA.geometry.userData.faceMaskId) ||
+    (meshB.geometry.userData && meshB.geometry.userData.faceMaskId));
   const geoA = colored
     ? transferColors(manifoldToGeometry(Ah), meshA)
     : manifoldToGeometry(Ah);
@@ -669,12 +796,12 @@ export function generate(meshA, meshB, info, params) {
   A.delete(); B.delete(); Ah.delete(); Bh.delete();
   dowels.forEach(d => d.delete()); pegs.forEach(x => x.delete());
 
-  const stats = kept.map(({ p, plan }) => ({
+  const stats = kept.map(({ p, plan, pegLen }) => ({
     pos: p.toArray(),
     aA: +plan.probe.aA.toFixed(3), aB: +plan.probe.aB.toFixed(3),
     hr: +plan.hr.toFixed(3),
-    holeA: +plan.holeA.toFixed(2), holeB: +plan.holeB.toFixed(2),
-    pegLen: +plan.len.toFixed(2), gap: +plan.probe.gap.toFixed(2),
+    holeA: +plan.holeA.toFixed(2), holeB: type === 'plug' ? 0 : +plan.holeB.toFixed(2),
+    pegLen: +pegLen.toFixed(2), gap: +plan.probe.gap.toFixed(2),
     limited: plan.limited,
   }));
 
@@ -705,8 +832,9 @@ function dowelSolid(r, len, seg, base, n, style) {
     base.clone().addScaledVector(n, ch), n);
   const lead = frustum(r * 0.72, r, ch, seg, base, n);
   const tail = frustum(r, r * 0.72, ch, seg, base.clone().addScaledVector(n, len - ch), n);
-  const out = body.add(lead).add(tail);
-  body.delete(); lead.delete(); tail.delete();
+  const bl = body.add(lead);
+  const out = bl.add(tail);
+  bl.delete(); body.delete(); lead.delete(); tail.delete();
   return out;
 }
 

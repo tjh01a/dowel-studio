@@ -47,6 +47,7 @@ export async function parseFiles(files, onProgress = () => {}) {
         const res = await parse3MF(buf, (m) => onProgress(m), {});
         list = res.parts;
         if (res.palette && res.palette.length) parts.palette = res.palette;
+        if (res.unitFixed) { parts.unitFixed = true; parts.unitScale = res.unitScale; }
       } else if (ext === 'glb' || ext === 'gltf') {
         const gltf = await new Promise((resolve, reject) => {
           new GLTFLoader().parse(buf, '', resolve, reject);
@@ -75,9 +76,11 @@ export async function parseFiles(files, onProgress = () => {}) {
     }
     onProgress(`已加载 ${file.name}`, (i + 1) / files.length);
   }
-  // 单位归一化：FBX/GLB 常以 cm 或 m 为单位，统一到 mm
+  // 单位归一化：3MF 已按 unit + build transform 换算成 mm；FBX/GLB 仍用包围盒兜底
   let scale = 1;
-  if (parts.length) {
+  if (parts.unitFixed) {
+    scale = parts.unitScale || 1;
+  } else if (parts.length) {
     const box = new THREE.Box3();
     for (const p of parts) { p.geometry.computeBoundingBox(); box.union(p.geometry.boundingBox); }
     const size = box.getSize(new THREE.Vector3());
@@ -91,7 +94,8 @@ export async function parseFiles(files, onProgress = () => {}) {
       }
     }
   }
-  parts.scaleFactor = scale;
+  parts.scaleFactor = parts.unitFixed ? 1 : scale;
+  parts.unitFixed = !!parts.unitFixed;
 
   // 重名处理
   const seen = {};

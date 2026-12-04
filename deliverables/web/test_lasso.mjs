@@ -11,14 +11,14 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 await page.goto('http://127.0.0.1:8123/', { waitUntil: 'domcontentloaded', timeout: 60000 });
 await page.waitForFunction(() => window.__dowel);
-await (await page.$('#fileInput')).uploadFile('C:/Users/10104/WorkBuddy AI/2026-12-02-13-57-52/deliverables/web/testdata/part_11.stl');
+await (await page.$('#fileInput')).uploadFile('testdata/part_11.stl');
 await page.waitForFunction(() => window.__dowel.state.parts.length === 1, { timeout: 120000 });
 await sleep(500);
 
-// 左右键选择测试（先导入两个零件的文件）
+// 左键 / Shift 左键选择测试（先导入两个零件的文件）
 await (await page.$('#fileInput')).uploadFile(
-  'C:/Users/10104/WorkBuddy AI/2026-12-02-13-57-52/deliverables/web/testdata/part_11.stl',
-  'C:/Users/10104/WorkBuddy AI/2026-12-02-13-57-52/deliverables/web/testdata/part_2.stl'
+  'testdata/part_11.stl',
+  'testdata/part_2.stl'
 );
 await page.waitForFunction(() => window.__dowel.state.parts.length === 2, { timeout: 120000 });
 await sleep(600);
@@ -28,9 +28,11 @@ const pb = await page.evaluate(() => window.__dowel.findVisiblePoint('part_2'));
 await page.mouse.click(pa.x, pa.y, { button: 'left' });
 await sleep(500);
 console.log('左键选 A:', await page.evaluate(() => window.__dowel.state.a?.name));
-await page.mouse.click(pb.x, pb.y, { button: 'right' });
+await page.keyboard.down('Shift');
+await page.mouse.click(pb.x, pb.y, { button: 'left' });
+await page.keyboard.up('Shift');
 await sleep(500);
-console.log('右键选 B:', await page.evaluate(() => window.__dowel.state.b?.name));
+console.log('Shift 左键选 B:', await page.evaluate(() => window.__dowel.state.b?.name));
 await page.mouse.click(pa.x, pa.y, { button: 'left' });
 await sleep(400);
 console.log('再左键（应取消 A 并重选）:', await page.evaluate(() => ({ a: window.__dowel.state.a?.name, b: window.__dowel.state.b?.name })));

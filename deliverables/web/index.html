@@ -145,6 +145,8 @@
         </div>
       </div>
 
+      <div id="autoPreviewNote" class="fit-note hidden"></div>
+
       <label class="check"><input type="checkbox" id="isolateBox" checked /> 只看 A+B</label>
 
       <div id="manualBar" class="manual-bar hidden">
@@ -196,6 +198,8 @@
 
       <div class="note" id="paramNote">销钉 Ø2.0 + 间隙 0.2 → 两件各开 Ø2.2 盲孔，另生成独立销钉。</div>
 
+      <label class="check"><input type="checkbox" id="cutPrevBox" checked /> 显示切削预览（红色 = 将被削掉的材料）</label>
+
       <div class="row2">
         <button id="btnSavePlan" class="ghost">保存布点</button>
         <button id="btnStep4" class="primary">下一步：加销钉 →</button>
@@ -229,6 +233,7 @@
           <option value="changed">仅修改的零件 + 销钉</option>
         </select>
       </div>
+      <label class="check"><input type="checkbox" id="exportAssembly" checked /> 合并为一个装配体（快造等切片器不会把零件叠在一起）</label>
       <div class="row2">
         <button id="btnExportFbx" class="primary" disabled>导出 FBX</button>
         <button id="btnExport3mf" class="primary" disabled>导出 3MF</button>
@@ -245,7 +250,7 @@
     <canvas id="lasso"></canvas>
     <div id="hud" class="hud">
       <span class="hud-step on"><b>1</b> 导入模型</span>
-      <span class="hud-step"><b>2</b> 左键选 A · 右键选 B</span>
+      <span class="hud-step"><b>2</b> 左键点 A · Shift 左键点 B</span>
       <span class="hud-step"><b>3</b> 布点</span>
       <span class="hud-step"><b>4</b> 加销钉</span>
     </div>
@@ -262,8 +267,9 @@
       <button id="btnIsolate">只看 A+B</button>
     </div>
     <div id="stats" class="stats"></div>
+    <div id="cutLegend" class="cut-legend hidden"></div>
   </main>
 </div>
-<script type="module" src="bundle.js?v=111"></script>
+<script type="module" src="bundle.js?v=121"></script>
 </body>
 </html>

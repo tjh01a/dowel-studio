@@ -4,7 +4,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { initManifold, analyzeContact, generate, measureOverlap, planPeg, bvhOf } from './src/geom.js';
 
 await initManifold('./node_modules/manifold-3d/manifold.wasm');
-const base = 'C:/Users/10104/WorkBuddy AI/2026-12-02-13-57-52/deliverables/web/testdata/';
+const base = 'testdata/';
 function load(f) {
   const b = fs.readFileSync(base + f);
   return new STLLoader().parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));

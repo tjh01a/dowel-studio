@@ -17937,10 +17937,10 @@ function earcutLinked(ear, triangles, dim, minX, minY, invSize, pass) {
   if (!pass && invSize) indexCurve(ear, minX, minY, invSize);
   let stop = ear;
   while (ear.prev !== ear.next) {
-    const prev = ear.prev;
+    const prev2 = ear.prev;
     const next = ear.next;
     if (invSize ? isEarHashed(ear, minX, minY, invSize) : isEar(ear)) {
-      triangles.push(prev.i, ear.i, next.i);
+      triangles.push(prev2.i, ear.i, next.i);
       removeNode(ear);
       ear = next.next;
       stop = next.next;
@@ -37508,7 +37508,7 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
     var opt = deo[lvl - 1];
     var n = opt >> 13, c = opt & 8191;
     var msk_1 = (1 << plvl) - 1;
-    var prev = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
+    var prev2 = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
     var bs1_1 = Math.ceil(plvl / 3), bs2_1 = 2 * bs1_1;
     var hsh = function(i4) {
       return (dat[i4] ^ dat[i4 + 1] << bs1_1 ^ dat[i4 + 2] << bs2_1) & msk_1;
@@ -37519,7 +37519,7 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
     for (; i3 + 2 < s; ++i3) {
       var hv = hsh(i3);
       var imod = i3 & 32767, pimod = head[hv];
-      prev[imod] = pimod;
+      prev2[imod] = pimod;
       head[hv] = imod;
       if (wi <= i3) {
         var rem = s - i3;
@@ -37549,14 +37549,14 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
                 var md = 0;
                 for (var j = 0; j < mmd; ++j) {
                   var ti = i3 - dif + j & 32767;
-                  var pti = prev[ti];
+                  var pti = prev2[ti];
                   var cd = ti - pti & 32767;
                   if (cd > md)
                     md = cd, pimod = ti;
                 }
               }
             }
-            imod = pimod, pimod = prev[imod];
+            imod = pimod, pimod = prev2[imod];
             dif += imod - pimod & 32767;
           }
         }
@@ -37582,7 +37582,7 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
     if (!lst) {
       st.r = pos & 7 | w[pos / 8 | 0] << 3;
       pos -= 7;
-      st.h = head, st.p = prev, st.i = i3, st.w = wi;
+      st.h = head, st.p = prev2, st.i = i3, st.w = wi;
     }
   } else {
     for (var i3 = st.w || 0; i3 < s + lst; i3 += 65535) {
@@ -39846,25 +39846,25 @@ function bakeQuaternionToEulerDegrees(quatValues) {
   const xs = new Array(n);
   const ys = new Array(n);
   const zs = new Array(n);
-  let prev = [0, 0, 0];
+  let prev2 = [0, 0, 0];
   for (let i3 = 0; i3 < n; i3++) {
     _quat2.set(quatValues[i3 * 4], quatValues[i3 * 4 + 1], quatValues[i3 * 4 + 2], quatValues[i3 * 4 + 3]);
     _euler2.setFromQuaternion(_quat2, "ZYX");
     const triple = [_euler2.x * RAD_TO_DEG2, _euler2.y * RAD_TO_DEG2, _euler2.z * RAD_TO_DEG2];
     if (i3 > 0)
-      unrollEuler(prev, triple);
+      unrollEuler(prev2, triple);
     xs[i3] = triple[0];
     ys[i3] = triple[1];
     zs[i3] = triple[2];
-    prev = triple;
+    prev2 = triple;
   }
   return [xs, ys, zs];
 }
-function unrollEuler(prev, curr) {
+function unrollEuler(prev2, curr) {
   for (let k = 0; k < 3; k++) {
-    while (curr[k] - prev[k] > 180)
+    while (curr[k] - prev2[k] > 180)
       curr[k] -= 360;
-    while (curr[k] - prev[k] < -180)
+    while (curr[k] - prev2[k] < -180)
       curr[k] += 360;
   }
 }
@@ -41033,40 +41033,65 @@ function rgbToHex(c) {
   const f = (v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0").toUpperCase();
   return "#" + f(c[0]) + f(c[1]) + f(c[2]);
 }
+function maskFilament(str) {
+  for (let i3 = str.length - 1; i3 >= 0; i3--) {
+    const v = parseInt(str[i3], 16);
+    if (v) return Math.log2(v & -v) + 1;
+  }
+  return 1;
+}
 function weld(geo) {
   const pos = geo.attributes.position.array;
   const idx = geo.index ? geo.index.array : null;
   const tri = idx ? idx.length / 3 : pos.length / 9;
   const map = /* @__PURE__ */ new Map();
   const verts = [];
-  const tris = new Uint32Array(tri * 3);
+  const tris = [];
+  const keep = [];
   let n = 0;
   for (let i3 = 0; i3 < tri; i3++) {
+    const ids = [0, 0, 0];
     for (let k = 0; k < 3; k++) {
       const src = idx ? idx[i3 * 3 + k] : i3 * 3 + k;
       const x3 = pos[src * 3], y = pos[src * 3 + 1], z = pos[src * 3 + 2];
-      const key2 = `${Math.round(x3 * 1e3)},${Math.round(y * 1e3)},${Math.round(z * 1e3)}`;
+      const key2 = `${x3},${y},${z}`;
       let id = map.get(key2);
       if (id === void 0) {
         id = n++;
         map.set(key2, id);
         verts.push(x3, y, z);
       }
-      tris[i3 * 3 + k] = id;
+      ids[k] = id;
     }
+    if (ids[0] === ids[1] || ids[1] === ids[2] || ids[0] === ids[2]) continue;
+    keep.push(i3);
+    tris.push(ids[0], ids[1], ids[2]);
   }
-  return { verts: new Float32Array(verts), tris };
+  return { verts: new Float32Array(verts), tris: new Uint32Array(tris), keep };
 }
 var f4 = (v) => {
   const s = v.toFixed(3);
   return s.endsWith(".000") ? s.slice(0, -4) : s;
 };
 async function build3MF(parts, paletteHex, onProgress = () => {
-}) {
-  const base = paletteHex && paletteHex.length ? paletteHex.slice() : ["#CCCCCC"];
-  const needNeutral = parts.some((p) => !p.geometry.attributes.color);
-  if (needNeutral) base.push("#B8B8B8");
-  const neutralIdx = base.length;
+}, opts = {}) {
+  const assembly = opts.assembly !== false;
+  const hasMask = parts.some((p) => p.geometry.userData && p.geometry.userData.faceMaskId);
+  const base = paletteHex && paletteHex.length ? paletteHex.slice() : [];
+  const needNeutral = parts.some((p) => {
+    const hasM = !!(p.geometry.userData && p.geometry.userData.faceMaskId);
+    return hasMask ? !hasM : !p.geometry.attributes.color;
+  });
+  let neutralIdx = 1;
+  if (needNeutral) {
+    const found = base.findIndex((c) => String(c).toUpperCase() === "#B8B8B8");
+    if (found >= 0) neutralIdx = found + 1;
+    else {
+      base.push("#B8B8B8");
+      neutralIdx = base.length;
+    }
+  }
+  if (!base.length) base.push("#CCCCCC");
   const palette = base.map(hexToRgb);
   const cache = /* @__PURE__ */ new Map();
   const objects = [];
@@ -41075,34 +41100,54 @@ async function build3MF(parts, paletteHex, onProgress = () => {
     const part = parts[pi];
     onProgress(`\u6253\u5305 ${part.name}\uFF08${pi + 1}/${parts.length}\uFF09`);
     const geo = part.geometry;
-    const { verts, tris } = weld(geo);
+    const { verts, tris, keep } = weld(geo);
+    const triCount = tris.length / 3;
     const col = geo.attributes.color ? geo.attributes.color.array : null;
     const srcIdx = geo.index ? geo.index.array : null;
-    const faceIdx = new Uint8Array(tris.length / 3);
-    if (col) {
-      for (let i3 = 0; i3 < faceIdx.length; i3++) {
-        const o = (srcIdx ? srcIdx[i3 * 3] : i3 * 3) * 3;
+    const maskId = geo.userData.faceMaskId;
+    const maskTable = geo.userData.maskTable || [""];
+    const faceIdx = new Uint16Array(triCount);
+    for (let i3 = 0; i3 < triCount; i3++) {
+      const srcTri = keep[i3];
+      if (col) {
+        const o = (srcIdx ? srcIdx[srcTri * 3] : srcTri * 3) * 3;
         faceIdx[i3] = nearestIndex([col[o], col[o + 1], col[o + 2]], palette, cache) + 1;
+      } else {
+        faceIdx[i3] = neutralIdx;
       }
-    } else {
-      faceIdx.fill(neutralIdx);
     }
-    totalTri += faceIdx.length;
-    objects.push({ name: part.name, verts, tris, faceIdx });
+    let masks = null;
+    if (maskId) {
+      masks = new Array(triCount);
+      for (let i3 = 0; i3 < triCount; i3++) masks[i3] = maskTable[maskId[keep[i3]]] || "";
+    }
+    const baseEx = geo.userData.baseExtruder;
+    let extruder;
+    if (masks) {
+      extruder = baseEx || (masks.find((s) => s) ? maskFilament(masks.find((s) => s)) : neutralIdx);
+    } else {
+      extruder = baseEx || (col ? faceIdx[0] || 1 : neutralIdx);
+    }
+    extruder = Math.max(1, Math.min(palette.length, extruder));
+    totalTri += triCount;
+    objects.push({ name: part.name, verts, tris, masks, faceIdx, extruder });
   }
   const out = [];
   out.push('<?xml version="1.0" encoding="UTF-8"?>');
   out.push('<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">');
   out.push('<metadata name="Application">Dowel Studio</metadata>');
   out.push("<resources>");
-  out.push('<basematerials id="1">');
-  palette.forEach((c, i3) => {
-    out.push(`<base name="filament_${i3 + 1}" displaycolor="${rgbToHex(c)}FF"/>`);
-  });
-  out.push("</basematerials>");
+  if (!hasMask) {
+    out.push('<basematerials id="1">');
+    palette.forEach((c, i3) => {
+      out.push(`<base name="filament_${i3 + 1}" displaycolor="${rgbToHex(c)}FF"/>`);
+    });
+    out.push("</basematerials>");
+  }
+  const objId = (i3) => i3 + 2;
   objects.forEach((o, i3) => {
-    const oid = i3 + 2;
-    out.push(`<object id="${oid}" type="model" pid="1" pindex="0" name="${escapeXml(o.name)}"><mesh><vertices>`);
+    const pidAttr = hasMask ? "" : ' pid="1" pindex="0"';
+    out.push(`<object id="${objId(i3)}" type="model"${pidAttr} name="${escapeXml(o.name)}"><mesh><vertices>`);
     let chunk = [];
     const v = o.verts;
     for (let k = 0; k < v.length; k += 3) {
@@ -41119,8 +41164,15 @@ async function build3MF(parts, paletteHex, onProgress = () => {
     out.push("</vertices><triangles>");
     const t = o.tris;
     for (let k = 0; k < t.length; k += 3) {
-      const f = o.faceIdx[k / 3] - 1;
-      chunk.push(`<triangle v1="${t[k]}" v2="${t[k + 1]}" v3="${t[k + 2]}" p1="${f}"/>`);
+      if (o.masks) {
+        const m = o.masks[k / 3] || "";
+        chunk.push(`<triangle v1="${t[k]}" v2="${t[k + 1]}" v3="${t[k + 2]}"${m ? ` paint_color="${m}"` : ""}/>`);
+      } else if (!hasMask) {
+        const f = Math.max(0, o.faceIdx[k / 3] - 1);
+        chunk.push(`<triangle v1="${t[k]}" v2="${t[k + 1]}" v3="${t[k + 2]}" p1="${f}"/>`);
+      } else {
+        chunk.push(`<triangle v1="${t[k]}" v2="${t[k + 1]}" v3="${t[k + 2]}"/>`);
+      }
       if (chunk.length >= 512) {
         out.push(chunk.join(""));
         chunk = [];
@@ -41129,9 +41181,45 @@ async function build3MF(parts, paletteHex, onProgress = () => {
     if (chunk.length) out.push(chunk.join(""));
     out.push("</triangles></mesh></object>");
   });
+  const rootId = objects.length + 2;
+  if (assembly) {
+    out.push(`<object id="${rootId}" type="model" name="DowelResult"><components>`);
+    objects.forEach((o, i3) => {
+      out.push(`<component objectid="${objId(i3)}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`);
+    });
+    out.push("</components></object>");
+  }
   out.push("</resources><build>");
-  objects.forEach((o, i3) => out.push(`<item objectid="${i3 + 2}"/>`));
+  if (assembly) {
+    out.push(`<item objectid="${rootId}" printable="1"/>`);
+  } else {
+    objects.forEach((o, i3) => out.push(`<item objectid="${objId(i3)}" printable="1"/>`));
+  }
   out.push("</build></model>");
+  const ms = ['<?xml version="1.0" encoding="UTF-8"?>', "<config>"];
+  const identity = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
+  if (assembly) {
+    ms.push(`<object id="${rootId}">`);
+    ms.push('<metadata key="name" value="DowelResult"/>');
+    ms.push(`<metadata key="extruder" value="${objects[0] ? objects[0].extruder : 1}"/>`);
+    objects.forEach((o, i3) => {
+      ms.push(`<part id="${i3 + 1}" subtype="normal_part">`);
+      ms.push(`<metadata key="name" value="${escapeXml(o.name)}"/>`);
+      ms.push(`<metadata key="matrix" value="${identity}"/>`);
+      ms.push(`<metadata key="extruder" value="${o.extruder}"/>`);
+      ms.push('<mesh_stat edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>');
+      ms.push("</part>");
+    });
+    ms.push("</object>");
+  } else {
+    objects.forEach((o, i3) => {
+      ms.push(`<object id="${objId(i3)}">`);
+      ms.push(`<metadata key="name" value="${escapeXml(o.name)}"/>`);
+      ms.push(`<metadata key="extruder" value="${o.extruder}"/>`);
+      ms.push("</object>");
+    });
+  }
+  ms.push("</config>");
   const zip = new import_jszip.default();
   zip.file(
     "[Content_Types].xml",
@@ -41142,6 +41230,7 @@ async function build3MF(parts, paletteHex, onProgress = () => {
     '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'
   );
   zip.folder("3D").file("3dmodel.model", out.join(""));
+  zip.folder("Metadata").file("model_settings.config", ms.join(""));
   zip.folder("Metadata").file(
     "project_settings.config",
     `{
@@ -41150,7 +41239,14 @@ async function build3MF(parts, paletteHex, onProgress = () => {
 `
   );
   const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 4 } });
-  return { blob, palette: palette.map(rgbToHex), triangles: totalTri, objects: objects.length };
+  return {
+    blob,
+    palette: palette.map(rgbToHex),
+    triangles: totalTri,
+    objects: objects.length,
+    assembly,
+    paint: hasMask
+  };
 }
 function escapeXml(s) {
   return String(s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]);
@@ -41955,14 +42051,31 @@ function scanBaseMaterials(xml) {
 }
 function scanObjects(xml) {
   const objects = /* @__PURE__ */ new Map();
+  const findTagEnd = (from) => {
+    let q = 0;
+    for (let i3 = from; i3 < xml.length; i3++) {
+      const c = xml[i3];
+      if (c === '"') q = q ? 0 : 1;
+      else if (c === ">" && !q) return i3;
+    }
+    return -1;
+  };
   let pos = 0;
   while (true) {
-    const s = xml.indexOf("<object ", pos);
-    if (s < 0) break;
-    const tagEnd = xml.indexOf(">", s);
+    const m = /<object\b/g;
+    m.lastIndex = pos;
+    const hit = m.exec(xml);
+    if (!hit) break;
+    const s = hit.index;
+    const tagEnd = findTagEnd(s);
+    if (tagEnd < 0) break;
     const head = xml.slice(s, tagEnd + 1);
     const attrs = parseAttrs(head);
     const id = attrs.id;
+    if (id == null) {
+      pos = tagEnd + 1;
+      continue;
+    }
     const selfClose = head.endsWith("/>");
     let e = selfClose ? tagEnd + 1 : xml.indexOf("</object>", tagEnd);
     if (e < 0) break;
@@ -41972,11 +42085,11 @@ function scanObjects(xml) {
     const obj = { id, name: attrs.name || "", type: attrs.type || "model", pid: attrs.pid };
     if (block.includes("<components")) {
       obj.components = [];
-      const re = /<component\b([^>]*)\/>/g;
-      let m;
-      while (m = re.exec(block)) {
-        const a = parseAttrs(m[1]);
-        obj.components.push({ objectid: a.objectid, transform: a.transform });
+      const re = /<component\b([^>]*?)\/?>/g;
+      let cm;
+      while (cm = re.exec(block)) {
+        const a = parseAttrs(cm[1]);
+        if (a.objectid) obj.components.push({ objectid: a.objectid, transform: a.transform, path: a["p:path"] });
       }
     } else if (block.includes("<mesh")) {
       obj.mesh = parseMesh(block);
@@ -41993,36 +42106,90 @@ function parseMesh(block) {
   if (vs < 0 || ts < 0) return null;
   const vText = block.slice(vs, ve);
   const tText = block.slice(ts, te);
-  let vCount = 0;
-  for (let i3 = vText.indexOf("<vertex "); i3 >= 0; i3 = vText.indexOf("<vertex ", i3 + 8)) vCount++;
-  let tCount = 0;
-  for (let i3 = tText.indexOf("<triangle "); i3 >= 0; i3 = tText.indexOf("<triangle ", i3 + 10)) tCount++;
+  const countTag = (txt, tag) => {
+    let n = 0;
+    const re = new RegExp("<" + tag + "\\b", "g");
+    while (re.exec(txt)) n++;
+    return n;
+  };
+  const vCount = countTag(vText, "vertex");
+  const tCount = countTag(tText, "triangle");
   const positions = new Float32Array(vCount * 3);
   const indices = new Uint32Array(tCount * 3);
   const faces = new Uint8Array(tCount);
+  let vi = 0;
   const reV = /<vertex\s+x="([^"]+)"\s+y="([^"]+)"\s+z="([^"]+)"/g;
-  let m, vi = 0;
+  let m;
   while (m = reV.exec(vText)) {
     positions[vi * 3] = +m[1];
     positions[vi * 3 + 1] = +m[2];
     positions[vi * 3 + 2] = +m[3];
     vi++;
   }
+  if (vi !== vCount) {
+    vi = 0;
+    const reAll = /<vertex\b([^>]*?)\/?>/g;
+    while (m = reAll.exec(vText)) {
+      const a = parseAttrs(m[1]);
+      positions[vi * 3] = +(a.x || 0);
+      positions[vi * 3 + 1] = +(a.y || 0);
+      positions[vi * 3 + 2] = +(a.z || 0);
+      vi++;
+    }
+  }
   const matRef = new Int32Array(tCount);
-  const reT = /<triangle\s+v1="(\d+)"\s+v2="(\d+)"\s+v3="(\d+)"([^>]*)>/g;
+  const maskTable = [""];
+  const maskMap = /* @__PURE__ */ new Map([["", 0]]);
+  const maskId = new Uint32Array(tCount);
+  let painted = 0;
+  const takeFace = (rest, ti2) => {
+    const pc = /paint_color="([^"]*)"/.exec(rest);
+    const p1 = /(?:^|\s)p1="([0-9]+)"/.exec(rest);
+    if (pc) {
+      painted++;
+      let mid = maskMap.get(pc[1]);
+      if (mid === void 0) {
+        mid = maskTable.length;
+        maskTable.push(pc[1]);
+        maskMap.set(pc[1], mid);
+      }
+      maskId[ti2] = mid;
+      faces[ti2] = paintIndex(pc[1]);
+    }
+    if (p1) matRef[ti2] = parseInt(p1[1], 10) + 1;
+  };
   let ti = 0;
+  const reT = /<triangle\s+v1="(\d+)"\s+v2="(\d+)"\s+v3="(\d+)"([^>]*)>/g;
   while (m = reT.exec(tText)) {
     indices[ti * 3] = +m[1];
     indices[ti * 3 + 1] = +m[2];
     indices[ti * 3 + 2] = +m[3];
-    const rest = m[4] || "";
-    const pc = /paint_color="([^"]*)"/.exec(rest);
-    const p1 = / p1="([0-9]+)"/.exec(rest);
-    faces[ti] = pc ? paintIndex(pc[1]) : 0;
-    if (p1) matRef[ti] = parseInt(p1[1], 10) + 1;
+    takeFace(m[4] || "", ti);
     ti++;
   }
-  return { positions, indices, faces, matRef, vCount: vi, tCount: ti };
+  if (ti !== tCount) {
+    ti = 0;
+    const reAll = /<triangle\b([^>]*?)\/?>/g;
+    while (m = reAll.exec(tText)) {
+      const a = parseAttrs(m[1]);
+      indices[ti * 3] = +(a.v1 || 0);
+      indices[ti * 3 + 1] = +(a.v2 || 0);
+      indices[ti * 3 + 2] = +(a.v3 || 0);
+      takeFace(m[1], ti);
+      ti++;
+    }
+  }
+  return {
+    positions,
+    indices,
+    faces,
+    matRef,
+    maskId: painted ? maskId : null,
+    maskTable: painted ? maskTable : null,
+    painted,
+    vCount: vi,
+    tCount: ti
+  };
 }
 function transformOf(str) {
   if (!str) return new Matrix4();
@@ -42084,11 +42251,29 @@ function buildGeometry(mesh, palette, baseIdx, matrix, matGroup) {
     for (let t = 0; t < triCount; t++) a[t] = mesh.faces[t] || baseIdx;
     return a;
   })();
+  if (mesh.maskId) {
+    geo.userData.faceMaskId = mesh.maskId;
+    geo.userData.maskTable = mesh.maskTable;
+  }
+  geo.userData.baseExtruder = baseIdx;
   const seq = new Uint32Array(triCount * 3);
   for (let i3 = 0; i3 < seq.length; i3++) seq[i3] = i3;
   geo.setIndex(new BufferAttribute(seq, 1));
   geo.computeVertexNormals();
   return geo;
+}
+var UNIT_MM = { micron: 1e-3, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1e3 };
+function scanBuild(xml) {
+  const b = xml.match(/<build\b[^>]*>([\s\S]*?)<\/build>/);
+  if (!b) return [];
+  const out = [];
+  const re = /<item\b([^>]*)\/?>/g;
+  let m;
+  while (m = re.exec(b[1])) {
+    const a = parseAttrs(m[1]);
+    if (a.objectid) out.push({ objectid: a.objectid, transform: a.transform });
+  }
+  return out;
 }
 async function parse3MF(buffer, onProgress = () => {
 }, opts = {}) {
@@ -42107,13 +42292,28 @@ async function parse3MF(buffer, onProgress = () => {
   onProgress("\u89E3\u538B 3MF\u2026");
   const xml = await file.async("string");
   onProgress("\u8BFB\u53D6\u989C\u8272\u2026");
-  const palette = opts.palette || await readPalette(zip);
+  let palette = opts.palette || await readPalette(zip);
   const extruders = await readExtruders(zip);
   onProgress("\u89E3\u6790\u7F51\u683C\u2026");
   const matGroups = scanBaseMaterials(xml);
   const objects = scanObjects(xml);
   const groupOf = (id) => id && matGroups.has(String(id)) ? matGroups.get(String(id)) : null;
-  const roots = [...objects.values()].filter((o) => o.components && o.components.length);
+  if (!palette.length) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const g of matGroups.values()) {
+      for (const c of g) {
+        const k = String(c).toUpperCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          palette.push(c);
+        }
+      }
+    }
+  }
+  const unit = (xml.match(/<model\b[^>]*\bunit="([^"]+)"/) || [])[1] || "millimeter";
+  const unitScale = UNIT_MM[unit] || 1;
+  const unitM = new Matrix4().makeScale(unitScale, unitScale, unitScale);
+  const items = scanBuild(xml);
   const parts = [];
   const usedNames = /* @__PURE__ */ new Set();
   const pushPart = (name, geo) => {
@@ -42123,25 +42323,47 @@ async function parse3MF(buffer, onProgress = () => {
     usedNames.add(n);
     parts.push({ name: n, geometry: geo });
   };
-  if (roots.length) {
-    for (const root of roots) {
-      for (const comp of root.components) {
-        const src = objects.get(comp.objectid);
-        if (!src || !src.mesh) continue;
-        const base = extruders.get(comp.objectid) || 1;
-        const geo = buildGeometry(src.mesh, palette, base, transformOf(comp.transform), groupOf(src.pid));
-        pushPart(src.name || `object_${comp.objectid}`, geo);
+  const addObject = (src, matrix) => {
+    if (!src || !src.mesh) return;
+    const base = extruders.get(String(src.id)) || 1;
+    const geo = buildGeometry(src.mesh, palette, base, matrix, groupOf(src.pid));
+    pushPart(src.name || `object_${src.id}`, geo);
+  };
+  const addNode = (id, matrix, depth = 0) => {
+    if (depth > 8) return;
+    const src = objects.get(String(id));
+    if (!src) return;
+    if (src.mesh) {
+      addObject(src, matrix);
+      return;
+    }
+    if (src.components) {
+      for (const comp of src.components) {
+        addNode(comp.objectid, matrix.clone().multiply(transformOf(comp.transform)), depth + 1);
       }
     }
+  };
+  if (items.length) {
+    for (const it of items) {
+      addNode(it.objectid, transformOf(it.transform).premultiply(unitM));
+    }
   } else {
-    for (const obj of objects.values()) {
-      if (!obj.mesh) continue;
-      const base = extruders.get(obj.id) || 1;
-      pushPart(obj.name || `object_${obj.id}`, buildGeometry(obj.mesh, palette, base, null, groupOf(obj.pid)));
+    const roots = [...objects.values()].filter((o) => o.components && o.components.length);
+    if (roots.length) {
+      for (const root of roots) addNode(root.id, unitM.clone());
+    } else {
+      for (const obj of objects.values()) {
+        if (obj.mesh) addObject(obj, unitM.clone());
+      }
     }
   }
   if (!parts.length) throw new Error("3MF \u91CC\u6CA1\u6709\u53EF\u7528\u7684\u7F51\u683C");
-  return { parts, palette };
+  parts.palette = palette;
+  parts.unit = unit;
+  parts.unitScale = unitScale;
+  parts.unitFixed = true;
+  parts.itemCount = items.length;
+  return { parts, palette, unit, unitScale, unitFixed: true, itemCount: items.length };
 }
 
 // node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
@@ -48111,6 +48333,10 @@ async function parseFiles(files, onProgress = () => {
         const res = await parse3MF(buf, (m) => onProgress(m), {});
         list = res.parts;
         if (res.palette && res.palette.length) parts.palette = res.palette;
+        if (res.unitFixed) {
+          parts.unitFixed = true;
+          parts.unitScale = res.unitScale;
+        }
       } else if (ext === "glb" || ext === "gltf") {
         const gltf = await new Promise((resolve, reject) => {
           new GLTFLoader().parse(buf, "", resolve, reject);
@@ -48140,7 +48366,9 @@ async function parseFiles(files, onProgress = () => {
     onProgress(`\u5DF2\u52A0\u8F7D ${file.name}`, (i3 + 1) / files.length);
   }
   let scale = 1;
-  if (parts.length) {
+  if (parts.unitFixed) {
+    scale = parts.unitScale || 1;
+  } else if (parts.length) {
     const box = new Box3();
     for (const p of parts) {
       p.geometry.computeBoundingBox();
@@ -48157,7 +48385,8 @@ async function parseFiles(files, onProgress = () => {
       }
     }
   }
-  parts.scaleFactor = scale;
+  parts.scaleFactor = parts.unitFixed ? 1 : scale;
+  parts.unitFixed = !!parts.unitFixed;
   const seen = {};
   for (const p of parts) {
     seen[p.name] = (seen[p.name] || 0) + 1;
@@ -55201,7 +55430,11 @@ function hitsFrom(bvh, origin, dir) {
   const ray = new Ray(origin.clone(), dir.clone().normalize());
   const hits = bvh.raycast(ray, DoubleSide, 0, FAR * 2) || [];
   hits.sort((a, b) => a.distance - b.distance);
-  return hits;
+  const out = [];
+  for (const h of hits) {
+    if (!out.length || h.distance - out[out.length - 1].distance > 1e-3) out.push(h);
+  }
+  return out;
 }
 function probeAxis(bvhA, bvhB, p, n) {
   const hA = hitsFrom(bvhA, p.clone().addScaledVector(n, FAR), n.clone().negate());
@@ -55326,14 +55559,37 @@ function geoToManifold(geometry) {
 }
 function transferColors(geo, srcMesh) {
   const src = srcMesh && srcMesh.geometry;
-  if (!src || !src.attributes.color || !src.attributes.position) return geo;
+  if (!src || !src.attributes.position) return geo;
+  const srcMask = src.userData && src.userData.faceMaskId;
+  if (!src.attributes.color && !srcMask) return geo;
+  if (!geo.index) return geo;
   const bvh = bvhOf(srcMesh);
   const idx = geo.index.array, pos = geo.attributes.position.array;
   const tri = idx.length / 3;
   const outPos = new Float32Array(tri * 9);
   const outCol = new Float32Array(tri * 9);
-  const sp = src.attributes.position.array;
-  const sc = src.attributes.color.array;
+  const outMask = srcMask ? new Uint32Array(tri) : null;
+  const srcTable = (src.userData.maskTable || [""]).slice();
+  const table = srcMask ? srcTable : null;
+  const tableMap = table ? new Map(table.map((s, i3) => [s, i3])) : null;
+  const internMask = (str) => {
+    if (!table) return 0;
+    let id = tableMap.get(str);
+    if (id === void 0) {
+      id = table.length;
+      table.push(str);
+      tableMap.set(str, id);
+    }
+    return id;
+  };
+  const flatten2 = (str) => {
+    for (let i3 = str.length - 1; i3 >= 0; i3--) {
+      const v = parseInt(str[i3], 16);
+      if (v) return (v & -v).toString(16).toUpperCase();
+    }
+    return "";
+  };
+  const sc = src.attributes.color ? src.attributes.color.array : null;
   const sIdx = src.index ? src.index.array : null;
   const c = new Vector3(), hitP = new Vector3();
   for (let i3 = 0; i3 < tri; i3++) {
@@ -55343,19 +55599,26 @@ function transferColors(geo, srcMesh) {
     let r = 0.72, g = 0.72, bl = 0.72;
     if (hit && hit.faceIndex != null) {
       const f = hit.faceIndex;
-      let i0, i1, i22;
-      if (sIdx) {
-        i0 = sIdx[f * 3];
-        i1 = sIdx[f * 3 + 1];
-        i22 = sIdx[f * 3 + 2];
-      } else {
-        i0 = f * 3;
-        i1 = f * 3 + 1;
-        i22 = f * 3 + 2;
+      if (outMask) {
+        let s = srcTable[srcMask[f]] || "";
+        if (hit.distance > 0.02) s = flatten2(s);
+        outMask[i3] = internMask(s);
       }
-      r = (sc[i0 * 3] + sc[i1 * 3] + sc[i22 * 3]) / 3;
-      g = (sc[i0 * 3 + 1] + sc[i1 * 3 + 1] + sc[i22 * 3 + 1]) / 3;
-      bl = (sc[i0 * 3 + 2] + sc[i1 * 3 + 2] + sc[i22 * 3 + 2]) / 3;
+      if (sc) {
+        let i0, i1, i22;
+        if (sIdx) {
+          i0 = sIdx[f * 3];
+          i1 = sIdx[f * 3 + 1];
+          i22 = sIdx[f * 3 + 2];
+        } else {
+          i0 = f * 3;
+          i1 = f * 3 + 1;
+          i22 = f * 3 + 2;
+        }
+        r = (sc[i0 * 3] + sc[i1 * 3] + sc[i22 * 3]) / 3;
+        g = (sc[i0 * 3 + 1] + sc[i1 * 3 + 1] + sc[i22 * 3 + 1]) / 3;
+        bl = (sc[i0 * 3 + 2] + sc[i1 * 3 + 2] + sc[i22 * 3 + 2]) / 3;
+      }
     }
     for (let k = 0; k < 3; k++) {
       const o = i3 * 9 + k * 3;
@@ -55371,6 +55634,11 @@ function transferColors(geo, srcMesh) {
   const out = new BufferGeometry();
   out.setAttribute("position", new BufferAttribute(outPos, 3));
   out.setAttribute("color", new BufferAttribute(outCol, 3));
+  if (outMask) {
+    out.userData.faceMaskId = outMask;
+    out.userData.maskTable = table;
+  }
+  if (src.userData.baseExtruder) out.userData.baseExtruder = src.userData.baseExtruder;
   const seq = new Uint32Array(tri * 3);
   for (let i3 = 0; i3 < seq.length; i3++) seq[i3] = i3;
   out.setIndex(new BufferAttribute(seq, 1));
@@ -55408,13 +55676,17 @@ function cylinder(radius, height, segments, base, axis, angle = 0) {
   const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), axis.clone().normalize());
   if (angle) q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), angle));
   const m = new Matrix4().compose(base, q, new Vector3(1, 1, 1));
-  return c.transform(m.elements);
+  const out = c.transform(m.elements);
+  c.delete();
+  return out;
 }
 function frustum(rLow, rHigh, height, segments, base, axis) {
   const c = wasm.Manifold.cylinder(height, rLow, rHigh, segments, false);
   const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), axis.clone().normalize());
   const m = new Matrix4().compose(base, q, new Vector3(1, 1, 1));
-  return c.transform(m.elements);
+  const out = c.transform(m.elements);
+  c.delete();
+  return out;
 }
 function cutNormal(info, params) {
   const tu = params.cutTiltU || 0;
@@ -55430,7 +55702,9 @@ function planeCutter(center, u, v, n, d, size, keepAbove, depth) {
   const D = Math.max(depth, W * 3);
   const basis = new Matrix4().makeBasis(u, v, n);
   basis.setPosition(center);
-  const box = wasm.Manifold.cube([W, W, D], true).transform(basis.elements);
+  const cube = wasm.Manifold.cube([W, W, D], true);
+  const box = cube.transform(basis.elements);
+  cube.delete();
   const cut = keepAbove ? box.trimByPlane([n.x, n.y, n.z], d) : box.trimByPlane([-n.x, -n.y, -n.z], -d);
   box.delete();
   return cut;
@@ -55492,7 +55766,7 @@ var EXPAND_DIRS = (() => {
   }
   return d;
 })();
-function clearanceTool(man, n, center, c, R) {
+function clearanceTool(man, n, center, c, R, dir = 1) {
   const k = 1 + c / Math.max(R, 0.5);
   const p = [center.x, center.y, center.z];
   let out = man.translate([-p[0], -p[1], -p[2]]);
@@ -55502,7 +55776,7 @@ function clearanceTool(man, n, center, c, R) {
   const back = out.translate(p);
   out.delete();
   out = back;
-  const moved = out.translate([n.x * c, n.y * c, n.z * c]);
+  const moved = out.translate([n.x * c * dir, n.y * c * dir, n.z * c * dir]);
   out.delete();
   return moved;
 }
@@ -55512,14 +55786,80 @@ function measureOverlap(meshA, meshB) {
     A = geoToManifold(meshA.geometry);
     B = geoToManifold(meshB.geometry);
   } catch (e) {
+    if (A) A.delete();
+    if (B) B.delete();
     return null;
   }
   const inter = A.intersect(B);
+  if (String(inter.status()) !== "NoError") {
+    inter.delete();
+    A.delete();
+    B.delete();
+    return null;
+  }
   const v = inter.volume();
   inter.delete();
   A.delete();
   B.delete();
   return v;
+}
+function previewCarve(meshA, meshB, info, params) {
+  const n = cutNormal(info, params);
+  let A, B;
+  try {
+    A = geoToManifold(meshA.geometry);
+    B = geoToManifold(meshB.geometry);
+  } catch (e) {
+    return { items: [], error: e.message };
+  }
+  const items = [];
+  const push = (man, kind) => {
+    if (!man) return;
+    try {
+      if (String(man.status()) !== "NoError") return;
+      const v = man.volume();
+      if (v > 0.05) items.push({ geo: manifoldToGeometry(man), volume: v, kind });
+    } finally {
+      man.delete();
+    }
+  };
+  try {
+    if (params.cutMode === "plane") {
+      const size = Math.max(3, params.cutSize || 16);
+      const point = info.center.clone().addScaledVector(info.normal, params.cutOffset || 0);
+      const d = point.dot(n);
+      const c = Math.max(0, Math.min(1, params.clearance ?? 0.2));
+      const cA = planeCutter(point, info.u, info.v, n, d, size, true, size * 4);
+      push(A.intersect(cA), "A");
+      cA.delete();
+      const cB = planeCutter(point, info.u, info.v, n, d + c, size, false, size * 4);
+      push(B.intersect(cB), "B");
+      cB.delete();
+      const vol = items.reduce((s, it) => s + it.volume, 0);
+      return { items, mode: "plane", volume: vol };
+    }
+    if (params.clearInterference) {
+      const c = Math.max(0, Math.min(1, params.clearance ?? 0.2));
+      const side = params.carveSide === "A" ? "A" : "B";
+      let R = 4;
+      if (info.hull && info.hull.length) {
+        for (const [hx, hy] of info.hull) R = Math.max(R, Math.hypot(hx, hy));
+      }
+      const tool = clearanceTool(side === "B" ? A : B, n, info.center, c, R, side === "B" ? 1 : -1);
+      const removed = (side === "B" ? B : A).intersect(tool);
+      tool.delete();
+      push(removed, side);
+      const vol = items.reduce((s, it) => s + it.volume, 0);
+      return { items, mode: "carve", side, volume: vol };
+    }
+    return { items, mode: "none", volume: 0 };
+  } catch (e) {
+    items.forEach((it) => it.geo.dispose());
+    return { items: [], error: e.message };
+  } finally {
+    A.delete();
+    B.delete();
+  }
 }
 function generate(meshA, meshB, info, params) {
   const { type, style, shape, depth, size, depthTol, sizeTol, count } = params;
@@ -55538,16 +55878,22 @@ function generate(meshA, meshB, info, params) {
     const nA = A.subtract(cA);
     cA.delete();
     if (String(nA.status()) !== "NoError") {
+      const st = nA.status();
       nA.delete();
-      throw new Error("\u5E73\u9762\u5207\u5272\u5931\u8D25\uFF08" + nA.status() + "\uFF09\uFF0C\u628A\u5207\u9762\u8C03\u5C0F\u6216\u632A\u4E00\u4E0B\u4F4D\u7F6E\u518D\u8BD5\u3002");
+      A.delete();
+      B.delete();
+      throw new Error("\u5E73\u9762\u5207\u5272\u5931\u8D25\uFF08" + st + "\uFF09\uFF0C\u628A\u5207\u9762\u8C03\u5C0F\u6216\u632A\u4E00\u4E0B\u4F4D\u7F6E\u518D\u8BD5\u3002");
     }
     const cB = planeCutter(point, info.u, info.v, n, d + clearance0, size2, false, size2 * 4);
     const nB = B.subtract(cB);
     cB.delete();
     if (String(nB.status()) !== "NoError") {
+      const st = nB.status();
       nB.delete();
       nA.delete();
-      throw new Error("\u5E73\u9762\u5207\u5272\u5931\u8D25\uFF08" + nB.status() + "\uFF09\uFF0C\u628A\u5207\u9762\u8C03\u5C0F\u6216\u632A\u4E00\u4E0B\u4F4D\u7F6E\u518D\u8BD5\u3002");
+      A.delete();
+      B.delete();
+      throw new Error("\u5E73\u9762\u5207\u5272\u5931\u8D25\uFF08" + st + "\uFF09\uFF0C\u628A\u5207\u9762\u8C03\u5C0F\u6216\u632A\u4E00\u4E0B\u4F4D\u7F6E\u518D\u8BD5\u3002");
     }
     A.delete();
     B.delete();
@@ -55567,13 +55913,16 @@ function generate(meshA, meshB, info, params) {
     if (info.hull && info.hull.length) {
       for (const [hx, hy] of info.hull) R = Math.max(R, Math.hypot(hx, hy));
     }
-    const tool = clearanceTool(side === "B" ? A : B, n, info.center, clearance, R);
+    const tool = clearanceTool(side === "B" ? A : B, n, info.center, clearance, R, side === "B" ? 1 : -1);
     const target = side === "B" ? B : A;
     const next = target.subtract(tool);
     tool.delete();
     if (String(next.status()) !== "NoError") {
+      const st = next.status();
       next.delete();
-      throw new Error("\u6D88\u9664\u4E92\u5D4C\u5931\u8D25\uFF08" + next.status() + "\uFF09\uFF0C\u53EF\u4EE5\u628A\u95F4\u9699\u6539\u5C0F\u4E00\u70B9\u518D\u8BD5\u3002");
+      A.delete();
+      B.delete();
+      throw new Error("\u6D88\u9664\u4E92\u5D4C\u5931\u8D25\uFF08" + st + "\uFF09\uFF0C\u53EF\u4EE5\u628A\u95F4\u9699\u6539\u5C0F\u4E00\u70B9\u518D\u8BD5\u3002");
     }
     const vAfter = next.volume();
     carved = Math.max(0, vBefore - vAfter);
@@ -55638,17 +55987,20 @@ function generate(meshA, meshB, info, params) {
       rejected.push("A \u4EF6\u5E03\u5C14\u5931\u8D25\uFF08\u5DF2\u8DF3\u8FC7\u8BE5\u4F4D\u7F6E\uFF09");
       continue;
     }
-    const nextB = trySub(Bh, mkB);
+    const nextB = type === "plug" ? Bh : trySub(Bh, mkB);
     if (!nextB) {
       nextA.delete();
       rejected.push("B \u4EF6\u5E03\u5C14\u5931\u8D25\uFF08\u5DF2\u8DF3\u8FC7\u8BE5\u4F4D\u7F6E\uFF09");
       continue;
     }
     if (Ah !== A) Ah.delete();
-    if (Bh !== B) Bh.delete();
+    if (nextB !== Bh) {
+      if (Bh !== B) Bh.delete();
+    }
     Ah = nextA;
     Bh = nextB;
-    kept.push({ p, plan });
+    const pegLen = type === "plug" ? plan.probe.aB + 0.7 - plan.aEnd : plan.len;
+    kept.push({ p, plan, pegLen });
   }
   if (!kept.length) {
     if (Ah !== A) Ah.delete();
@@ -55658,16 +56010,15 @@ function generate(meshA, meshB, info, params) {
     throw new Error("\u8FD9\u4E2A\u4F4D\u7F6E\u5207\u4E0D\u51FA\u9500\u9489\uFF1A" + (rejected[0] || "\u5E03\u5C14\u5931\u8D25") + "\u3002\u8BD5\u8BD5\u6362\u4E2A\u4F4D\u7F6E\uFF0C\u6216\u628A\u76F4\u5F84/\u6DF1\u5EA6\u6539\u5C0F\u3002");
   }
   const dowels = [], pegs = [];
-  for (const { p, plan } of kept) {
+  for (const { p, plan, pegLen } of kept) {
     const aB = plan.probe.aB;
     if (type === "dowel") {
       const base = p.clone().addScaledVector(n, plan.aEnd);
       dowels.push(dowelSolid(plan.r, plan.len, seg, base, n, style));
     } else {
-      const dir = n.clone().negate();
-      const base = p.clone().addScaledVector(n, aB - 0.7);
-      const len = plan.aEnd - (aB - 0.7);
-      const peg = style === "frustum" ? frustum(plan.r * 0.72, plan.r, len, seg, base, dir) : cylinder(plan.r, len, seg, base, dir);
+      const len = Math.max(0.8, pegLen);
+      const base = p.clone().addScaledVector(n, plan.aEnd);
+      const peg = style === "frustum" ? frustum(plan.r * 0.72, plan.r, len, seg, base, n) : cylinder(plan.r, len, seg, base, n);
       pegs.push(peg);
     }
   }
@@ -55678,10 +56029,17 @@ function generate(meshA, meshB, info, params) {
   }
   for (const solid of [Ah, Bh]) {
     if (String(solid.status()) !== "NoError") {
-      throw new Error("\u5E03\u5C14\u8FD0\u7B97\u5931\u8D25\uFF08" + solid.status() + "\uFF09\uFF1A\u8FD9\u4E2A\u4F4D\u7F6E\u8868\u9762\u5171\u9762\u6216\u592A\u8584\uFF0C\u6362\u4F4D\u7F6E\u6216\u628A\u76F4\u5F84\u6539\u5C0F\u4E00\u70B9\u3002");
+      const st = solid.status();
+      Ah.delete();
+      Bh.delete();
+      A.delete();
+      B.delete();
+      dowels.forEach((d) => d.delete());
+      pegs.forEach((x3) => x3.delete());
+      throw new Error("\u5E03\u5C14\u8FD0\u7B97\u5931\u8D25\uFF08" + st + "\uFF09\uFF1A\u8FD9\u4E2A\u4F4D\u7F6E\u8868\u9762\u5171\u9762\u6216\u592A\u8584\uFF0C\u6362\u4F4D\u7F6E\u6216\u628A\u76F4\u5F84\u6539\u5C0F\u4E00\u70B9\u3002");
     }
   }
-  const colored = !!(meshA.geometry.attributes.color || meshB.geometry.attributes.color);
+  const colored = !!(meshA.geometry.attributes.color || meshB.geometry.attributes.color || meshA.geometry.userData && meshA.geometry.userData.faceMaskId || meshB.geometry.userData && meshB.geometry.userData.faceMaskId);
   const geoA = colored ? transferColors(manifoldToGeometry(Ah), meshA) : manifoldToGeometry(Ah);
   const geoB = colored ? transferColors(manifoldToGeometry(Bh), meshB) : manifoldToGeometry(Bh);
   const dowelGeos = dowels.map(manifoldToGeometry);
@@ -55691,14 +56049,14 @@ function generate(meshA, meshB, info, params) {
   Bh.delete();
   dowels.forEach((d) => d.delete());
   pegs.forEach((x3) => x3.delete());
-  const stats = kept.map(({ p, plan }) => ({
+  const stats = kept.map(({ p, plan, pegLen }) => ({
     pos: p.toArray(),
     aA: +plan.probe.aA.toFixed(3),
     aB: +plan.probe.aB.toFixed(3),
     hr: +plan.hr.toFixed(3),
     holeA: +plan.holeA.toFixed(2),
-    holeB: +plan.holeB.toFixed(2),
-    pegLen: +plan.len.toFixed(2),
+    holeB: type === "plug" ? 0 : +plan.holeB.toFixed(2),
+    pegLen: +pegLen.toFixed(2),
     gap: +plan.probe.gap.toFixed(2),
     limited: plan.limited
   }));
@@ -55737,7 +56095,9 @@ function dowelSolid(r, len, seg, base, n, style) {
   );
   const lead = frustum(r * 0.72, r, ch, seg, base, n);
   const tail = frustum(r, r * 0.72, ch, seg, base.clone().addScaledVector(n, len - ch), n);
-  const out = body.add(lead).add(tail);
+  const bl = body.add(lead);
+  const out = bl.add(tail);
+  bl.delete();
   body.delete();
   lead.delete();
   tail.delete();
@@ -55746,6 +56106,10 @@ function dowelSolid(r, len, seg, base, n, style) {
 
 // src/main.js
 var $ = (s) => document.querySelector(s);
+var esc = (s) => String(s == null ? "" : s).replace(
+  /[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
+);
 var state = {
   parts: [],
   dowels: [],
@@ -55772,9 +56136,17 @@ var state = {
   cutMode: "none",
   palette: [],
   split: { mesh: null, normal: new Vector3(1, 0, 0), point: new Vector3(), size: 20 },
+  splitViewAdjusted: false,
   plans: [],
   rings: [],
-  genRings: []
+  genRings: [],
+  autoRings: [],
+  autoPreviewTimer: null,
+  autoPreviewToken: 0,
+  cutPreviewMeshes: [],
+  cutPreviewTimer: null,
+  cutPreviewToken: 0,
+  analyzeToken: 0
 };
 var canvas = $("#c");
 var renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -55810,7 +56182,7 @@ var ghost = new Mesh(
   new MeshBasicMaterial({ color: 4176208, transparent: true, opacity: 0.45, depthTest: false, flatShading: true })
 );
 ghost.visible = false;
-ghost.renderOrder = 1e3;
+ghost.renderOrder = 1500;
 scene.add(ghost);
 var SEGS = { circle: 32, square: 4, hex: 6, triangle: 3 };
 var prevGeoCache = /* @__PURE__ */ new Map();
@@ -55839,11 +56211,13 @@ splitEdge.visible = false;
 splitEdge.renderOrder = 995;
 scene.add(splitEdge);
 var transform = new TransformControls(camera, renderer.domElement);
-transform.setSize(0.85);
+transform.setSize(1.15);
+transform.setSpace("local");
 transform.addEventListener("dragging-changed", (e) => {
   controls.enabled = !e.value;
 });
 transform.addEventListener("objectChange", () => syncSplit());
+transform.addEventListener("mouseUp", () => rebaseSplit());
 scene.add(transform.getHelper());
 var cutQuad = new Mesh(
   new PlaneGeometry(1, 1),
@@ -55897,13 +56271,36 @@ function fmtTris(n) {
   return n >= 1e4 ? (n / 1e4).toFixed(1) + " \u4E07" : n.toLocaleString();
 }
 function clearModel() {
+  exitSplit();
+  cancelLasso(true);
+  clearTimeout(state.autoPreviewTimer);
+  clearTimeout(state.cutPreviewTimer);
+  state.autoPreviewTimer = null;
+  state.cutPreviewTimer = null;
+  clearAutoPreview();
+  clearCutPreview();
+  for (const r of [...state.markers, ...state.rings, ...state.genRings]) {
+    if (r.parent) r.parent.remove(r);
+    if (r.material) r.material.dispose();
+  }
+  state.markers = [];
+  state.rings = [];
+  state.genRings = [];
+  state.manual = [];
+  state.plans = [];
+  for (const h of state.history) {
+    if (h.oldA) h.oldA.dispose();
+    if (h.oldB) h.oldB.dispose();
+  }
   for (const p of state.parts) {
     scene.remove(p);
     p.geometry.dispose();
+    if (p.material) p.material.dispose();
   }
   for (const d of state.dowels) {
     scene.remove(d);
     d.geometry.dispose();
+    if (d.material) d.material.dispose();
   }
   state.parts = [];
   state.dowels = [];
@@ -55912,11 +56309,6 @@ function clearModel() {
   state.overlap = null;
   state.history = [];
   state.lastPegs = [];
-  state.manual = [];
-  state.markers = [];
-  state.rings = [];
-  state.plans = [];
-  state.genRings = [];
   state.exploded = false;
   state.explodedObj = null;
   state.xray = false;
@@ -55926,6 +56318,7 @@ function clearModel() {
   state.step = 1;
   state.maxStep = 1;
   state.cutMode = "none";
+  state.splitViewAdjusted = false;
   const cg = document.querySelectorAll("#cutGroup button");
   cg.forEach((b) => b.classList.toggle("on", b.dataset.cut === "none"));
   const cp = $("#cutPanel");
@@ -55946,6 +56339,19 @@ function clearModel() {
   if (nj) nj.classList.add("hidden");
   $("#viewTools").classList.add("hidden");
   $("#selectionHud").classList.add("hidden");
+  const mc = $("#manualCount");
+  if (mc) mc.textContent = "0";
+  const ii = $("#interfaceInfo");
+  if (ii) ii.textContent = "\u5728 3D \u89C6\u56FE\u91CC\u70B9\u4E00\u4E2A\u96F6\u4EF6\uFF0C\u518D Shift \u70B9\u4E0E\u5B83\u76F8\u8FDE\u7684\u90A3\u4E2A\u3002";
+  const bs = $("#btnSection");
+  if (bs) bs.classList.remove("on");
+  const be = $("#btnExplode");
+  if (be) {
+    be.textContent = "\u5206\u79BB\u67E5\u770B";
+    be.classList.remove("on");
+  }
+  const bx = $("#btnXray");
+  if (bx) bx.classList.remove("on");
   updateHistoryUI();
   if (grid) {
     scene.remove(grid);
@@ -56040,7 +56446,7 @@ function renderParts() {
     const tag = p === state.a ? "A" : p === state.b ? "B" : "";
     const tris = p.geometry.index ? p.geometry.index.count / 3 : 0;
     row.innerHTML = `<span class="part-tag">${tag}</span>
-      <span class="part-name" title="${p.name}">${p.name}</span>
+      <span class="part-name" title="${esc(p.name)}">${esc(p.name)}</span>
       <span class="part-tris">${fmtTris(tris)}</span>`;
     row.addEventListener("click", (ev) => {
       if (state.step !== 2) {
@@ -56052,11 +56458,6 @@ function renderParts() {
     });
     row.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
-      if (state.step !== 2) {
-        toast("\u5148\u56DE\u5230\u7B2C 2 \u6B65\u518D\u6362\u5173\u8282", "err");
-        return;
-      }
-      selectB(p);
     });
     list.appendChild(row);
   }
@@ -56092,7 +56493,7 @@ function selectA(p) {
 function selectB(p) {
   if (state.busy || !p) return;
   if (!state.a) {
-    toast("\u5148\u7528\u5DE6\u952E\u9009 A\uFF0C\u518D\u53F3\u952E\u9009 B", "err");
+    toast("\u5148\u5DE6\u952E\u70B9 A\uFF0C\u518D\u6309\u4F4F Shift \u70B9 B", "err");
     return;
   }
   if (state.a === p) return;
@@ -56102,6 +56503,8 @@ function selectB(p) {
 function afterSelection() {
   resetView();
   clearManual();
+  clearAutoPreview();
+  clearCutPreview();
   state.info = null;
   updateColors();
   renderParts();
@@ -56122,6 +56525,10 @@ canvas.addEventListener("pointerdown", (e) => {
     lasso.drawing = true;
     const r = canvas.getBoundingClientRect();
     lasso.pts = [{ x: e.clientX - r.left, y: e.clientY - r.top }];
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch (err2) {
+    }
     drawLassoPath();
   }
 });
@@ -56234,25 +56641,31 @@ canvas.addEventListener("pointerup", (e) => {
   }
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
   if (state.busy) return;
+  if (e.button !== 0) return;
   if (state.step === 3 && state.placeMode === "manual") {
     if (state.hoverPoint) addManualPeg(state.hoverPoint);
     return;
   }
   if (state.step !== 2) return;
   const hit = pickAt(e);
-  const right = e.button === 2;
+  const addB = e.shiftKey;
   if (!hit) {
-    if (!right) {
+    if (!addB) {
       state.a = null;
       state.b = null;
       afterSelection();
     }
     return;
   }
-  if (right) selectB(hit.object);
+  if (addB) selectB(hit.object);
   else selectA(hit.object);
 });
 canvas.addEventListener("contextmenu", (e) => {
+  if (lasso.active || lasso.drawing) {
+    e.preventDefault();
+    cancelLasso();
+    return;
+  }
   if (state.step === 2) {
     e.preventDefault();
     return;
@@ -56374,6 +56787,8 @@ function setPlaceMode(mode) {
     focusOnInterface(1.3);
     updateFitNote();
   }
+  if (mode === "auto") updateAutoPreview();
+  else clearAutoPreview();
 }
 function focusOnInterface(margin = 1.25) {
   if (!state.info) return;
@@ -56424,6 +56839,10 @@ function setPartOpacity(p, on) {
 }
 function setExplode(on) {
   if (!state.a || !state.info) return;
+  if (on) {
+    clearCutPreview();
+    clearAutoPreview();
+  }
   if (state.explodedObj) {
     state.explodedObj.position.set(0, 0, 0);
     state.explodedObj = null;
@@ -56505,6 +56924,194 @@ function addGenRings(res) {
     }
   }
 }
+function clearAutoPreview() {
+  ghost.visible = false;
+  for (const r of state.autoRings) {
+    if (r.parent) r.parent.remove(r);
+    r.material.dispose();
+  }
+  state.autoRings = [];
+  const el = $("#autoPreviewNote");
+  if (el) {
+    el.textContent = "";
+    el.className = "fit-note hidden";
+  }
+}
+function scheduleAutoPreview() {
+  clearTimeout(state.autoPreviewTimer);
+  state.autoPreviewTimer = setTimeout(() => updateAutoPreview(), 120);
+}
+function updateAutoPreview() {
+  clearTimeout(state.autoPreviewTimer);
+  state.autoPreviewTimer = null;
+  const token = ++state.autoPreviewToken;
+  const el = $("#autoPreviewNote");
+  if (state.step !== 3 || state.placeMode !== "auto" || !state.a || !state.b || !state.info || state.busy || state.split.mesh) {
+    clearAutoPreview();
+    return;
+  }
+  try {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
+    let point = state.info.center.clone();
+    let plan = planPeg(bvhA, bvhB, point, n, params);
+    let moved = 0;
+    if (!plan.ok) {
+      const arr = placePegs(
+        state.a,
+        state.b,
+        state.info,
+        params.size,
+        params.depth,
+        1,
+        { sizeTol: params.sizeTol, depthTol: params.depthTol }
+      );
+      if (arr.length) {
+        point = arr[0].p.clone();
+        moved = point.distanceTo(state.info.center);
+        plan = planPeg(bvhA, bvhB, point, n, params);
+      }
+    }
+    if (token !== state.autoPreviewToken) return;
+    clearAutoPreview();
+    ghost.material.color.set(plan.ok ? 4176208 : 16273737);
+    if (plan.ok) {
+      const bEnd = params.type === "plug" ? plan.probe.aB - 0.7 : plan.bEnd;
+      const display = { aEnd: plan.aEnd, bEnd, len: Math.max(0.2, bEnd - plan.aEnd) };
+      placeCylinder(ghost, display, params.size / 2, n, point, params);
+      ghost.visible = true;
+      const ringPos = [[plan.probe.sA, 5020415]];
+      if (params.type !== "plug") ringPos.push([plan.probe.sB, 16098851]);
+      for (const [pos, col] of ringPos) {
+        if (!pos) continue;
+        const ring = new Mesh(ringGeo, new MeshBasicMaterial({
+          color: col,
+          transparent: true,
+          opacity: 0.8,
+          depthTest: false,
+          side: DoubleSide
+        }));
+        ring.material.clippingPlanes = state.section ? [clipPlane] : null;
+        ring.position.copy(pos).addScaledVector(n, 0.06);
+        ring.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
+        ring.scale.setScalar(plan.hr);
+        ring.renderOrder = 1002;
+        scene.add(ring);
+        state.autoRings.push(ring);
+      }
+      if (el) {
+        el.className = "fit-note good";
+        el.innerHTML = `\u81EA\u52A8\u4F4D\u7F6E\uFF1A<b>${moved < 0.05 ? "\u63A5\u89E6\u9762\u4E2D\u5FC3" : `\u5DF2\u5916\u79FB ${moved.toFixed(1)} mm`}</b> \xB7 \u5B54 \xD8${(params.size + params.sizeTol).toFixed(2)} \xB7 \u5B54\u6DF1 A ${plan.holeA.toFixed(1)} / B ${plan.holeB.toFixed(1)} \xB7 \u9500\u957F ${plan.len.toFixed(1)} mm` + (plan.limited ? '<br><span class="warn">\u90E8\u5206\u5B54\u6DF1\u53D7\u6750\u6599\u58C1\u539A\u9650\u5236\uFF0C\u5DF2\u81EA\u52A8\u6536\u77ED</span>' : "") + ($("#clearFit") && $("#clearFit").checked && state.cutMode !== "plane" ? '<br><span class="muted">\u751F\u6210\u65F6\u4F1A\u6309\u300C\u6D88\u9664\u4E92\u5D4C\u300D\u540E\u7684\u914D\u5408\u9762\u518D\u5FAE\u8C03\u4E00\u6B21</span>' : "");
+      }
+    } else {
+      const fake = { aEnd: -params.depth, bEnd: params.depth, len: params.depth * 2 };
+      placeCylinder(ghost, fake, params.size / 2, n, state.info.center, params);
+      ghost.visible = true;
+      if (el) {
+        el.className = "fit-note warn";
+        el.innerHTML = `<span class="warn">\u81EA\u52A8\u4F4D\u7F6E\u4E0D\u53EF\u7528\uFF1A${plan.reason || "\u63A5\u89E6\u9762\u592A\u5C0F"}</span><br>\u628A\u76F4\u5F84 / \u6DF1\u5EA6\u6539\u5C0F\uFF0C\u6216\u5207\u5230\u300C\u624B\u52A8\u653E\u7F6E\u300D\u81EA\u5DF1\u70B9\u4E00\u4E2A\u4F4D\u7F6E\u3002`;
+      }
+    }
+  } catch (e) {
+    console.error(e);
+    if (el) {
+      el.className = "fit-note warn";
+      el.textContent = "\u9884\u89C8\u5931\u8D25\uFF1A" + e.message;
+    }
+  }
+}
+function disposeCutPreviewMeshes() {
+  for (const m of state.cutPreviewMeshes) {
+    scene.remove(m);
+    m.geometry.dispose();
+    m.material.dispose();
+  }
+  state.cutPreviewMeshes = [];
+}
+function clearCutPreview() {
+  clearTimeout(state.cutPreviewTimer);
+  state.cutPreviewTimer = null;
+  state.cutPreviewToken++;
+  disposeCutPreviewMeshes();
+  const lg = $("#cutLegend");
+  if (lg) {
+    lg.classList.add("hidden");
+    lg.innerHTML = "";
+  }
+}
+function scheduleCutPreview(delay = 220) {
+  clearTimeout(state.cutPreviewTimer);
+  state.cutPreviewTimer = setTimeout(updateCutPreview3D, delay);
+}
+function updateCutPreview3D() {
+  clearTimeout(state.cutPreviewTimer);
+  const token = ++state.cutPreviewToken;
+  disposeCutPreviewMeshes();
+  const box = $("#cutPrevBox");
+  if (state.step !== 3 || !state.a || !state.b || !state.info || state.split.mesh) return;
+  if (box && !box.checked) return;
+  const clearOn = $("#clearFit") && $("#clearFit").checked;
+  if (state.cutMode !== "plane" && !clearOn) return;
+  const legend = $("#cutLegend");
+  if (legend) {
+    legend.classList.remove("hidden");
+    legend.textContent = "\u8BA1\u7B97\u5207\u524A\u8303\u56F4\u2026";
+  }
+  const previewA = state.a, previewB = state.b, previewInfo = state.info;
+  state.cutPreviewTimer = setTimeout(() => {
+    if (token !== state.cutPreviewToken) return;
+    const valid = state.step === 3 && state.a === previewA && state.b === previewB && state.info === previewInfo && !state.split.mesh && !(box && !box.checked);
+    if (!valid) {
+      if (legend) {
+        legend.classList.add("hidden");
+        legend.innerHTML = "";
+      }
+      return;
+    }
+    let res;
+    try {
+      res = previewCarve(previewA, previewB, previewInfo, getParams());
+    } catch (e) {
+      console.error(e);
+      if (legend) legend.textContent = "\u5207\u524A\u9884\u89C8\u5931\u8D25\uFF1A" + e.message;
+      return;
+    }
+    if (token !== state.cutPreviewToken) {
+      res.items.forEach((it) => it.geo.dispose());
+      return;
+    }
+    if (!res.items.length) {
+      if (legend) legend.textContent = res.error ? "\u5207\u524A\u9884\u89C8\u5931\u8D25\uFF1A" + res.error : "\u8FD9\u4E2A\u4F4D\u7F6E\u6CA1\u6709\u9700\u8981\u5207\u9664\u7684\u6750\u6599";
+      return;
+    }
+    for (const it of res.items) {
+      const color = res.mode === "carve" ? 16273737 : it.kind === "A" ? 5020415 : 16098851;
+      const m = new Mesh(it.geo, new MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+        side: DoubleSide
+      }));
+      m.material.clippingPlanes = state.section ? [clipPlane] : null;
+      m.renderOrder = 900;
+      m.userData.isCutPreview = true;
+      scene.add(m);
+      state.cutPreviewMeshes.push(m);
+    }
+    if (legend) {
+      if (res.mode === "carve") {
+        const other = res.side === "A" ? "B" : "A";
+        legend.innerHTML = `<i class="cdot cut"></i>\u523B <b>${res.side}</b>\uFF1A<b>${res.volume.toFixed(1)} mm\xB3</b> \u4F1A\u88AB\u524A\u6389\uFF0C${other} \u4FDD\u6301\u539F\u5F62`;
+      } else {
+        const va = res.items.filter((it) => it.kind === "A").reduce((s, it) => s + it.volume, 0);
+        const vb = res.items.filter((it) => it.kind === "B").reduce((s, it) => s + it.volume, 0);
+        legend.innerHTML = `<i class="cdot a"></i>A \u5207\u6389 <b>${va.toFixed(1)} mm\xB3</b>\u3000<i class="cdot b"></i>B \u5207\u6389 <b>${vb.toFixed(1)} mm\xB3</b>\u3000\u95F4\u9699 ${(getParams().clearance || 0).toFixed(2)} mm`;
+      }
+    }
+  }, 40);
+}
 function setSplitView(on) {
   for (const p of state.parts) {
     p.material.transparent = on;
@@ -56542,8 +57149,9 @@ function enterSplit(mesh) {
   state.split.baseQuat = splitPlane.quaternion.clone();
   transform.attach(splitPlane);
   transform.setMode("translate");
-  transform.showX = false;
-  transform.showY = false;
+  transform.setSpace("local");
+  transform.showX = true;
+  transform.showY = true;
   transform.showZ = true;
   transform.enabled = true;
   document.querySelectorAll("#gizmoMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "translate"));
@@ -56552,19 +57160,27 @@ function enterSplit(mesh) {
   setXray(true);
   setSplitView(true);
   controls.target.copy(c);
+  if (!state.splitViewAdjusted) {
+    const rel = camera.position.clone().sub(controls.target);
+    rel.applyAxisAngle(new Vector3(0, 0, 1), MathUtils.degToRad(42));
+    camera.position.copy(controls.target).add(rel);
+    state.splitViewAdjusted = true;
+  }
   controls.update();
   syncSplit();
   syncSplitSliders();
   resizeLasso();
-  toast("\u62D6\u7BAD\u5934\u79FB\u52A8 / \u5706\u73AF\u65CB\u8F6C / \u65B9\u5757\u7F29\u653E\uFF0C\u6216\u7528\u4E0B\u9762\u7684\u6ED1\u5757\u548C\u300C\u5708\u9009\u300D");
+  toast("\u62D6\u52A8\u84DD\u8272\u7BAD\u5934 = \u6CBF\u5207\u9762\u6CD5\u7EBF\u524D\u540E\u79FB\u52A8\uFF1B\u5706\u73AF\u65CB\u8F6C\u65B9\u5411\uFF1B\u4E5F\u53EF\u7528\u6ED1\u5757\u6216\u300C\u5708\u9009\u300D");
 }
 function exitSplit() {
+  if (lasso.active || lasso.drawing) cancelLasso(true);
   setSplitView(false);
   state.split.mesh = null;
   splitPlane.visible = false;
   splitEdge.visible = false;
   transform.detach();
   transform.enabled = false;
+  controls.enabled = true;
   $("#splitPanel").classList.add("hidden");
 }
 function syncSplit() {
@@ -56586,21 +57202,36 @@ function syncSplit() {
   const where = Math.abs(dist) < 0.5 ? "\u6B63\u4E2D" : dist > 0 ? `\u504F B \u4FA7 ${dist.toFixed(1)} mm` : `\u504F A \u4FA7 ${(-dist).toFixed(1)} mm`;
   const info = $("#splitInfo");
   if (info) {
-    info.innerHTML = `\u5207\u9762\u4F4D\u7F6E\uFF1A<b>${where}</b> \xB7 \u5927\u5C0F <b>${size.toFixed(0)} mm</b><br>\u5207\u5B8C\u4F1A\u53D8\u6210\u4E24\u4E2A\u96F6\u4EF6\uFF08A \u4E0B / B \u4E0A\uFF09\uFF0C\u95F4\u9699 0.2 mm\u3002` + (Math.abs(dist) > half ? '<br><span class="warn">\u5207\u9762\u5DF2\u7ECF\u5728\u6A21\u578B\u5916\u9762\u4E86</span>' : "");
+    info.innerHTML = `\u5207\u9762\u4F4D\u7F6E\uFF1A<b>${where}</b> \xB7 \u5927\u5C0F <b>${size.toFixed(0)} mm</b><br>\u7EA2/\u7EFF\u7BAD\u5934\uFF1A\u5728\u5207\u9762\u5185\u5E73\u79FB\u3000\u84DD\u7BAD\u5934\uFF1A\u6CBF\u6CD5\u7EBF\u524D\u540E\uFF08\u6539\u53D8\u5207\u5272\u4F4D\u7F6E\uFF09\u3000\u6362\u65B9\u5411\u70B9\u300C\u65CB\u8F6C\u300D\u3002` + (Math.abs(dist) > half ? '<br><span class="warn">\u5207\u9762\u5DF2\u7ECF\u5728\u6A21\u578B\u5916\u9762\u4E86</span>' : "");
   }
 }
 async function confirmSplit() {
   const mesh = state.split.mesh;
-  if (!mesh) return;
+  if (!mesh || state.busy) return;
+  state.busy = true;
   setLoading(true, "\u5207\u5272\u4E2D\u2026");
   await new Promise((r) => setTimeout(r, 30));
   try {
+    for (let i3 = state.history.length - 1; i3 >= 0; i3--) {
+      const h = state.history[i3];
+      if (h.a === mesh || h.b === mesh) {
+        state.history.splice(i3, 1);
+        restoreGroup(h);
+      }
+    }
+    state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
+    clearGenRings();
+    clearAutoPreview();
+    clearCutPreview();
+    updateHistoryUI();
     const res = splitSolid(mesh, state.split.normal, state.split.point, 0.2);
     const mat = mesh.material.clone();
     const nameA = `${mesh.name}_A`;
     const nameB = `${mesh.name}_B`;
     scene.remove(mesh);
     state.parts = state.parts.filter((p) => p !== mesh);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
     const mk = (geo, name) => {
       const m = new Mesh(geo, mat.clone());
       m.name = name;
@@ -56626,6 +57257,7 @@ async function confirmSplit() {
     console.error(e);
     toast(e.message || "\u5207\u5272\u5931\u8D25", "err");
   } finally {
+    state.busy = false;
     setLoading(false);
   }
 }
@@ -56639,6 +57271,18 @@ function resizeLasso() {
   lassoCanvas.height = r.height;
 }
 window.addEventListener("resize", resizeLasso);
+window.addEventListener("blur", () => {
+  if (lasso.active || lasso.drawing) cancelLasso(true);
+});
+canvas.addEventListener("pointercancel", () => {
+  if (lasso.active || lasso.drawing) cancelLasso(true);
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && (lasso.active || lasso.drawing)) {
+    e.preventDefault();
+    cancelLasso();
+  }
+});
 function drawLassoPath() {
   if (!lctx) return;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
@@ -56663,13 +57307,29 @@ function startLasso() {
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
   canvas.style.cursor = "crosshair";
   transform.enabled = false;
-  toast("\u5728\u6A21\u578B\u4E0A\u753B\u4E00\u5708\uFF08\u56F4\u4F4F\u8981\u5207\u7684\u4F4D\u7F6E\uFF09\uFF0C\u677E\u624B\u5373\u751F\u6210\u5207\u9762");
+  controls.enabled = false;
+  toast("\u5728\u6A21\u578B\u4E0A\u753B\u4E00\u5708\uFF08\u56F4\u4F4F\u8981\u5207\u7684\u4F4D\u7F6E\uFF09\uFF0C\u677E\u624B\u751F\u6210\u5207\u9762\uFF1BEsc \u6216\u53F3\u952E\u53D6\u6D88");
+}
+function cancelLasso(silent = false) {
+  if (!lasso.active && !lasso.drawing) return;
+  lasso.drawing = false;
+  lasso.active = false;
+  lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+  canvas.style.cursor = "default";
+  controls.enabled = true;
+  transform.enabled = !!state.split.mesh;
+  if (!silent) toast("\u5DF2\u53D6\u6D88\u5708\u9009");
 }
 function finishLasso() {
+  if (!state.split.mesh) {
+    cancelLasso(true);
+    return;
+  }
   lasso.drawing = false;
   lasso.active = false;
   canvas.style.cursor = "default";
   transform.enabled = true;
+  controls.enabled = true;
   if (lasso.pts.length < 6) {
     lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
     return;
@@ -56677,56 +57337,48 @@ function finishLasso() {
   const rect = canvas.getBoundingClientRect();
   const poly = lasso.pts.map((p) => [p.x, p.y]);
   const mesh = state.split.mesh;
-  const pos = mesh.geometry.attributes.position;
-  const step = Math.max(1, Math.floor(pos.count / 6e4));
-  const v = new Vector3();
-  const picked = [];
-  for (let i3 = 0; i3 < pos.count; i3 += step) {
-    v.fromBufferAttribute(pos, i3);
-    mesh.localToWorld(v);
-    const pr = v.clone().project(camera);
-    if (pr.z > 1) continue;
-    const sx = (pr.x * 0.5 + 0.5) * rect.width;
-    const sy = (-pr.y * 0.5 + 0.5) * rect.height;
-    let inside = false;
-    for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) {
-      const [xi, yi] = poly[a], [xj, yj] = poly[b];
-      if (yi > sy !== yj > sy && sx < (xj - xi) * (sy - yi) / (yj - yi + 1e-12) + xi) inside = !inside;
-    }
-    if (inside) picked.push(v.clone());
+  let pcx = 0, pcy = 0;
+  for (const p of poly) {
+    pcx += p[0];
+    pcy += p[1];
   }
+  pcx /= poly.length;
+  pcy /= poly.length;
+  let screenR = 0;
+  for (const p of poly) screenR = Math.max(screenR, Math.hypot(p[0] - pcx, p[1] - pcy));
+  const ndc = new Vector2(pcx / rect.width * 2 - 1, -(pcy / rect.height) * 2 + 1);
+  const ray = new Raycaster();
+  ray.setFromCamera(ndc, camera);
+  const hits = ray.intersectObject(mesh, false);
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
-  if (picked.length < 30) {
-    toast("\u5708\u91CC\u7684\u6A21\u578B\u592A\u5C11\uFF0C\u753B\u5927\u4E00\u70B9\u518D\u8BD5", "err");
+  if (!hits.length) {
+    toast("\u5708\u7684\u4E2D\u5FC3\u6CA1\u6709\u843D\u5728\u6A21\u578B\u4E0A\uFF0C\u628A\u5708\u5F80\u91CC\u632A\u4E00\u70B9\u518D\u8BD5", "err");
     return;
   }
-  const c = new Vector3();
-  for (const p of picked) c.add(p);
-  c.multiplyScalar(1 / picked.length);
-  let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
-  let maxR = 0;
-  for (const p of picked) {
-    const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
-    xx += dx * dx;
-    xy += dx * dy;
-    xz += dx * dz;
-    yy += dy * dy;
-    yz += dy * dz;
-    zz += dz * dz;
-    maxR = Math.max(maxR, Math.hypot(dx, dy, dz));
-  }
-  const n0 = picked.length;
-  const eig = jacobiEigen3([[xx / n0, xy / n0, xz / n0], [xy / n0, yy / n0, yz / n0], [xz / n0, yz / n0, zz / n0]]);
-  const order = [0, 1, 2].sort((i3, j) => eig.values[i3] - eig.values[j]);
-  const nrm = eig.vectors[order[0]].clone().normalize();
+  const c = hits[0].point.clone();
+  const camDir = new Vector3();
+  camera.getWorldDirection(camDir);
+  const nrm = camDir.clone().negate().normalize();
+  const dist = camera.position.distanceTo(c);
+  const worldPerPixel = 2 * dist * Math.tan(MathUtils.degToRad(camera.fov / 2)) / rect.height;
+  const size = Math.max(8, screenR * worldPerPixel * 2 * 1.08);
   splitPlane.position.copy(c);
   splitPlane.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), nrm);
-  const size = Math.max(8, maxR * 2.4);
   splitPlane.scale.set(size, size, 1);
   transform.attach(splitPlane);
+  transform.enabled = true;
+  transform.setSpace("local");
   syncSplit();
+  rebaseSplit();
+  toast(`\u5DF2\u6309\u5708\u9009\u751F\u6210\u5207\u9762\uFF08\u6CD5\u7EBF\u671D ${nrm.toArray().map((v) => v.toFixed(2)).join(", ")}\uFF09`);
+}
+function rebaseSplit() {
+  if (!state.split.mesh) return;
+  state.split.basePos = splitPlane.position.clone();
+  state.split.baseNormal = new Vector3(0, 0, 1).applyQuaternion(splitPlane.quaternion).normalize();
+  state.split.baseQuat = splitPlane.quaternion.clone();
+  state.split.normal.copy(state.split.baseNormal);
   syncSplitSliders();
-  toast(`\u5DF2\u6309\u5708\u9009\u751F\u6210\u5207\u9762\uFF08\u6CD5\u7EBF\u671D ${nrm.toArray().map((v2) => v2.toFixed(2)).join(", ")}\uFF09`);
 }
 function syncSplitSliders() {
   const posEl = $("#splitPos"), rotEl = $("#splitRot"), sizeEl = $("#splitSize");
@@ -56740,10 +57392,13 @@ function syncSplitSliders() {
 }
 function restoreCurrentPair() {
   if (!state.a || !state.b) return false;
-  const idx = state.history.findIndex((h2) => h2.a === state.a && h2.b === state.b);
+  const idx = state.history.findIndex((h) => h.a === state.a && h.b === state.b);
   if (idx < 0) return false;
-  const h = state.history.splice(idx, 1)[0];
-  restoreGroup(h);
+  const extra = state.history.length - 1 - idx;
+  while (state.history.length > idx) restoreGroup(state.history.pop());
+  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
+  clearGenRings();
+  if (extra > 0) toast(`\u4E3A\u4FDD\u8BC1\u4E00\u81F4\uFF0C\u5DF2\u8FDE\u540C\u540E\u9762\u7684 ${extra} \u7EC4\u4E00\u8D77\u56DE\u9000`);
   state.info = analyzeContact(state.a, state.b);
   state.overlap = state.info ? measureOverlap(state.a, state.b) : null;
   renderInterfaceInfo();
@@ -56753,6 +57408,7 @@ function restoreCurrentPair() {
 }
 function setStep(n) {
   n = Math.max(1, Math.min(state.maxStep, n));
+  if (n !== 2 && state.split.mesh) exitSplit();
   state.step = n;
   document.querySelectorAll("#stepper .step").forEach((b) => {
     const k = +b.dataset.step;
@@ -56780,6 +57436,13 @@ function setStep(n) {
     cutQuad.visible = false;
     cutEdge.visible = false;
   }
+  if (n === 3) {
+    updateAutoPreview();
+    scheduleCutPreview(80);
+  } else {
+    clearAutoPreview();
+    clearCutPreview();
+  }
   updateStepButtons();
   const p = $("#panel");
   if (p) p.scrollTop = 0;
@@ -56798,7 +57461,7 @@ function renderInterfaceInfo() {
     return;
   }
   const ov = state.overlap;
-  el.innerHTML = `<b class="a">A ${state.a.name}</b> \u2194 <b class="b">B ${state.b.name}</b><br>\u63A5\u89E6\u70B9 ${state.info.count} \xB7 RMS ${state.info.rms.toFixed(2)} mm \xB7 \u9762\u79EF ${state.info.area.toFixed(0)} mm\xB2` + (ov === null ? "" : ov > 0.5 ? `<br><span class="warn">\u4E24\u4EF6\u4E92\u5D4C ${ov.toFixed(1)} mm\xB3</span>\uFF1A\u76F4\u63A5\u6253\u5370\u4F1A\u88C5\u4E0D\u8FDB\u53BB\uFF0C\u7B2C 3 \u6B65\u4F1A\u81EA\u52A8\u76F8\u51CF\u4FEE\u6389\u3002` : `<br><span class="good">\u4E24\u4EF6\u65E0\u4E92\u5D4C\uFF08${(ov || 0).toFixed(1)} mm\xB3\uFF09</span>\uFF0C\u53EF\u76F4\u63A5\u52A0\u9500\u9489\u3002`);
+  el.innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 ${state.info.count} \xB7 RMS ${state.info.rms.toFixed(2)} mm \xB7 \u9762\u79EF ${state.info.area.toFixed(0)} mm\xB2` + (ov === null ? "" : ov > 0.5 ? `<br><span class="warn">\u4E24\u4EF6\u4E92\u5D4C ${ov.toFixed(1)} mm\xB3</span>\uFF1A\u76F4\u63A5\u6253\u5370\u4F1A\u88C5\u4E0D\u8FDB\u53BB\uFF0C\u7B2C 3 \u6B65\u4F1A\u81EA\u52A8\u76F8\u51CF\u4FEE\u6389\u3002` : `<br><span class="good">\u4E24\u4EF6\u65E0\u4E92\u5D4C\uFF08${(ov || 0).toFixed(1)} mm\xB3\uFF09</span>\uFF0C\u53EF\u76F4\u63A5\u52A0\u9500\u9489\u3002`);
 }
 function updateStepButtons() {
   const ready = !!(state.a && state.b && state.info);
@@ -56839,7 +57502,15 @@ function sectionNormal() {
 function setSection(on) {
   if (on && state.exploded) setExplode(false);
   state.section = on;
-  const targets = [...state.parts, ...state.dowels, ...state.markers, ...state.genRings];
+  const targets = [
+    ...state.parts,
+    ...state.dowels,
+    ...state.markers,
+    ...state.genRings,
+    ...state.cutPreviewMeshes,
+    ...state.autoRings,
+    ghost
+  ];
   for (const o of targets) {
     if (!o.material) continue;
     o.material.clippingPlanes = on ? [clipPlane] : null;
@@ -56869,50 +57540,61 @@ function setSection(on) {
 }
 async function analyze() {
   if (!state.a || !state.b) return;
+  const token = ++state.analyzeToken;
+  const selA = state.a, selB = state.b;
   setLoading(true, "\u68C0\u6D4B\u63A5\u89E6\u9762\u2026");
   await new Promise((r) => setTimeout(r, 20));
   try {
-    const info = analyzeContact(state.a, state.b);
+    const info = analyzeContact(selA, selB);
+    if (token !== state.analyzeToken || state.a !== selA || state.b !== selB) return;
     if (!info) throw new Error("\u4E24\u4EF6\u4E4B\u95F4\u6CA1\u6709\u63A5\u89E6\u9762\uFF1A\u8BF7\u786E\u8BA4\u5B83\u4EEC\u5728\u88C5\u914D\u4F4D\u7F6E\u3001\u8868\u9762\u8D34\u5408\uFF08\u7F1D\u9699 < 0.8 mm\uFF09");
     state.info = info;
-    state.overlap = measureOverlap(state.a, state.b);
+    state.overlap = measureOverlap(selA, selB);
     $("#selectionHud").classList.remove("hidden");
-    $("#selectionHud").innerHTML = `<b class="a">A ${state.a.name}</b> \u2194 <b class="b">B ${state.b.name}</b><br>\u63A5\u89E6\u70B9 <b>${info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${info.area.toFixed(0)} mm\xB2</b>` + (info.rms > 0.25 ? " \xB7 \u66F2\u9762\u63A5\u53E3\uFF08\u5DF2\u6309\u5E73\u5747\u6CD5\u7EBF\u5904\u7406\uFF09" : "") + (state.overlap > 0.5 ? `<br><span style="color:#ffb4b0">\u4E24\u4EF6\u4E92\u5D4C ${state.overlap.toFixed(1)} mm\xB3\uFF0C\u9700\u5728\u7B2C 3 \u6B65\u52FE\u9009\u201C\u6D88\u9664\u4E92\u5D4C\u201D</span>` : "");
+    $("#selectionHud").innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${info.area.toFixed(0)} mm\xB2</b>` + (info.rms > 0.25 ? " \xB7 \u66F2\u9762\u63A5\u53E3\uFF08\u5DF2\u6309\u5E73\u5747\u6CD5\u7EBF\u5904\u7406\uFF09" : "") + (state.overlap > 0.5 ? `<br><span style="color:#ffb4b0">\u4E24\u4EF6\u4E92\u5D4C ${state.overlap.toFixed(1)} mm\xB3\uFF0C\u9700\u5728\u7B2C 3 \u6B65\u52FE\u9009\u201C\u6D88\u9664\u4E92\u5D4C\u201D</span>` : "");
     renderInterfaceInfo();
     unlockStep(3);
     updateStepButtons();
     if (state.placeMode === "manual") focusOnInterface();
     updateFitNote();
     updateStats();
+    updateAutoPreview();
+    scheduleCutPreview();
   } catch (e) {
+    if (token !== state.analyzeToken || state.a !== selA || state.b !== selB) return;
     state.info = null;
     updateStepButtons();
     $("#selectionHud").classList.remove("hidden");
-    $("#selectionHud").innerHTML = `<b class="a">A</b> \u2194 <b class="b">B</b><br><span style="color:#ffb4b0">${e.message}</span>`;
+    $("#selectionHud").innerHTML = `<b class="a">A</b> \u2194 <b class="b">B</b><br><span style="color:#ffb4b0">${esc(e.message)}</span>`;
     toast(e.message, "err");
   } finally {
-    setLoading(false);
+    if (token === state.analyzeToken) setLoading(false);
   }
 }
 function getParams() {
+  const num = (sel, dflt2) => {
+    const el = $(sel);
+    const v = el ? parseFloat(el.value) : NaN;
+    return Number.isFinite(v) ? v : dflt2;
+  };
   return {
     type: document.querySelector("#typeGroup button.on").dataset.type,
     style: $("#style").value,
     shape: $("#shape").value,
-    depth: parseFloat($("#depth").value) || 4,
-    depthTol: parseFloat($("#depthTol").value) || 0,
-    size: parseFloat($("#size").value) || 2.5,
-    sizeTol: parseFloat($("#sizeTol").value) || 0,
+    depth: Math.max(0.5, num("#depth", 4)),
+    depthTol: Math.max(0, num("#depthTol", 0)),
+    size: Math.max(0.8, num("#size", 2)),
+    sizeTol: Math.max(0, num("#sizeTol", 0)),
     count: 1,
     centered: false,
     clearInterference: $("#clearFit") ? $("#clearFit").checked : true,
-    clearance: parseFloat($("#clearance") ? $("#clearance").value : 0.2) || 0.2,
+    clearance: Math.min(1, Math.max(0, num("#clearance", 0.2))),
     carveSide: $("#carveSide") ? $("#carveSide").value : "B",
     cutMode: state.cutMode,
-    cutSize: parseFloat($("#cutSize") ? $("#cutSize").value : 16) || 16,
-    cutTiltU: parseFloat($("#cutTiltU") ? $("#cutTiltU").value : 0) || 0,
-    cutTiltV: parseFloat($("#cutTiltV") ? $("#cutTiltV").value : 0) || 0,
-    cutOffset: parseFloat($("#cutOffset") ? $("#cutOffset").value : 0) || 0
+    cutSize: Math.max(3, num("#cutSize", 16)),
+    cutTiltU: num("#cutTiltU", 0),
+    cutTiltV: num("#cutTiltV", 0),
+    cutOffset: num("#cutOffset", 0)
   };
 }
 async function doGenerate() {
@@ -56930,6 +57612,8 @@ async function doGenerate() {
       params.count = state.manual.length;
     }
     const keepIsolate = state.isolate;
+    const prevIdx = state.history.findIndex((h) => h.a === state.a && h.b === state.b);
+    const prev2 = prevIdx >= 0 ? state.history[prevIdx] : null;
     if (restoreCurrentPair() && !state.info) {
       throw new Error("\u56DE\u9000\u65E7\u7ED3\u679C\u540E\u68C0\u6D4B\u4E0D\u5230\u63A5\u89E6\u9762\uFF0C\u8BF7\u91CD\u65B0\u9009\u4E00\u6B21\u5173\u8282");
     }
@@ -56971,11 +57655,50 @@ async function doGenerate() {
     setXray(true);
     setExplode(true);
     focusOnInterface(1.3);
+    clearAutoPreview();
+    clearCutPreview();
     updateHistoryUI();
-    $("#selectionHud").innerHTML = `<b class="a">A ${state.a.name}</b> \u2194 <b class="b">B ${state.b.name}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b><br>` + (res.cutApplied ? `<span style="color:#9fe0ff">\u5DF2\u5E73\u9762\u5207\u5272 ${res.cutArea} mm\xB2 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : res.overlapBefore > 0.5 ? `<span style="color:#8ee6a8">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : `<span style="color:#8ee6a8">\u63A5\u53E3\u8D34\u5408</span>`);
+    $("#selectionHud").innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b><br>` + (res.cutApplied ? `<span style="color:#9fe0ff">\u5DF2\u5E73\u9762\u5207\u5272 ${res.cutArea} mm\xB2 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : res.overlapBefore > 0.5 ? `<span style="color:#8ee6a8">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : `<span style="color:#8ee6a8">\u63A5\u53E3\u8D34\u5408</span>`);
     toast(`\u7B2C ${state.history.length} \u7EC4\u5B8C\u6210\uFF1A${res.count} \u6839\u9500\u9489`, "ok");
   } catch (e) {
     console.error(e);
+    if (prev && state.a && state.b && state.info) {
+      try {
+        const rparams = { ...prev.params, positions: prev.positions };
+        const rres = generate(state.a, state.b, state.info, rparams);
+        const oldA = state.a.geometry, oldB = state.b.geometry;
+        state.a.geometry = rres.geoA;
+        state.b.geometry = rres.geoB;
+        const added = [];
+        rres.dowelGeos.forEach((g, i3) => {
+          const d = new Mesh(g, matDowel.clone());
+          d.name = `\u9500\u9489 ${i3 + 1}`;
+          d.userData.isDowel = true;
+          d.userData.pair = [state.a, state.b];
+          scene.add(d);
+          state.dowels.push(d);
+          added.push(d);
+        });
+        state.history.push({
+          a: state.a,
+          b: state.b,
+          oldA,
+          oldB,
+          dowels: added,
+          params: rparams,
+          positions: rres.positions
+        });
+        state.lastPegs = rres.positions;
+        addGenRings(rres);
+        updateHistoryUI();
+        showResult(rres, rparams, 0);
+        toast("\u8FD9\u6B21\u751F\u6210\u5931\u8D25\uFF0C\u5DF2\u6062\u590D\u5230\u4E0A\u4E00\u6B21\u7684\u7ED3\u679C", "err");
+        $("#btnGenerate").disabled = false;
+        return;
+      } catch (e2) {
+        console.error("\u56DE\u9000\u4E0A\u4E00\u6B21\u7ED3\u679C\u4E5F\u5931\u8D25", e2);
+      }
+    }
     toast(e.message || "\u751F\u6210\u5931\u8D25", "err");
     $("#btnGenerate").disabled = false;
   } finally {
@@ -57003,8 +57726,8 @@ function showResult(res, params, ms) {
     ${res.stats && res.stats.length ? `<div><span class="k">\u5B54\u6DF1</span> <span class="v">A ${res.stats.map((s2) => s2.holeA.toFixed(1)).join(" / ")} \xB7 B ${res.stats.map((s2) => s2.holeB.toFixed(1)).join(" / ")} mm</span></div>
     <div><span class="k">\u9500\u957F</span> <span class="v">${res.stats.map((s2) => s2.pegLen.toFixed(1)).join(" / ")} mm</span></div>
     <div><span class="k">\u63A5\u53E3</span> <span class="v">${res.stats.map((s2) => gapText(s2.gap)).join(" / ")}</span></div>` : ""}
-    <div><span class="k">A</span> <span class="v">${state.a.name} \xB7 ${fmtTris(trisA)}\u9762</span></div>
-    <div><span class="k">B</span> <span class="v">${state.b.name} \xB7 ${fmtTris(trisB)}\u9762</span></div>
+    <div><span class="k">A</span> <span class="v">${esc(state.a.name)} \xB7 ${fmtTris(trisA)}\u9762</span></div>
+    <div><span class="k">B</span> <span class="v">${esc(state.b.name)} \xB7 ${fmtTris(trisB)}\u9762</span></div>
     ${res.dowelGeos.length ? `<div><span class="k">\u72EC\u7ACB\u9500\u9489</span> <span class="v">\u672C\u7EC4 ${res.dowelGeos.length} \u4E2A \xB7 \u7D2F\u8BA1 ${state.dowels.length} \u4E2A</span></div>` : ""}
 
     ${res.stats && res.stats.some((s2) => s2.limited) ? `<div class="bad">\u90E8\u5206\u4F4D\u7F6E\u6750\u6599\u4E0D\u591F\u6DF1\uFF0C\u5B54\u6DF1\u5DF2\u81EA\u52A8\u6536\u5230\u6750\u6599\u5141\u8BB8\u503C\u3002</div>` : ""}
@@ -57058,7 +57781,7 @@ function updateHistoryUI() {
   card.classList.toggle("hidden", state.history.length === 0);
   $("#historyCount").textContent = `${state.history.length} \u7EC4 / ${total} \u6839`;
   $("#historyList").innerHTML = state.history.map(
-    (h, i3) => `<div class="history-row"><span>${i3 + 1}. ${h.a.name} \u2194 ${h.b.name}</span><b>${h.positions.length} \u6839</b></div>`
+    (h, i3) => `<div class="history-row"><span>${i3 + 1}. ${esc(h.a.name)} \u2194 ${esc(h.b.name)}</span><b>${h.positions.length} \u6839</b></div>`
   ).join("");
   $("#btnUndo").disabled = state.history.length === 0;
   $("#btnExport").disabled = state.history.length === 0;
@@ -57184,7 +57907,9 @@ $("#btnExport3mf").addEventListener("click", async () => {
       toast(`\u8FD9\u6B21\u8981\u5199 ${(tris / 1e6).toFixed(1)}M \u9762\uFF0C\u6587\u4EF6\u4F1A\u5F88\u5927\uFF1B\u5207\u7247\u8F6F\u4EF6\u53EF\u80FD\u5403\u4E0D\u6D88\uFF0C\u5EFA\u8BAE\u5BFC\u51FA\u8303\u56F4\u9009\u300C\u4EC5\u4FEE\u6539\u7684\u96F6\u4EF6\u300D`, "err");
       await new Promise((r) => setTimeout(r, 600));
     }
-    const { blob } = await build3MF(parts, state.palette, (m) => setLoading(true, m));
+    const { blob } = await build3MF(parts, state.palette, (m) => setLoading(true, m), {
+      assembly: $("#exportAssembly") ? $("#exportAssembly").checked : true
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -57241,6 +57966,10 @@ dropCard.addEventListener("drop", (e) => {
   loadFiles(Array.from(e.dataTransfer.files));
 });
 var dragDepth = 0;
+document.addEventListener("contextmenu", (e) => {
+  if (e.target.closest && e.target.closest("input, textarea, select")) return;
+  if (e.target.closest && e.target.closest("#app")) e.preventDefault();
+});
 window.addEventListener("dragenter", (e) => {
   e.preventDefault();
   dragDepth++;
@@ -57272,6 +58001,8 @@ function applyCutMode(mode) {
   }
   updateCutPreview();
   refreshMarkers();
+  scheduleAutoPreview();
+  scheduleCutPreview();
 }
 document.querySelectorAll("#cutGroup button").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -57289,6 +58020,8 @@ document.querySelectorAll("#cutGroup button").forEach((btn) => {
     $("#cutOffsetVal").textContent = parseFloat($("#cutOffset").value).toFixed(1) + " mm";
     updateCutPreview();
     refreshMarkers();
+    scheduleAutoPreview();
+    scheduleCutPreview();
   });
 });
 document.querySelectorAll("#placeGroup button").forEach((btn) => {
@@ -57314,6 +58047,7 @@ document.querySelectorAll("#typeGroup button").forEach((btn) => {
     document.querySelectorAll("#typeGroup button").forEach((b) => b.classList.remove("on"));
     btn.classList.add("on");
     updateParamNote(btn.dataset.type);
+    scheduleAutoPreview();
   });
 });
 function updateFitNote() {
@@ -57343,12 +58077,21 @@ updateParamNote("dowel");
   $(sel).addEventListener("input", () => {
     updateFitNote();
     refreshMarkers();
+    scheduleAutoPreview();
   });
 });
 ["#shape", "#style"].forEach((sel) => {
   $(sel).addEventListener("change", () => {
     refreshMarkers();
+    scheduleAutoPreview();
   });
+});
+$("#clearFit")?.addEventListener("change", () => scheduleCutPreview());
+$("#carveSide")?.addEventListener("change", () => scheduleCutPreview());
+$("#clearance")?.addEventListener("input", () => scheduleCutPreview());
+$("#cutPrevBox")?.addEventListener("change", (e) => {
+  if (e.target.checked) scheduleCutPreview(60);
+  else clearCutPreview();
 });
 updateFitNote();
 function refreshMarkers() {
@@ -57366,13 +58109,10 @@ document.querySelectorAll("#gizmoMode button").forEach((btn) => {
     document.querySelectorAll("#gizmoMode button").forEach((b) => b.classList.remove("on"));
     btn.classList.add("on");
     transform.setMode(btn.dataset.mode);
+    transform.setSpace("local");
     transform.showX = true;
     transform.showY = true;
     transform.showZ = true;
-    if (btn.dataset.mode === "translate") {
-      transform.showX = false;
-      transform.showY = false;
-    }
   });
 });
 $("#btnSplitStart").addEventListener("click", () => {
@@ -57552,7 +58292,87 @@ window.__dowel = {
   get lassoState() {
     return { active: lasso.active, pts: lasso.pts.length };
   },
+  get cameraDir() {
+    const d = new Vector3();
+    camera.getWorldDirection(d);
+    return d.toArray().map((v) => +v.toFixed(4));
+  },
+  get gizmoState() {
+    return {
+      space: transform.space,
+      mode: transform.mode,
+      enabled: transform.enabled,
+      showX: transform.showX,
+      showY: transform.showY,
+      showZ: transform.showZ,
+      controls: controls.enabled
+    };
+  },
+  get autoPreview() {
+    return {
+      visible: ghost.visible,
+      pos: ghost.position.toArray().map((v) => +v.toFixed(2)),
+      scale: ghost.scale.toArray().map((v) => +v.toFixed(3)),
+      color: "#" + ghost.material.color.getHexString(),
+      note: $("#autoPreviewNote") && $("#autoPreviewNote").textContent || ""
+    };
+  },
+  get cutPreview() {
+    return {
+      meshes: state.cutPreviewMeshes.length,
+      legend: $("#cutLegend") && $("#cutLegend").textContent || "",
+      visible: !!($("#cutLegend") && !$("#cutLegend").classList.contains("hidden"))
+    };
+  },
+  measureCurrentOverlap() {
+    if (!state.a || !state.b) return null;
+    return measureOverlap(state.a, state.b);
+  },
+  async debugExport3mf(assembly = true, filename = "debug_export.3mf") {
+    const list = state.parts.map((p) => ({ name: p.name, geometry: p.geometry }));
+    state.dowels.forEach((d, i3) => list.push({ name: `dowel_${i3 + 1}`, geometry: d.geometry }));
+    const res = await build3MF(list, state.palette, () => {
+    }, { assembly });
+    const url = URL.createObjectURL(res.blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5e3);
+    return { size: res.blob.size, objects: res.objects, assembly: res.assembly, paint: res.paint };
+  },
+  async debugBuild3mf(assembly = true) {
+    const list = state.parts.map((p) => ({ name: p.name, geometry: p.geometry }));
+    state.dowels.forEach((d, i3) => list.push({ name: `dowel_${i3 + 1}`, geometry: d.geometry }));
+    const res = await build3MF(list, state.palette, () => {
+    }, { assembly });
+    const zip = await import_jszip3.default.loadAsync(await res.blob.arrayBuffer());
+    const xml = await zip.file("3D/3dmodel.model").async("string");
+    const ms = zip.file("Metadata/model_settings.config") ? await zip.file("Metadata/model_settings.config").async("string") : "";
+    return {
+      size: res.blob.size,
+      paint: res.paint,
+      objects: res.objects,
+      assembly: res.assembly,
+      palette: res.palette,
+      counts: {
+        paint: (xml.match(/paint_color=/g) || []).length,
+        base: (xml.match(/<base /g) || []).length,
+        components: (xml.match(/<component /g) || []).length,
+        items: (xml.match(/<item /g) || []).length,
+        p1: (xml.match(/ p1="/g) || []).length
+      },
+      head: xml.slice(0, 220),
+      msHead: ms.slice(0, 320)
+    };
+  },
   lassoSelect(poly) {
+    if (!state.split.mesh) {
+      toast("\u5148\u8FDB\u5165\u6574\u4EF6\u5207\u5272", "err");
+      return;
+    }
     lasso.pts = poly.map((p) => ({ x: p[0], y: p[1] }));
     finishLasso();
   },
@@ -57568,6 +58388,18 @@ window.__dowel = {
     if (!state.split.mesh) return;
     splitPlane.position.addScaledVector(state.split.normal, d);
     syncSplit();
+  },
+  splitHandleScreen(offset = 10) {
+    if (!state.split.mesh) return null;
+    const r = canvas.getBoundingClientRect();
+    const toS = (v) => {
+      const p = v.clone().project(camera);
+      return { x: (p.x * 0.5 + 0.5) * r.width + r.left, y: (-p.y * 0.5 + 0.5) * r.height + r.top };
+    };
+    return {
+      center: toS(splitPlane.position.clone()),
+      tip: toS(splitPlane.position.clone().addScaledVector(state.split.normal, offset))
+    };
   },
   rotateSplit(axis, deg) {
     if (!state.split.mesh) return;

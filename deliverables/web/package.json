@@ -1,6 +1,6 @@
 {
   "name": "dowel-studio",
-  "version": "1.1.1",
+  "version": "1.2.1",
   "description": "销钉工坊：浏览器里给 3D 打印模型加销钉（纯前端，模型不上传）",
   "main": "index.js",
   "scripts": {
