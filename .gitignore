@@ -39,3 +39,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# ---- 大模型性能测试件（34MB，用 make_big_stl.mjs 本地生成）----
+deliverables/web/testdata/big_perf.stl
