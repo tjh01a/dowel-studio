@@ -56,12 +56,28 @@
       <button id="btnSplitStart" class="ghost wide">整件切割（切开一个零件）</button>
 
       <div id="splitPanel" class="hidden">
-        <div class="segmented three" id="gizmoMode">
+        <div class="segmented two" id="splitMode">
+          <button data-mode="local" class="on">局部切刀</button>
+          <button data-mode="whole">整件两半</button>
+        </div>
+        <div class="segmented two" id="gizmoMode" style="margin-top:8px">
           <button data-mode="translate" class="on">移动</button>
           <button data-mode="rotate">旋转</button>
-          <button data-mode="scale">缩放</button>
         </div>
-        <div id="splitInfo" class="fit-note"></div>
+        <div id="splitInfo" class="fit-note" style="margin-top:8px"></div>
+
+        <div class="field">
+          <label>圈选朝向</label>
+          <select id="splitOrient">
+            <option value="auto">自动（细长则横切，否则平行屏幕）</option>
+            <option value="limb">横切肢体（垂直于走向）</option>
+            <option value="screen">平行屏幕</option>
+            <option value="vertical">竖直</option>
+            <option value="horizontal">水平</option>
+            <option value="face">贴合该面（切面平行于表面）</option>
+          </select>
+        </div>
+        <button id="btnLasso" class="ghost wide">圈选：在模型上画一圈定切面</button>
 
         <div class="field">
           <label>沿法线位置 <em id="splitPosVal">0.0 mm</em></label>
@@ -73,17 +89,41 @@
             <input type="range" id="splitRot" min="-90" max="90" step="1" value="0" />
           </div>
           <div>
-            <label>大小 <em id="splitSizeVal">0 mm</em></label>
-            <input type="range" id="splitSize" min="4" max="120" step="1" value="20" />
+            <label>锯缝 <em id="splitKerfVal">0.20 mm</em></label>
+            <input type="range" id="splitKerf" min="0.05" max="1" step="0.05" value="0.2" />
           </div>
         </div>
-
-        <button id="btnLasso" class="ghost wide">圈选：在模型上画一圈定切面</button>
-        <div class="row2">
-          <button id="btnSplitFlip" class="ghost">翻转切面</button>
-          <button id="btnSplitOk" class="primary">确认切割</button>
+        <div class="field">
+          <label>作用半径（只切这么大范围）<em id="splitRadiusVal">10 mm</em>
+            <span class="inline-check"><input type="checkbox" id="splitSquare" /> 方片</span>
+          </label>
+          <input type="range" id="splitRadius" min="2" max="120" step="0.5" value="10" />
         </div>
-        <button id="btnSplitCancel" class="ghost wide" style="margin-top:8px">取消</button>
+        <div class="row2">
+          <button id="btnSplitFit" class="ghost">贴合当前部位</button>
+          <button id="btnSplitWhole" class="ghost">覆盖整件</button>
+        </div>
+
+        <div id="splitStatus" class="fit-note" style="margin-top:8px"></div>
+        <div id="splitSlotBox" class="slot-box hidden">
+          <div class="slot-note">这一刀没有把材料完全分开。</div>
+          <div class="row2">
+            <button id="btnSplitGrow" class="ghost">加大范围</button>
+            <button id="btnSplitSlot" class="primary">保留为开槽</button>
+          </div>
+          <button id="btnSplitSlotCancel" class="ghost wide" style="margin-top:6px">取消</button>
+        </div>
+
+        <div class="split-actions">
+          <div class="row2">
+            <button id="btnSplitFlip" class="ghost">翻转切面</button>
+            <button id="btnSplitOk" class="primary">确认切割</button>
+          </div>
+          <div class="row2">
+            <button id="btnSplitUndo" class="ghost" disabled>撤销上一次切割</button>
+            <button id="btnSplitCancel" class="ghost">取消</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -270,6 +310,6 @@
     <div id="cutLegend" class="cut-legend hidden"></div>
   </main>
 </div>
-<script type="module" src="bundle.js?v=121"></script>
+<script type="module" src="bundle.js?v=130"></script>
 </body>
 </html>

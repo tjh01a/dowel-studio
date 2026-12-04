@@ -458,3 +458,46 @@ input[type="range"] {
 .fit-note.warn { color: #ffb4b0; }
 /* 切削图例上移，避免和第 3 步左下角的 selectionHud 叠在一起 */
 .cut-legend { bottom: 66px; }
+
+/* ---- v1.3 局部切刀面板 ---- */
+.fit-note .cdot {
+  width: 9px; height: 9px; border-radius: 50%;
+  display: inline-block; margin-right: 5px; vertical-align: -1px;
+}
+.fit-note .cdot.cut { background: #ff4d4d; }
+.fit-note .cdot.a { background: #4c9aff; }
+.fit-note .cdot.b { background: #f5a623; }
+.slot-box {
+  margin: 8px 0 10px;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid #5a3a2e;
+  background: #1d1411;
+}
+.slot-note {
+  font-size: 11px; color: #ffb4b0; margin-bottom: 8px; line-height: 1.5;
+}
+.slot-box .row2 { margin-top: 0; }
+#splitPanel .segmented.two { margin-bottom: 2px; }
+#splitPanel .field { margin-top: 9px; }
+#splitPanel .row2 { margin-top: 9px; }
+
+/* 面板压缩：操作按钮吸底，主按钮永远可见 */
+#splitPanel .split-actions {
+  position: sticky;
+  bottom: -12px;
+  margin: 10px -12px -12px;
+  padding: 10px 12px 12px;
+  background: var(--panel-2);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  z-index: 3;
+}
+#splitPanel .split-actions .row2 { margin-top: 8px; }
+#splitPanel .split-actions .row2:first-child { margin-top: 0; }
+.inline-check {
+  float: right; font-size: 10.5px; color: var(--muted);
+  display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+}
+.inline-check input { accent-color: var(--accent); margin: 0; }
+#splitPanel .field label { display: block; }

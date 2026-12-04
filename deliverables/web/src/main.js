@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import { FBXExporter } from '@comfyorg/fbx-exporter-three';
 import { build3MF } from './export3mf.js';
 import { parseFiles } from './loaders.js';
-import { initManifold, analyzeContact, generate, insidePoly, distToPoly, planPeg, placePegs, bvhOf, measureOverlap, cutNormal, splitSolid, previewCarve } from './geom.js';
+import { initManifold, analyzeContact, generate, insidePoly, distToPoly, planPeg, placePegs, bvhOf, measureOverlap, cutNormal, previewCarve, splitLocal, previewSplit, cutOutline, shapeAxes, fitCutterToPoints, refineCutterBySection, KERF_MIN } from './geom.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
@@ -36,8 +36,28 @@ const state = {
   xrayPref: true,
   cutMode: 'none',
   palette: [],
-  split: { mesh: null, normal: new THREE.Vector3(1, 0, 0), point: new THREE.Vector3(), size: 20 },
+  split: {
+    mesh: null,
+    normal: new THREE.Vector3(1, 0, 0),
+    point: new THREE.Vector3(),
+    size: 20,            // 直径（兼容旧字段，等于 radius * 2）
+    radius: 10,          // 作用半径：切刀只在半径内下刀
+    kerf: 0.2,           // 锯缝厚度
+    shape: 'disc',       // 'disc' 圆盘 | 'square' 方片
+    mode: 'local',       // 'local' 局部切刀 | 'whole' 整件两半
+    orient: 'auto',      // 圈选朝向：auto / screen / vertical / horizontal / limb
+    basePos: new THREE.Vector3(),
+    baseNormal: new THREE.Vector3(1, 0, 0),
+    baseQuat: new THREE.Quaternion(),
+    diag: 100,           // 零件包围盒对角线，「覆盖整件」用
+  },
   splitViewAdjusted: false,
+  splitHistory: [],
+  splitPreviewTimer: null,
+  splitPreviewToken: 0,
+  splitPreview: null,
+  splitPreviewMeshes: [],
+  lassoNote: null,
   plans: [],
   rings: [],
   genRings: [],
@@ -109,20 +129,50 @@ function previewGeo(shape, style) {
   }
   return g;
 }
-const splitPlane = new THREE.Mesh(
-  new THREE.PlaneGeometry(1, 1),
-  new THREE.MeshBasicMaterial({ color: 0x54c8ff, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthTest: false })
+/* 切刀：圆盘（可拖动的手柄对象）+ 白色边环 + 作用范围笼 + 切面交线 + 红色锯缝预览 */
+const splitDisc = new THREE.Mesh(
+  new THREE.CircleGeometry(1, 72),
+  new THREE.MeshBasicMaterial({ color: 0x54c8ff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthTest: false })
 );
-splitPlane.visible = false;
-splitPlane.renderOrder = 994;
-scene.add(splitPlane);
-const splitEdge = new THREE.LineSegments(
-  new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)),
-  new THREE.LineBasicMaterial({ color: 0x7fdcff, transparent: true, opacity: 0.95, depthTest: false })
+splitDisc.visible = false;
+splitDisc.renderOrder = 994;
+scene.add(splitDisc);
+
+const circlePts = [];
+for (let i = 0; i < 72; i++) {
+  const a = i / 72 * Math.PI * 2;
+  circlePts.push(new THREE.Vector3(Math.cos(a), Math.sin(a), 0));
+}
+const splitRing = new THREE.LineLoop(
+  new THREE.BufferGeometry().setFromPoints(circlePts),
+  new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false })
 );
-splitEdge.visible = false;
-splitEdge.renderOrder = 995;
-scene.add(splitEdge);
+splitRing.visible = false;
+splitRing.renderOrder = 996;
+scene.add(splitRing);
+
+// 作用范围笼：沿法线方向的一根圆柱线框，直观表达「只有这根柱子里的材料会被锯」
+const zoneGeo = new THREE.CylinderGeometry(1, 1, 2, 16, 1, true);
+zoneGeo.rotateX(Math.PI / 2);   // 轴向改成 Z（= 切面法线）
+const splitZone = new THREE.LineSegments(
+  new THREE.EdgesGeometry(zoneGeo),
+  new THREE.LineBasicMaterial({ color: 0xffa53d, transparent: true, opacity: 0.55, depthTest: false })
+);
+splitZone.visible = false;
+splitZone.renderOrder = 993;
+scene.add(splitZone);
+
+const splitOutline = new THREE.LineSegments(
+  new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0xffe066, transparent: true, opacity: 1, depthTest: false })
+);
+splitOutline.visible = false;
+splitOutline.renderOrder = 998;
+scene.add(splitOutline);
+
+const kerfMat = new THREE.MeshBasicMaterial({
+  color: 0xff4d4d, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide,
+});
 
 const transform = new TransformControls(camera, renderer.domElement);
 transform.setSize(1.15);
@@ -211,6 +261,13 @@ function clearModel() {
     if (h.oldA) h.oldA.dispose();
     if (h.oldB) h.oldB.dispose();
   }
+  // 切割撤销栈里保存着被替换掉的原零件几何，换模型时一起释放
+  for (const rec of state.splitHistory) {
+    if (rec.prev && rec.prev.geometry) rec.prev.geometry.dispose();
+    if (rec.prev && rec.prev.material) rec.prev.material.dispose();
+  }
+  state.splitHistory = [];
+  updateSplitUndoButton();
   for (const p of state.parts) {
     scene.remove(p);
     p.geometry.dispose();
@@ -994,7 +1051,8 @@ function updateCutPreview3D() {
   }, 40);
 }
 
-/* ---------------------------------------------------------------- 整件切割 */function setSplitView(on) {
+/* ---------------------------------------------------------------- 整件切割（v1.3 局部切刀） */
+function setSplitView(on) {
   for (const p of state.parts) {
     p.material.transparent = on;
     p.material.opacity = on ? 0.62 : 1;
@@ -1003,42 +1061,252 @@ function updateCutPreview3D() {
   }
 }
 
+function perpOf(axis) {
+  const ref = Math.abs(axis.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  return new THREE.Vector3().crossVectors(axis, ref).normalize();
+}
+
+function cutterOf() {
+  const s = state.split;
+  return {
+    point: s.point.clone(),
+    normal: s.normal.clone().normalize(),
+    radius: s.radius,
+    kerf: s.kerf,
+    shape: s.shape,
+  };
+}
+
+function placeCutterVisuals() {
+  const s = state.split;
+  splitRing.position.copy(splitDisc.position);
+  splitRing.quaternion.copy(splitDisc.quaternion);
+  splitRing.scale.setScalar(s.radius);
+  splitZone.position.copy(splitDisc.position);
+  splitZone.quaternion.copy(splitDisc.quaternion);
+  splitZone.scale.set(s.radius, s.radius, Math.max(s.radius * 0.6, 6));
+}
+
+function syncSplit() {
+  if (!state.split.mesh) return;
+  const s = state.split;
+  const n = new THREE.Vector3(0, 0, 1).applyQuaternion(splitDisc.quaternion).normalize();
+  s.normal.copy(n);
+  s.point.copy(splitDisc.position);
+  s.size = s.radius * 2;
+  splitDisc.scale.set(s.radius, s.radius, 1);
+  placeCutterVisuals();
+
+  const box = new THREE.Box3().setFromObject(s.mesh);
+  const c = box.getCenter(new THREE.Vector3());
+  const half = box.getSize(new THREE.Vector3()).length() * 0.5;
+  const dist = s.point.clone().sub(c).dot(n);
+  const info = $('#splitInfo');
+  if (info) {
+    const where = Math.abs(dist) < 0.5 ? '正中' : (dist > 0 ? `偏 B 侧 ${dist.toFixed(1)} mm` : `偏 A 侧 ${(-dist).toFixed(1)} mm`);
+    info.innerHTML =
+      `位置 <b>${where}</b> · 半径 <b>${s.radius.toFixed(1)}</b> · 锯缝 <b>${s.kerf.toFixed(2)}</b> mm` +
+      (Math.abs(dist) > half ? ' <span class="warn">· 已在模型外</span>' : '');
+  }
+  scheduleSplitPreview();
+}
+
+function applyCutter(point, normal, radius, opts = {}) {
+  const s = state.split;
+  if (!s.mesh) return;
+  if (point) splitDisc.position.copy(point);
+  if (normal) {
+    splitDisc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal.clone().normalize());
+  }
+  if (radius != null) s.radius = Math.max(1, radius);
+  splitDisc.scale.set(s.radius, s.radius, 1);
+  syncSplit();
+  if (opts.rebase !== false) rebaseSplit();
+}
+
+/* 把当前切面记成滑块 / 微调的基准，并复位位置与旋转滑块 */
+function rebaseSplit() {
+  if (!state.split.mesh) return;
+  const s = state.split;
+  s.basePos = splitDisc.position.clone();
+  s.baseNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(splitDisc.quaternion).normalize();
+  s.baseQuat = splitDisc.quaternion.clone();
+  s.normal.copy(s.baseNormal);
+  syncSplitSliders();
+}
+
+function syncSplitSliders() {
+  const s = state.split;
+  const posEl = $('#splitPos'), rotEl = $('#splitRot');
+  if (!posEl) return;
+  $('#splitPosVal').textContent = '0.0 mm';
+  $('#splitRotVal').textContent = '0°';
+  posEl.value = '0';
+  rotEl.value = '0';
+  const rEl = $('#splitRadius');
+  if (rEl) {
+    rEl.max = String(Math.max(20, Math.ceil(s.diag)));
+    rEl.value = String(s.radius);
+    $('#splitRadiusVal').textContent = s.radius.toFixed(1) + ' mm';
+  }
+  const kEl = $('#splitKerf');
+  if (kEl) {
+    kEl.value = String(s.kerf);
+    $('#splitKerfVal').textContent = s.kerf.toFixed(2) + ' mm';
+  }
+}
+
+/* ---------------------------------------------------------------- 切削预览 */
+function clearSplitPreview() {
+  clearTimeout(state.splitPreviewTimer);
+  state.splitPreviewTimer = null;
+  ++state.splitPreviewToken;
+  for (const m of state.splitPreviewMeshes) {
+    scene.remove(m);
+    if (m.geometry) m.geometry.dispose();
+  }
+  state.splitPreviewMeshes = [];
+  splitOutline.visible = false;
+  if (splitOutline.geometry) splitOutline.geometry.dispose();
+  splitOutline.geometry = new THREE.BufferGeometry();
+  const st = $('#splitStatus');
+  if (st) { st.textContent = ''; st.className = 'fit-note'; }
+  const slot = $('#splitSlotBox');
+  if (slot) slot.classList.add('hidden');
+  state.splitPreview = null;
+}
+
+function scheduleSplitPreview() {
+  if (!state.split.mesh) return;
+  clearTimeout(state.splitPreviewTimer);
+  state.splitPreviewTimer = setTimeout(runSplitPreview, 150);
+}
+
+function runSplitPreview() {
+  const s = state.split;
+  if (!s.mesh) return;
+  const token = ++state.splitPreviewToken;
+  const mesh = s.mesh;
+  const cutter = cutterOf();
+  const tri = mesh.geometry.index
+    ? mesh.geometry.index.count / 3
+    : mesh.geometry.attributes.position.count / 3;
+  const heavy = tri > 1500000;   // 超大模型只算统计，不生成预览网格，保证拖动不卡
+  let pv, outline;
+  try {
+    pv = previewSplit(mesh, cutter, { kerfGeo: !heavy });
+    outline = (pv.ok && !heavy) ? cutOutline(mesh, cutter) : new Float32Array(0);
+  } catch (e) {
+    pv = { ok: false, error: e.message || String(e), stats: null };
+    outline = new Float32Array(0);
+  }
+  if (token !== state.splitPreviewToken || state.split.mesh !== mesh) {
+    if (pv && pv.kerf && pv.kerf.geo) pv.kerf.geo.dispose();
+    return;
+  }
+  applySplitPreview(pv, outline);
+}
+
+function applySplitPreview(pv, outline) {
+  for (const m of state.splitPreviewMeshes) {
+    scene.remove(m);
+    if (m.geometry) m.geometry.dispose();
+  }
+  state.splitPreviewMeshes = [];
+  state.splitPreview = pv;
+
+  if (pv.kerf && pv.kerf.geo) {
+    const m = new THREE.Mesh(pv.kerf.geo, kerfMat);
+    m.renderOrder = 900;
+    m.userData.isSplitPreview = true;
+    scene.add(m);
+    state.splitPreviewMeshes.push(m);
+  }
+  if (outline && outline.length) {
+    if (splitOutline.geometry) splitOutline.geometry.dispose();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(outline, 3));
+    splitOutline.geometry = g;
+    splitOutline.visible = true;
+  } else {
+    splitOutline.visible = false;
+  }
+  renderSplitStatus(pv);
+}
+
+function renderSplitStatus(pv) {
+  const st = $('#splitStatus'), slot = $('#splitSlotBox');
+  if (!st) return;
+  if (!pv.ok) {
+    st.className = 'fit-note warn';
+    st.textContent = pv.error || '预览失败';
+    if (slot) slot.classList.add('hidden');
+    return;
+  }
+  const cm3 = v => (v / 1000).toFixed(2) + ' cm³';
+  const stats = pv.stats || {};
+  let html = `<i class="cdot cut"></i>将被锯掉 <b>${pv.kerfVolume.toFixed(1)} mm³</b>`;
+  if (pv.separated) {
+    st.className = 'fit-note good';
+    html += `<br>结果：切成 <b>${stats.solidCount}</b> 件　` +
+      `<i class="cdot a"></i>A 侧 <b>${cm3(pv.volA)}</b>　` +
+      `<i class="cdot b"></i>B 侧 <b>${cm3(pv.volB)}</b>`;
+    if (stats.groupMode === 'main-vs-rest') {
+      html += `<br><span class="warn">按位置分不出两侧，已按「主体 / 其余」归组</span>`;
+    }
+    if (stats.debris) html += `<br>有 ${stats.debris} 块碎屑已并回主体`;
+    if (slot) slot.classList.add('hidden');
+  } else {
+    st.className = 'fit-note warn';
+    html += `<br><span class="warn">没有切断：只开了一道 ${state.split.kerf.toFixed(2)} mm 的槽，模型仍是一个整体</span>`;
+    if (stats.cavityCount) html += `<br>切刀没把材料完全分开，试试「加大范围」或「贴合当前部位」`;
+    if (slot) slot.classList.remove('hidden');
+  }
+  st.innerHTML = html;
+}
+
+/* ---------------------------------------------------------------- 进入 / 退出 */
 function enterSplit(mesh) {
   if (!mesh) { toast('先点一个零件', 'err'); return; }
   const box = new THREE.Box3().setFromObject(mesh);
   const c = box.getCenter(new THREE.Vector3());
   const sz = box.getSize(new THREE.Vector3());
-  const size = Math.max(Math.max(sz.x, sz.y, sz.z) * 1.15, 8);
+  const s = state.split;
+  s.diag = Math.max(8, sz.length());
+  s.mode = 'local';
+  s.kerf = 0.2;
+  s.shape = 'disc';
+  // 默认就够小：不会一进来就把整个模型切开
+  s.radius = Math.max(4, Math.min(Math.min(sz.x, sz.y, sz.z) * 0.6, 30));
 
-  // 切面朝向相机，方便直接看到
   const dir = new THREE.Vector3();
   camera.getWorldDirection(dir);
   const n = dir.clone().negate().normalize();
 
-  splitPlane.position.copy(c);
-  splitPlane.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-  splitPlane.scale.set(size, size, 1);
-  splitPlane.visible = true;
-  splitEdge.visible = true;
-  splitEdge.position.copy(splitPlane.position);
-  splitEdge.quaternion.copy(splitPlane.quaternion);
-  splitEdge.scale.copy(splitPlane.scale);
+  splitDisc.position.copy(c);
+  splitDisc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  splitDisc.scale.set(s.radius, s.radius, 1);
+  splitDisc.visible = true;
+  splitRing.visible = true;
+  splitZone.visible = true;
 
-  state.split.mesh = mesh;
-  state.split.normal.copy(n);
-  state.split.point.copy(c);
-  state.split.size = size;
-  state.split.basePos = c.clone();
-  state.split.baseNormal = n.clone();
-  state.split.baseQuat = splitPlane.quaternion.clone();
+  s.mesh = mesh;
+  s.normal.copy(n);
+  s.point.copy(c);
+  s.size = s.radius * 2;
 
-  transform.attach(splitPlane);
+  transform.attach(splitDisc);
   transform.setMode('translate');
   transform.setSpace('local');   // Z 轴 = 切面法线（前后）；X/Y 在切面内平移
   transform.showX = true; transform.showY = true; transform.showZ = true;
   transform.enabled = true;
 
   document.querySelectorAll('#gizmoMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === 'translate'));
+  document.querySelectorAll('#splitMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === s.mode));
+  const sq = $('#splitSquare');
+  if (sq) sq.checked = s.shape === 'square';
+  const oEl = $('#splitOrient');
+  if (oEl) oEl.value = s.orient;
   $('#splitPanel').classList.remove('hidden');
   setIsolate(false);
   setXray(true);
@@ -1053,53 +1321,62 @@ function enterSplit(mesh) {
     state.splitViewAdjusted = true;
   }
   controls.update();
+  placeCutterVisuals();
+  rebaseSplit();
   syncSplit();
-  syncSplitSliders();
   resizeLasso();
-  toast('拖动蓝色箭头 = 沿切面法线前后移动；圆环旋转方向；也可用滑块或「圈选」');
+  updateSplitUndoButton();
+  toast('拖蓝色箭头 = 沿法线前后移动；圆环 = 旋转；也可以在模型上画一圈定切面');
 }
 
 function exitSplit() {
   if (lasso.active || lasso.drawing) cancelLasso(true);
+  clearSplitPreview();
   setSplitView(false);
   state.split.mesh = null;
-  splitPlane.visible = false;
-  splitEdge.visible = false;
+  splitDisc.visible = false;
+  splitRing.visible = false;
+  splitZone.visible = false;
+  splitOutline.visible = false;
   transform.detach();
   transform.enabled = false;
   controls.enabled = true;
   $('#splitPanel').classList.add('hidden');
 }
 
-function syncSplit() {
-  if (!state.split.mesh) return;
-  const n = new THREE.Vector3(0, 0, 1).applyQuaternion(splitPlane.quaternion).normalize();
-  const size = Math.max(2, splitPlane.scale.x);
-  splitPlane.scale.set(size, size, 1);
-  splitEdge.position.copy(splitPlane.position);
-  splitEdge.quaternion.copy(splitPlane.quaternion);
-  splitEdge.scale.copy(splitPlane.scale);
-  state.split.normal.copy(n);
-  state.split.point.copy(splitPlane.position);
-  state.split.size = size;
-
-  const mesh = state.split.mesh;
-  const box = new THREE.Box3().setFromObject(mesh);
-  const c = box.getCenter(new THREE.Vector3());
-  const half = box.getSize(new THREE.Vector3()).length() * 0.5;
-  const dist = splitPlane.position.clone().sub(c).dot(n);
-  const where = Math.abs(dist) < 0.5 ? '正中' : (dist > 0 ? `偏 B 侧 ${dist.toFixed(1)} mm` : `偏 A 侧 ${(-dist).toFixed(1)} mm`);
-  const info = $('#splitInfo');
-  if (info) {
-    info.innerHTML = `切面位置：<b>${where}</b> · 大小 <b>${size.toFixed(0)} mm</b><br>` +
-      `红/绿箭头：在切面内平移　蓝箭头：沿法线前后（改变切割位置）　换方向点「旋转」。` +
-      (Math.abs(dist) > half ? '<br><span class="warn">切面已经在模型外面了</span>' : '');
-  }
+function updateSplitUndoButton() {
+  const b = $('#btnSplitUndo');
+  if (b) b.disabled = !state.splitHistory.length;
 }
 
+/* 「贴合当前部位」：按切面处的实际截面求刚好能切断的圆心与半径 */
+function fitCutterToPart() {
+  const s = state.split;
+  if (!s.mesh) return;
+  const n = s.normal.clone().normalize();
+  const refined = refineCutterBySection(s.mesh, {
+    point: s.point.clone(), normal: n, radius: 1e6, kerf: s.kerf, shape: s.shape,
+  });
+  if (!refined) { toast('切面没有穿过模型，先把切面挪到模型上', 'err'); return; }
+  applyCutter(refined.point, refined.normal, refined.radius);
+  toast(`已贴合当前部位：作用半径 ${s.radius.toFixed(1)} mm`);
+}
+
+function coverWholePart() {
+  const s = state.split;
+  if (!s.mesh) return;
+  s.mode = 'whole';
+  document.querySelectorAll('#splitMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === 'whole'));
+  applyCutter(null, null, s.diag);
+  toast('已覆盖整件：效果与「整件两半」相同');
+}
+
+/* ---------------------------------------------------------------- 确认 / 撤销 */
 async function confirmSplit() {
   const mesh = state.split.mesh;
   if (!mesh || state.busy) return;
+  const s = state.split;
+  const cutter = cutterOf();
   state.busy = true;
   setLoading(true, '切割中…');
   await new Promise(r => setTimeout(r, 30));
@@ -1119,16 +1396,9 @@ async function confirmSplit() {
     clearCutPreview();
     updateHistoryUI();
 
-    const res = splitSolid(mesh, state.split.normal, state.split.point, 0.2);
+    const res = splitLocal(mesh, cutter);
     const mat = mesh.material.clone();
-    const nameA = `${mesh.name}_A`;
-    const nameB = `${mesh.name}_B`;
-
-    scene.remove(mesh);
-    state.parts = state.parts.filter(p => p !== mesh);
-    mesh.geometry.dispose();
-    mesh.material.dispose();
-
+    const parentName = mesh.name;
     const mk = (geo, name) => {
       const m = new THREE.Mesh(geo, mat.clone());
       m.name = name;
@@ -1137,19 +1407,48 @@ async function confirmSplit() {
       state.parts.push(m);
       return m;
     };
-    const A = mk(res.geoA, nameA);
-    const B = mk(res.geoB, nameB);
 
-    exitSplit();
-    state.a = A; state.b = B;
-    updateColors();
-    renderParts();
-    updateStats();
-    setStep(2);
-    await analyze();
-    unlockStep(3);
-    updateStepButtons();
-    toast(`已切开：${nameA} / ${nameB}，可以继续布点`);
+    if (res.separated) {
+      const nameA = `${parentName}_A`, nameB = `${parentName}_B`;
+      scene.remove(mesh);
+      state.parts = state.parts.filter(p => p !== mesh);
+      const A = mk(res.geoA, nameA);
+      const B = mk(res.geoB, nameB);
+      state.splitHistory.push({ name: parentName, prev: mesh, next: [A, B], kind: 'split' });
+      if (state.splitHistory.length > 10) {
+        const old = state.splitHistory.shift();
+        if (old.prev && old.prev.geometry) old.prev.geometry.dispose();
+      }
+      exitSplit();
+      state.a = A; state.b = B;
+      updateColors();
+      renderParts();
+      updateStats();
+      setStep(2);
+      await analyze();
+      unlockStep(3);
+      updateStepButtons();
+      const big = res.volA >= res.volB ? nameA : nameB;
+      toast(`已切开：${nameA} / ${nameB}（主体是 ${big}），可以继续布点`);
+    } else {
+      // 只开了一道槽：零件数不变
+      const m = mk(res.geoRest, parentName);
+      m.userData = { ...mesh.userData, isPart: true };
+      m.position.copy(mesh.position);
+      m.quaternion.copy(mesh.quaternion);
+      m.scale.copy(mesh.scale);
+      scene.remove(mesh);
+      state.parts = state.parts.filter(p => p !== mesh);
+      if (state.a === mesh) state.a = m;
+      if (state.b === mesh) state.b = m;
+      state.splitHistory.push({ name: parentName, prev: mesh, next: [m], kind: 'slot' });
+      exitSplit();
+      updateColors();
+      renderParts();
+      updateStats();
+      toast(`已在 ${parentName} 上开了一道 ${s.kerf.toFixed(2)} mm 的槽（没有切断）`);
+    }
+    updateSplitUndoButton();
   } catch (e) {
     console.error(e);
     toast(e.message || '切割失败', 'err');
@@ -1159,10 +1458,43 @@ async function confirmSplit() {
   }
 }
 
-/* ---------------------------------------------------------------- 圈选定切面 */
+function undoSplit() {
+  const rec = state.splitHistory.pop();
+  if (!rec) { toast('没有可以撤销的切割', 'err'); return; }
+  if (state.busy) return;
+  for (const m of rec.next) {
+    for (let i = state.history.length - 1; i >= 0; i--) {
+      const h = state.history[i];
+      if (h.a === m || h.b === m) { state.history.splice(i, 1); restoreGroup(h); }
+    }
+    scene.remove(m);
+    state.parts = state.parts.filter(p => p !== m);
+    if (m.geometry) m.geometry.dispose();
+    if (m.material) m.material.dispose();
+  }
+  const prev = rec.prev;
+  if (prev.material) prev.material.opacity = 1;
+  scene.add(prev);
+  if (!state.parts.includes(prev)) state.parts.push(prev);
+  state.a = prev;
+  state.b = null;
+  state.info = null;
+  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
+  clearGenRings();
+  clearAutoPreview();
+  clearCutPreview();
+  updateColors();
+  renderParts();
+  updateStats();
+  updateHistoryUI();
+  updateSplitUndoButton();
+  toast(`已撤销切割：${rec.name} 恢复原样`);
+}
+
+/* ---------------------------------------------------------------- 圈选定切面（v1.3 重写） */
 const lassoCanvas = $('#lasso');
 const lctx = lassoCanvas.getContext('2d');
-const lasso = { active: false, drawing: false, pts: [], baseRot: 0 };
+const lasso = { active: false, drawing: false, pts: [], fadeToken: 0 };
 
 function resizeLasso() {
   if (!lassoCanvas) return;
@@ -1180,25 +1512,82 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-function drawLassoPath() {
+/* 最小包围圆：先取质心 + 最大半径，再把圆心朝最远点收缩 */
+function minEnclosingCircle(pts) {
+  let cx = 0, cy = 0;
+  for (const p of pts) { cx += p.x; cy += p.y; }
+  cx /= pts.length; cy /= pts.length;
+  let r = 0;
+  for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
+  for (let it = 0; it < 24; it++) {
+    let far = null, fd = -1;
+    for (const p of pts) {
+      const d = Math.hypot(p.x - cx, p.y - cy);
+      if (d > fd) { fd = d; far = p; }
+    }
+    if (fd <= r + 1e-6) break;
+    const t = (fd - r) / (2 * fd);
+    cx += (far.x - cx) * t;
+    cy += (far.y - cy) * t;
+    r = 0;
+    for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
+  }
+  return { x: cx, y: cy, r };
+}
+
+function drawLassoPath(alpha = 1, pts = lasso.pts, circ = null) {
   if (!lctx) return;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
-  if (lasso.pts.length < 2) return;
+  if (pts.length < 2) return;
+  lctx.save();
+  lctx.globalAlpha = alpha;
   lctx.beginPath();
-  lctx.moveTo(lasso.pts[0].x, lasso.pts[0].y);
-  for (const p of lasso.pts) lctx.lineTo(p.x, p.y);
+  lctx.moveTo(pts[0].x, pts[0].y);
+  for (const p of pts) lctx.lineTo(p.x, p.y);
   lctx.strokeStyle = '#ff5d5d';
   lctx.lineWidth = 2.5;
   lctx.lineJoin = 'round';
   lctx.stroke();
   lctx.fillStyle = 'rgba(255, 93, 93, .12)';
   lctx.fill();
+  const c = circ || (pts.length >= 6 ? minEnclosingCircle(pts) : null);
+  if (c) {
+    lctx.setLineDash([6, 5]);
+    lctx.beginPath();
+    lctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+    lctx.strokeStyle = '#7fdcff';
+    lctx.lineWidth = 1.6;
+    lctx.stroke();
+    lctx.setLineDash([]);
+    lctx.beginPath();
+    lctx.moveTo(c.x - 7, c.y); lctx.lineTo(c.x + 7, c.y);
+    lctx.moveTo(c.x, c.y - 7); lctx.lineTo(c.x, c.y + 7);
+    lctx.strokeStyle = '#ffffff';
+    lctx.lineWidth = 1.6;
+    lctx.stroke();
+  }
+  lctx.restore();
+}
+
+function fadeLasso(pts, circ) {
+  const token = ++lasso.fadeToken;
+  const t0 = performance.now();
+  const dur = 620;
+  const step = () => {
+    if (token !== lasso.fadeToken) return;
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    drawLassoPath(1 - k, pts, circ);
+    if (k < 1) requestAnimationFrame(step);
+    else lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+  };
+  requestAnimationFrame(step);
 }
 
 function startLasso() {
   if (!state.split.mesh) { toast('先进入整件切割', 'err'); return; }
   lasso.active = true;
   lasso.pts = [];
+  ++lasso.fadeToken;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
   canvas.style.cursor = 'crosshair';
   transform.enabled = false;
@@ -1210,11 +1599,70 @@ function cancelLasso(silent = false) {
   if (!lasso.active && !lasso.drawing) return;
   lasso.drawing = false;
   lasso.active = false;
+  ++lasso.fadeToken;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
   canvas.style.cursor = 'default';
   controls.enabled = true;
   transform.enabled = !!state.split.mesh;
   if (!silent) toast('已取消圈选');
+}
+
+/* 屏幕上某点对应的模型表面点（BVH 加速；圈心落在空处时用最近点兜底） */
+function surfacePointAt(sx, sy, rect, mesh) {
+  const ndc = new THREE.Vector2((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1);
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(ndc, camera);
+  const inv = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
+  const local = ray.ray.clone().applyMatrix4(inv);
+  const bvh = bvhOf(mesh);
+  const hit = bvh.raycastFirst(local, THREE.DoubleSide);
+  if (hit) return hit.point.clone().applyMatrix4(mesh.matrixWorld);
+  const box = new THREE.Box3().setFromObject(mesh);
+  const c = box.getCenter(new THREE.Vector3());
+  const t = Math.max(0, c.clone().sub(ray.ray.origin).dot(ray.ray.direction));
+  const q = ray.ray.origin.clone().addScaledVector(ray.ray.direction, t);
+  const qLocal = q.clone().applyMatrix4(inv);
+  const near = bvh.closestPointToPoint(qLocal, new THREE.Vector3());
+  if (!near) return null;
+  if (near.distance > box.getSize(new THREE.Vector3()).length() * 0.15) return null;
+  return near.point.clone().applyMatrix4(mesh.matrixWorld);
+}
+
+/* 圈内 61 点采样（1 个圆心 + 3 圈同心环 × 20），收集模型表面命中点 */
+function sampleCircleHits(cx, cy, R, mesh, rect) {
+  const pts = [];
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const inv = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
+  const bvh = bvhOf(mesh);
+  const add = (sx, sy) => {
+    ndc.set((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const local = ray.ray.clone().applyMatrix4(inv);
+    const hit = bvh.raycastFirst(local, THREE.DoubleSide);
+    if (hit) pts.push(hit.point.clone().applyMatrix4(mesh.matrixWorld));
+  };
+  add(cx, cy);
+  for (const f of [0.34, 0.67, 1.0]) {
+    for (let k = 0; k < 20; k++) {
+      const a = k / 20 * Math.PI * 2;
+      add(cx + Math.cos(a) * R * f, cy + Math.sin(a) * R * f);
+    }
+  }
+  return pts;
+}
+
+/* 竖直切面：法线水平且垂直于视线（相机 up 是 Z） */
+function verticalNormal(camDir) {
+  const n = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0, 0, 1));
+  if (n.lengthSq() < 1e-8) return new THREE.Vector3(1, 0, 0);
+  return n.normalize();
+}
+
+/* 法线符号：让它朝向观察者（与视线夹角更小），符合“翻转切面可换边”的直觉 */
+function pickSign(v, camDir) {
+  const u = v.clone().normalize();
+  return u.dot(camDir) > 0 ? u.negate() : u;
 }
 
 function finishLasso() {
@@ -1224,67 +1672,71 @@ function finishLasso() {
   canvas.style.cursor = 'default';
   transform.enabled = true;
   controls.enabled = true;
-  if (lasso.pts.length < 6) { lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height); return; }
+  const pts = lasso.pts.slice();
+  if (pts.length < 6) { lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height); return; }
 
   const rect = canvas.getBoundingClientRect();
-  const poly = lasso.pts.map(p => [p.x, p.y]);
   const mesh = state.split.mesh;
+  const s = state.split;
+  const circ = minEnclosingCircle(pts);
 
-  // 圈的中心 → 当前视角下模型表面上的一个点，作为切面中心
-  let pcx = 0, pcy = 0;
-  for (const p of poly) { pcx += p[0]; pcy += p[1]; }
-  pcx /= poly.length; pcy /= poly.length;
-  let screenR = 0;
-  for (const p of poly) screenR = Math.max(screenR, Math.hypot(p[0] - pcx, p[1] - pcy));
+  const anchor = surfacePointAt(circ.x, circ.y, rect, mesh);
+  if (!anchor) {
+    lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+    toast('圈没有落在模型上，把圈往模型上挪一点再试', 'err');
+    return;
+  }
 
-  const ndc = new THREE.Vector2((pcx / rect.width) * 2 - 1, -(pcy / rect.height) * 2 + 1);
-  const ray = new THREE.Raycaster();
-  ray.setFromCamera(ndc, camera);
-  const hits = ray.intersectObject(mesh, false);
-  lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
-  if (!hits.length) { toast('圈的中心没有落在模型上，把圈往里挪一点再试', 'err'); return; }
-  const c = hits[0].point.clone();
-
-  // 圈选 = 以手画的圈定位置和大小，切面平行于你画圈时正对的视角。
-  // 竖着画一圈 → 竖着的切面；要横切请画横圈或用「旋转」。
   const camDir = new THREE.Vector3();
   camera.getWorldDirection(camDir);
-  const nrm = camDir.clone().negate().normalize();
-  const dist = camera.position.distanceTo(c);
-  const worldPerPixel = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / rect.height;
-  const size = Math.max(8, screenR * worldPerPixel * 2 * 1.08);   // 略大于手画的圈
+  const samples = sampleCircleHits(circ.x, circ.y, circ.r, mesh, rect);
+  const ax = samples.length >= 8 ? shapeAxes(samples) : null;
 
-  splitPlane.position.copy(c);
-  splitPlane.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
-  splitPlane.scale.set(size, size, 1);
-  transform.attach(splitPlane);
-  transform.enabled = true;
-  transform.setSpace('local');
-  syncSplit();
-  // 圈选结果成为新的基准，滑块从这里继续微调（否则一拖滑块就跳回旧切面）
-  rebaseSplit();
-  toast(`已按圈选生成切面（法线朝 ${nrm.toArray().map(v => v.toFixed(2)).join(', ')}）`);
-}
+  let normal = null, mode = s.orient;
+  if (s.orient === 'screen') {
+    normal = camDir.clone().negate();
+  } else if (s.orient === 'vertical') {
+    normal = verticalNormal(camDir);
+  } else if (s.orient === 'horizontal') {
+    normal = new THREE.Vector3(0, 0, 1);
+  } else if (s.orient === 'limb') {
+    if (!ax) { toast('圈太小或没盖住模型，判断不出走向', 'err'); return; }
+    normal = pickSign(ax.axes[0], camDir);
+  } else if (s.orient === 'face') {
+    if (!ax) { toast('圈太小或没盖住模型，判断不出朝向', 'err'); return; }
+    normal = pickSign(ax.axes[2], camDir);
+  } else {
+    // auto：只有明确细长（圈住的是肢体/杆件）才横切，其余一律退回「平行屏幕」。
+    // 贴面（扁平）不作为默认 —— 圈到一块平面时，切面平行于表面几乎总是用户不想要的。
+    if (ax && ax.elong >= 1.5) { normal = pickSign(ax.axes[0], camDir); mode = 'limb'; }
+    else { normal = camDir.clone().negate(); mode = 'screen'; }
+  }
 
-/* 把当前切面记成滑块 / 微调的基准，并复位三个滑块 */
-function rebaseSplit() {
-  if (!state.split.mesh) return;
-  state.split.basePos = splitPlane.position.clone();
-  state.split.baseNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(splitPlane.quaternion).normalize();
-  state.split.baseQuat = splitPlane.quaternion.clone();
-  state.split.normal.copy(state.split.baseNormal);
-  syncSplitSliders();
-}
+  let cutter;
+  if (mode === 'screen') {
+    const dist = camera.position.distanceTo(anchor);
+    const worldPerPixel = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / rect.height;
+    cutter = { point: anchor.clone(), normal: normal.clone(), radius: Math.max(4, circ.r * worldPerPixel * 1.08) };
+  } else {
+    if (samples.length < 8) { toast('圈太小或没盖住模型，已按视角定面', 'err'); mode = 'screen'; }
+    cutter = samples.length >= 8
+      ? fitCutterToPoints(samples, normal, anchor)
+      : { point: anchor.clone(), normal: normal.clone(), radius: 6 };
+    // 采样只落在朝向相机的半边，圆心会偏、半径会偏小 → 用切面真实截面修正
+    const refined = refineCutterBySection(mesh, { ...cutter, kerf: s.kerf, shape: s.shape });
+    if (refined) cutter = refined;
+  }
 
-function syncSplitSliders() {
-  const posEl = $('#splitPos'), rotEl = $('#splitRot'), sizeEl = $('#splitSize');
-  if (!posEl) return;
-  $('#splitPosVal').textContent = '0.0 mm';
-  $('#splitRotVal').textContent = '0°';
-  $('#splitSizeVal').textContent = state.split.size.toFixed(0) + ' mm';
-  posEl.value = '0';
-  rotEl.value = '0';
-  sizeEl.value = String(Math.min(120, Math.max(4, Math.round(state.split.size))));
+  s.mode = 'local';
+  document.querySelectorAll('#splitMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === 'local'));
+  applyCutter(cutter.point, cutter.normal, cutter.radius);
+  fadeLasso(pts, circ);
+  state.lassoNote = { mode, samples: samples.length, radius: cutter.radius, elong: ax ? ax.elong : null, flat: ax ? ax.flat : null };
+
+  const label = { limb: '横切肢体', face: '贴合该面', screen: '平行屏幕', vertical: '竖直', horizontal: '水平' }[mode] || mode;
+  const tip = mode === 'screen' && s.orient === 'auto'
+    ? '（没能判断走向，可在下拉里改成「横切肢体」）' : '';
+  toast(`已按圈选定面：${label} · 作用半径 ${cutter.radius.toFixed(1)} mm${tip}`);
 }
 
 /* 当前这对如果已经生成过，先回退到原始几何，避免在旧孔上继续操作。
@@ -2002,6 +2454,25 @@ document.querySelectorAll('#gizmoMode button').forEach(btn => {
     transform.showX = true; transform.showY = true; transform.showZ = true;
   });
 });
+document.querySelectorAll('#splitMode button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.split.mesh) return;
+    if (btn.dataset.mode === 'whole') { coverWholePart(); return; }
+    document.querySelectorAll('#splitMode button').forEach(b => b.classList.toggle('on', b === btn));
+    state.split.mode = 'local';
+    applyCutter(null, null, Math.max(4, Math.min(state.split.diag * 0.25, 30)));
+    toast('已切回局部切刀');
+  });
+});
+$('#splitSquare').addEventListener('change', (e) => {
+  if (!state.split.mesh) return;
+  state.split.shape = e.target.checked ? 'square' : 'disc';
+  syncSplit();
+});
+$('#splitOrient').addEventListener('change', (e) => {
+  state.split.orient = e.target.value;
+  if (state.split.mesh && state.lassoNote) toast('下次圈选时生效；也可以直接拖手柄或用「旋转」调整');
+});
 $('#btnSplitStart').addEventListener('click', () => {
   const mesh = state.a || (state.parts.length === 1 ? state.parts[0] : null);
   if (!mesh) { toast('先在 3D 里点一个要切开的零件', 'err'); return; }
@@ -2009,34 +2480,55 @@ $('#btnSplitStart').addEventListener('click', () => {
   enterSplit(mesh);
 });
 $('#btnSplitOk').addEventListener('click', confirmSplit);
+$('#btnSplitUndo').addEventListener('click', undoSplit);
 $('#btnLasso').addEventListener('click', startLasso);
+$('#btnSplitFit').addEventListener('click', fitCutterToPart);
+$('#btnSplitWhole').addEventListener('click', coverWholePart);
 $('#splitPos').addEventListener('input', (e) => {
   if (!state.split.mesh) return;
   const d = parseFloat(e.target.value) || 0;
   $('#splitPosVal').textContent = d.toFixed(1) + ' mm';
-  splitPlane.position.copy(state.split.basePos).addScaledVector(state.split.baseNormal, d);
+  splitDisc.position.copy(state.split.basePos).addScaledVector(state.split.baseNormal, d);
   syncSplit();
 });
 $('#splitRot').addEventListener('input', (e) => {
   if (!state.split.mesh) return;
   const deg = parseFloat(e.target.value) || 0;
   $('#splitRotVal').textContent = deg + '°';
-  splitPlane.quaternion.copy(state.split.baseQuat);
-  splitPlane.rotateX(THREE.MathUtils.degToRad(deg));
+  splitDisc.quaternion.copy(state.split.baseQuat);
+  splitDisc.rotateX(THREE.MathUtils.degToRad(deg));
   syncSplit();
 });
-$('#splitSize').addEventListener('input', (e) => {
+$('#splitRadius').addEventListener('input', (e) => {
   if (!state.split.mesh) return;
-  const v = parseFloat(e.target.value) || 20;
-  $('#splitSizeVal').textContent = v + ' mm';
-  splitPlane.scale.set(v, v, 1);
+  const v = Math.max(1, parseFloat(e.target.value) || 10);
+  state.split.radius = v;
+  state.split.mode = 'local';
+  $('#splitRadiusVal').textContent = v.toFixed(1) + ' mm';
+  document.querySelectorAll('#splitMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === 'local'));
   syncSplit();
 });
+$('#splitKerf').addEventListener('input', (e) => {
+  if (!state.split.mesh) return;
+  const v = Math.max(KERF_MIN, parseFloat(e.target.value) || 0.2);
+  state.split.kerf = v;
+  $('#splitKerfVal').textContent = v.toFixed(2) + ' mm';
+  syncSplit();
+});
+$('#btnSplitGrow').addEventListener('click', () => {
+  if (!state.split.mesh) return;
+  const s = state.split;
+  applyCutter(null, null, Math.min(s.diag, s.radius * 1.5 + 2));
+  toast(`作用半径加大到 ${s.radius.toFixed(1)} mm`);
+});
+$('#btnSplitSlot').addEventListener('click', () => { confirmSplit(); });
+$('#btnSplitSlotCancel').addEventListener('click', () => { exitSplit(); toast('已取消切割'); });
 $('#btnSplitCancel').addEventListener('click', () => { exitSplit(); toast('已取消切割'); });
 $('#btnSplitFlip').addEventListener('click', () => {
   if (!state.split.mesh) return;
-  splitPlane.rotateY(Math.PI);
+  splitDisc.rotateY(Math.PI);
   syncSplit();
+  rebaseSplit();
 });
 
 document.querySelectorAll('#stepper .step').forEach(btn => {
@@ -2142,7 +2634,7 @@ window.__dowel = {
   get overlap() { return state.overlap; },
   setCut: applyCutMode,
   enterSplit, exitSplit, confirmSplit,
-  startLasso, finishLasso,
+  startLasso, finishLasso, cancelLasso,
   camera,
   findVisiblePoint(name) {
     const p = state.parts.find(x => x.name === name);
@@ -2246,11 +2738,47 @@ window.__dowel = {
       normal: state.split.normal.toArray().map(v => +v.toFixed(3)),
       point: state.split.point.toArray().map(v => +v.toFixed(2)),
       size: +state.split.size.toFixed(1),
+      radius: +state.split.radius.toFixed(2),
+      kerf: +state.split.kerf.toFixed(3),
+      shape: state.split.shape,
+      mode: state.split.mode,
+      orient: state.split.orient,
+      diag: +state.split.diag.toFixed(1),
     } : null;
   },
+  get splitPreviewInfo() {
+    const pv = state.splitPreview;
+    return pv ? {
+      ok: pv.ok, error: pv.error || null,
+      separated: pv.separated,
+      kerfVolume: +(pv.kerfVolume || 0).toFixed(3),
+      volA: pv.volA, volB: pv.volB,
+      groupMode: pv.groupMode,
+      stats: pv.stats || null,
+      comps: pv.comps || [],
+      meshes: state.splitPreviewMeshes.length,
+      outlineSegs: splitOutline.visible ? splitOutline.geometry.attributes.position.count / 2 : 0,
+      status: ($('#splitStatus') && $('#splitStatus').textContent) || '',
+      statusClass: ($('#splitStatus') && $('#splitStatus').className) || '',
+      slotBoxVisible: !!($('#splitSlotBox') && !$('#splitSlotBox').classList.contains('hidden')),
+    } : null;
+  },
+  get lassoInfo() { return state.lassoNote || null; },
+  get splitUndoDepth() { return state.splitHistory.length; },
+  setCutter(o) {
+    if (!state.split.mesh) return false;
+    const pt = o.point ? new THREE.Vector3(...o.point) : null;
+    const nm = o.normal ? new THREE.Vector3(...o.normal) : null;
+    if (o.kerf != null) state.split.kerf = Math.max(KERF_MIN, o.kerf);
+    if (o.shape) state.split.shape = o.shape;
+    if (o.orient) state.split.orient = o.orient;
+    applyCutter(pt, nm, o.radius != null ? o.radius : null);
+    return true;
+  },
+  undoSplit,
   moveSplitAlongNormal(d) {
     if (!state.split.mesh) return;
-    splitPlane.position.addScaledVector(state.split.normal, d);
+    splitDisc.position.addScaledVector(state.split.normal, d);
     syncSplit();
   },
   splitHandleScreen(offset = 10) {
@@ -2261,19 +2789,24 @@ window.__dowel = {
       return { x: (p.x * 0.5 + 0.5) * r.width + r.left, y: (-p.y * 0.5 + 0.5) * r.height + r.top };
     };
     return {
-      center: toS(splitPlane.position.clone()),
-      tip: toS(splitPlane.position.clone().addScaledVector(state.split.normal, offset)),
+      center: toS(splitDisc.position.clone()),
+      tip: toS(splitDisc.position.clone().addScaledVector(state.split.normal, offset)),
     };
   },
   rotateSplit(axis, deg) {
     if (!state.split.mesh) return;
-    splitPlane.rotateOnAxis(new THREE.Vector3(...axis).normalize(), THREE.MathUtils.degToRad(deg));
+    splitDisc.rotateOnAxis(new THREE.Vector3(...axis).normalize(), THREE.MathUtils.degToRad(deg));
     syncSplit();
   },
   scaleSplit(v) {
     if (!state.split.mesh) return;
-    splitPlane.scale.set(v, v, 1);
+    state.split.radius = Math.max(1, v);
     syncSplit();
+  },
+  runSplitPreviewNow() {
+    clearTimeout(state.splitPreviewTimer);
+    runSplitPreview();
+    return true;
   },
   setCutParam(k, v) {
     const el = $('#' + k);

@@ -290,7 +290,7 @@ export function placePegs(meshA, meshB, info, d, L, count, tol) {
 }
 
 /* ---------------------------------------------------------------- Manifold */
-function geoToManifold(geometry) {
+export function geoToManifold(geometry) {
   const pos = geometry.attributes.position.array;
   let triVerts;
   if (geometry.index) triVerts = new Uint32Array(geometry.index.array);
@@ -836,6 +836,442 @@ function dowelSolid(r, len, seg, base, n, style) {
   const out = bl.add(tail);
   bl.delete(); body.delete(); lead.delete(); tail.delete();
   return out;
+}
+
+/* ================================================================ v1.3 局部切刀切割
+   v1.2.1 的 splitSolid 用无限半空间，圈一个关节会把整个模型劈开。
+   这里把「无限平面」换成「有限切刀」：只在半径 R 内下刀，圈外材料一律不动。 */
+
+export const KERF_MIN = 0.05;
+
+function del(m) {
+  if (!m) return;
+  try { m.delete(); } catch (e) { /* delete 不幂等，重复调用忽略 */ }
+}
+
+function perpOf(axis) {
+  const ref = Math.abs(axis.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  return new THREE.Vector3().crossVectors(axis, ref).normalize();
+}
+
+/* 切刀实体：中心 point、轴向 n、厚度 2*half、半径 R 的薄圆柱（disc）或薄方片（square） */
+export function cutterSolid(point, n, R, half, shape = 'disc') {
+  const axis = n.clone().normalize();
+  if (shape === 'square') {
+    const c = wasm.Manifold.cube([R * 2, R * 2, half * 2], true);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis);
+    const m = new THREE.Matrix4().compose(point, q, new THREE.Vector3(1, 1, 1));
+    const out = c.transform(m.elements);
+    c.delete();
+    return out;
+  }
+  return cylinder(R, half * 2, 48, point.clone().addScaledVector(axis, -half), axis);
+}
+
+/* 布尔失败时的回退：不用薄片，改用「半空间 trim + 长圆柱 subtract」拼出同一个 rest。
+   rest = (man ∩ n·x<d-h) ∪ (man ∩ n·x>d+h) ∪ (圈外 ∩ d-h<n·x<d+h)
+   导出仅供测试验证它与主路径语义等价。 */
+export function fallbackRest(man, point, n, R, half, shape) {
+  const d = point.dot(n);
+  const BIG = 1e4;
+  const parts = [];
+  let longCyl = null;
+  try {
+    if (shape === 'square') {
+      const c = wasm.Manifold.cube([R * 2, R * 2, BIG], true);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+      const m = new THREE.Matrix4().compose(point, q, new THREE.Vector3(1, 1, 1));
+      longCyl = c.transform(m.elements);
+      c.delete();
+    } else {
+      longCyl = cylinder(R, BIG, 48, point.clone().addScaledVector(n, -BIG / 2), n);
+    }
+    const outside = man.subtract(longCyl);
+    parts.push(outside);
+    parts.push(man.trimByPlane([-n.x, -n.y, -n.z], -(d - half)));
+    parts.push(man.trimByPlane([n.x, n.y, n.z], d + half));
+    const mid = outside
+      .trimByPlane([n.x, n.y, n.z], d - half)
+      .trimByPlane([-n.x, -n.y, -n.z], -(d + half));
+    parts.push(mid);
+    const rest = wasm.Manifold.union(parts);
+    if (String(rest.status()) !== 'NoError') {
+      del(rest);
+      throw new Error('回退构造也失败了（' + rest.status() + '）');
+    }
+    return rest;
+  } finally {
+    parts.forEach(del);
+    del(longCyl);
+  }
+}
+
+/* 把切开后的连通块归成 A（-n 侧）/ B（+n 侧）两组。
+   注意两点：
+   ① 切完之后各块与切刀天然不相交，所以「有没有被这一刀切到」必须用**加厚一点**的切刀去判；
+   ② 切刀没把材料切断时会留下**负体积的空腔壳**，它不是一个零件，必须挂回包含它的实体块。
+   规则：被切到的实体块按自身质心所在侧；没被切到的跟随主体（最大实体块）；
+        某一侧没有实体块时退化为「主体 vs 其余」；碎屑并入主体。 */
+export function partitionComps(comps, point, n, R, half, shape) {
+  const eps = Math.max(0.02, half * 0.5);
+  let wide = null;
+  try {
+    wide = cutterSolid(point, n, R, half + eps, shape);
+    const list = comps.map(m => {
+      const v = m.volume();
+      const bb = m.boundingBox();
+      const cen = new THREE.Vector3(
+        (bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2, (bb.min[2] + bb.max[2]) / 2);
+      const solid = v > 1e-9;
+      let touched = false;
+      if (solid) {
+        const t = m.intersect(wide);
+        const tv = String(t.status()) === 'NoError' ? t.volume() : 0;
+        del(t);
+        touched = tv > 1e-4;
+      }
+      return {
+        m, v, cen, solid,
+        bbMin: new THREE.Vector3(bb.min[0], bb.min[1], bb.min[2]),
+        bbMax: new THREE.Vector3(bb.max[0], bb.max[1], bb.max[2]),
+        side: cen.clone().sub(point).dot(n) >= 0 ? 1 : -1,
+        touched, isMain: false, debris: false, host: null,
+      };
+    });
+    const solids = list.filter(c => c.solid);
+    const sum = g => g.reduce((s, c) => s + c.v, 0);
+    if (!solids.length) {
+      return {
+        list, solids: [], gA: [], gB: [], main: null, total: 0, groupMode: null,
+        compCount: 0, cavityCount: list.length, debrisCount: 0,
+        volA: 0, volB: 0, hasA: false, hasB: false,
+      };
+    }
+
+    let main = solids[0];
+    for (const c of solids) if (c.v > main.v) main = c;
+    main.isMain = true;
+
+    // 空腔挂到包含它的实体块（包围盒最小且包住空腔中心的那个）
+    for (const cav of list) {
+      if (cav.solid) continue;
+      let best = null, bestSize = Infinity;
+      for (const s of solids) {
+        if (s.bbMin.x - 1e-6 <= cav.cen.x && cav.cen.x <= s.bbMax.x + 1e-6 &&
+            s.bbMin.y - 1e-6 <= cav.cen.y && cav.cen.y <= s.bbMax.y + 1e-6 &&
+            s.bbMin.z - 1e-6 <= cav.cen.z && cav.cen.z <= s.bbMax.z + 1e-6) {
+          const size = s.bbMax.clone().sub(s.bbMin).length();
+          if (size < bestSize) { bestSize = size; best = s; }
+        }
+      }
+      cav.host = best || main;
+    }
+
+    const total = sum(solids);
+    for (const c of solids) if (!c.isMain && !c.touched) c.side = main.side;
+
+    let groupMode = 'side';
+    if (!solids.some(c => c.side < 0) || !solids.some(c => c.side > 0)) {
+      groupMode = 'main-vs-rest';
+      for (const c of solids) c.side = c.isMain ? main.side : -main.side;
+    }
+
+    const debrisMin = Math.max(1e-3, total * 0.002);
+    for (const c of solids) {
+      if (!c.isMain && c.v < debrisMin) { c.side = main.side; c.debris = true; }
+    }
+    for (const cav of list) if (!cav.solid && cav.host) cav.side = cav.host.side;
+
+    const gA = list.filter(c => c.side < 0), gB = list.filter(c => c.side > 0);
+    return {
+      list, solids, gA, gB, main, total, groupMode,
+      compCount: solids.length,
+      cavityCount: list.length - solids.length,
+      debrisCount: solids.filter(c => c.debris).length,
+      volA: sum(gA), volB: sum(gB),
+      hasA: gA.some(c => c.solid), hasB: gB.some(c => c.solid),
+    };
+  } finally {
+    del(wide);
+  }
+}
+
+/* 一组的 Manifold 合成一个几何（组内各块本就不相交，compose 即可，无需布尔并） */
+function groupGeometry(group) {
+  if (!group.length) return null;
+  let man = group[0].m, owned = false;
+  if (group.length > 1) {
+    man = wasm.Manifold.compose(group.map(c => c.m));
+    owned = true;
+  }
+  const st = String(man.status());
+  if (st !== 'NoError') {
+    if (owned) del(man);
+    throw new Error('合并切块失败（' + st + '）');
+  }
+  const geo = manifoldToGeometry(man);
+  if (owned) del(man);
+  return geo;
+}
+
+/* 核心：一次 split 拿到「被锯掉的材料」和「剩下的材料」，再按连通块归组 */
+function runCut(mesh, cutter) {
+  const point = cutter.point.clone();
+  const n = cutter.normal.clone().normalize();
+  const R = Math.max(0.5, cutter.radius);
+  const half = Math.max(KERF_MIN, cutter.kerf ?? 0.2) / 2;
+  const shape = cutter.shape === 'square' ? 'square' : 'disc';
+
+  const man = geoToManifold(mesh.geometry);
+  const cut = cutterSolid(point, n, R, half, shape);
+  const stats = { fallback: false, groupMode: null, debris: 0, compCount: 0, solidCount: 0, cavityCount: 0 };
+  let hit = null, rest = null, comps = null;
+  try {
+    const pair = man.split(cut);
+    hit = pair[0];
+    rest = pair[1];
+    const hitVol = String(hit.status()) === 'NoError' ? hit.volume() : 0;
+    if (hitVol < 1e-3) throw new Error('切刀没有碰到模型，把切面往模型上挪一点');
+
+    if (String(rest.status()) !== 'NoError') {
+      del(rest); rest = null;
+      stats.fallback = true;
+      rest = fallbackRest(man, point, n, R, half, shape);
+    }
+    comps = rest.decompose();
+    stats.compCount = comps.length;
+
+    const part = partitionComps(comps, point, n, R, half, shape);
+    stats.solidCount = part.compCount;
+    stats.cavityCount = part.cavityCount;
+    stats.groupMode = part.groupMode;
+    stats.debris = part.debrisCount;
+
+    return {
+      point, n, R, half, shape, cut, stats, man, rest,
+      hit, hitVol, comps, part,
+      separated: part.hasA && part.hasB,
+    };
+  } catch (e) {
+    del(hit); del(rest);
+    if (comps) comps.forEach(del);
+    del(cut); del(man);
+    throw e;
+  }
+}
+
+/* 局部切刀切割（确认时调用）。
+   返回 { separated:true, geoA, geoB, volA, volB, kerfVolume, stats }
+     或 { separated:false, geoRest, kerfVolume, stats }   ← 只开了一道槽 */
+export function splitLocal(mesh, cutter) {
+  const r = runCut(mesh, cutter);
+  try {
+    const colored = !!(mesh.geometry.attributes.color ||
+      (mesh.geometry.userData && mesh.geometry.userData.faceMaskId));
+    if (!r.separated) {
+      // 只开了一道槽：rest 本身就是带槽的整体（含内部空腔），不能只取某个连通块
+      let geoRest = manifoldToGeometry(r.rest);
+      if (colored) geoRest = transferColors(geoRest, mesh);
+      return { separated: false, geoRest, kerfVolume: r.hitVol, stats: r.stats };
+    }
+    if (r.part.volA < 1 || r.part.volB < 1) {
+      throw new Error('切下来的一小块几乎没有体积，换个位置再试');
+    }
+    let geoA = groupGeometry(r.part.gA);
+    let geoB = groupGeometry(r.part.gB);
+    if (colored) {
+      geoA = transferColors(geoA, mesh);
+      geoB = transferColors(geoB, mesh);
+    }
+    return {
+      separated: true,
+      geoA, geoB,
+      volA: r.part.volA, volB: r.part.volB,
+      kerfVolume: r.hitVol,
+      area: r.hitVol / (r.half * 2),
+      stats: r.stats,
+    };
+  } finally {
+    del(r.hit); del(r.rest); del(r.cut); del(r.man);
+    if (r.comps) r.comps.forEach(del);
+  }
+}
+
+/* 切削预览（拖动时调用，不做颜色转移）。
+   返回 { ok, error, kerf:{geo,volume}, separated, comps[], volA, volB, groupMode, stats } */
+export function previewSplit(mesh, cutter, opts = {}) {
+  const out = {
+    ok: false, error: null, kerf: null, kerfVolume: 0,
+    separated: false, comps: [], volA: null, volB: null,
+    groupMode: null, stats: null,
+  };
+  let r = null;
+  try {
+    r = runCut(mesh, cutter);
+    out.ok = true;
+    out.kerfVolume = r.hitVol;
+    out.stats = r.stats;
+    if (opts.kerfGeo !== false) out.kerf = { geo: manifoldToGeometry(r.hit), volume: r.hitVol };
+    out.separated = r.separated;
+    out.groupMode = r.part.groupMode;
+    out.volA = r.part.hasA ? r.part.volA : null;
+    out.volB = r.part.hasB ? r.part.volB : null;
+    out.comps = r.part.solids.map(c => ({
+      volume: c.v, side: c.side, touched: c.touched, isMain: c.isMain, debris: c.debris,
+      center: c.cen.toArray(),
+    }));
+    return out;
+  } catch (e) {
+    out.error = e.message || String(e);
+    return out;
+  } finally {
+    if (r) {
+      del(r.hit); del(r.rest); del(r.cut); del(r.man);
+      if (r.comps) r.comps.forEach(del);
+    }
+  }
+}
+
+/* 切面交线：切刀平面与模型的截面轮廓（裁到半径 R 内），返回世界坐标线段数组 */
+export function cutOutline(mesh, cutter) {
+  const n = cutter.normal.clone().normalize();
+  const R = Math.max(0.5, cutter.radius);
+  const q = new THREE.Quaternion().setFromUnitVectors(n, new THREE.Vector3(0, 0, 1));
+  const m = new THREE.Matrix4().compose(cutter.point, q, new THREE.Vector3(1, 1, 1));
+  const inv = m.clone().invert();
+  let man = null, local = null, cs = null;
+  const segs = [];
+  try {
+    man = geoToManifold(mesh.geometry);
+    local = man.transform(inv.elements);
+    if (String(local.status()) !== 'NoError') return new Float32Array(0);
+    cs = local.slice(0);
+    const polys = cs.toPolygons();
+    const p1 = new THREE.Vector3(), p2 = new THREE.Vector3();
+    for (const poly of polys) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        const clip = clipSegToCircle(a, b, R);
+        if (!clip) continue;
+        p1.set(clip[0][0], clip[0][1], 0).applyMatrix4(m);
+        p2.set(clip[1][0], clip[1][1], 0).applyMatrix4(m);
+        segs.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
+      }
+    }
+    return new Float32Array(segs);
+  } catch (e) {
+    return new Float32Array(0);
+  } finally {
+    del(man); del(local);
+    if (cs) { try { cs.delete(); } catch (e) { /* ignore */ } }
+  }
+}
+
+function clipSegToCircle(a, b, R) {
+  const ax = a[0], ay = a[1], bx = b[0], by = b[1];
+  const da = ax * ax + ay * ay - R * R, db = bx * bx + by * by - R * R;
+  if (da <= 0 && db <= 0) return [a, b];
+  const dx = bx - ax, dy = by - ay;
+  const A = dx * dx + dy * dy, B = 2 * (ax * dx + ay * dy), C = da;
+  const disc = B * B - 4 * A * C;
+  if (A < 1e-12 || disc <= 0) return null;
+  const sq = Math.sqrt(disc);
+  const lo = Math.max(0, (-B - sq) / (2 * A));
+  const hi = Math.min(1, (-B + sq) / (2 * A));
+  if (hi - lo < 1e-9) return null;
+  return [[ax + dx * lo, ay + dy * lo], [ax + dx * hi, ay + dy * hi]];
+}
+
+/* 用切面处的真实截面轮廓修正切刀。
+   圈选采样只落在朝向相机的半边，直接用采样点定圆心会往观察者一侧偏，
+   半径也会偏小 —— 结果就是「方向对了但切不断」。这里取切面与模型的交线
+   （裁到 2×R0 的邻域内，避免把远处的躯干也算进来）重新求圆心与半径。 */
+export function refineCutterBySection(mesh, cutter, opts = {}) {
+  const { grow = 1.15, pad = 0.5, minR = 2, passes = 2 } = opts;
+  const n = cutter.normal.clone().normalize();
+  let cur = { point: cutter.point.clone(), normal: n.clone(), radius: Math.max(0.5, cutter.radius) };
+  for (let pass = 0; pass < passes; pass++) {
+    const clip = cur.radius >= 1e5 ? 1e6 : cur.radius * 2;
+    const segs = cutOutline(mesh, { point: cur.point, normal: n, radius: clip, kerf: cutter.kerf, shape: 'disc' });
+    if (segs.length < 6) return pass === 0 ? null : cur;
+    const u = perpOf(n);
+    const v = new THREE.Vector3().crossVectors(n, u).normalize();
+    const d = new THREE.Vector3();
+    const ab = [];
+    let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+    for (let i = 0; i < segs.length; i += 3) {
+      d.set(segs[i] - cur.point.x, segs[i + 1] - cur.point.y, segs[i + 2] - cur.point.z);
+      const a = d.dot(u), b = d.dot(v);
+      ab.push([a, b]);
+      if (a < aMin) aMin = a; if (a > aMax) aMax = a;
+      if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+    }
+    const ca = (aMin + aMax) / 2, cb = (bMin + bMax) / 2;
+    let r = 0;
+    for (const [a, b] of ab) r = Math.max(r, Math.hypot(a - ca, b - cb));
+    const shift = u.clone().multiplyScalar(ca).addScaledVector(v, cb);
+    cur = {
+      point: cur.point.clone().add(shift),
+      normal: n.clone(),
+      radius: Math.max(minR, r * grow + pad),
+    };
+  }
+  return cur;
+}
+
+/* ---------------------------------------------------------------- 圈选定面辅助 */
+/* 点集的 PCA：返回均值、降序特征值与特征向量，以及细长比 / 扁平比 */
+export function shapeAxes(pts) {
+  if (!pts || pts.length < 3) return null;
+  const c = new THREE.Vector3();
+  for (const p of pts) c.add(p);
+  c.multiplyScalar(1 / pts.length);
+  let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+  for (const p of pts) {
+    const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
+    xx += dx * dx; xy += dx * dy; xz += dx * dz;
+    yy += dy * dy; yz += dy * dz; zz += dz * dz;
+  }
+  const k = 1 / pts.length;
+  const eig = jacobiEigen3([
+    [xx * k, xy * k, xz * k],
+    [xy * k, yy * k, yz * k],
+    [xz * k, yz * k, zz * k],
+  ]);
+  const order = [0, 1, 2].sort((i, j) => eig.values[j] - eig.values[i]);
+  const values = order.map(i => Math.max(0, eig.values[i]));
+  const axes = order.map(i => eig.vectors[i].clone().normalize());
+  const elong = values[1] > 1e-12 ? Math.sqrt(values[0] / values[1]) : Infinity;
+  const flat = values[2] > 1e-12 ? Math.sqrt(values[1] / values[2]) : Infinity;
+  return { mean: c, axes, values, elong, flat };
+}
+
+/* 按采样点拟合切刀：横向取包围盒中心（保证覆盖整段截面），
+   沿法线的位置取 anchor（圈心落点）的坐标 —— 圈心在哪，刀就从哪过。 */
+export function fitCutterToPoints(pts, normal, anchor, opts = {}) {
+  const { grow = 1.25, pad = 1.0, minR = 4 } = opts;
+  const axis = normal.clone().normalize();
+  const u = perpOf(axis);
+  const v = new THREE.Vector3().crossVectors(axis, u).normalize();
+  let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+  const ts = [];
+  for (const p of pts) {
+    const a = p.dot(u), b = p.dot(v);
+    if (a < aMin) aMin = a; if (a > aMax) aMax = a;
+    if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+    ts.push(p.dot(axis));
+  }
+  const ca = (aMin + aMax) / 2, cb = (bMin + bMax) / 2;
+  let r = 0;
+  for (const p of pts) {
+    r = Math.max(r, Math.hypot(p.dot(u) - ca, p.dot(v) - cb));
+  }
+  const t = anchor ? anchor.dot(axis) : (Math.min(...ts) + Math.max(...ts)) / 2;
+  return {
+    point: u.clone().multiplyScalar(ca).addScaledVector(v, cb).addScaledVector(axis, t),
+    normal: axis.clone(),
+    radius: Math.max(minR, r * grow + pad),
+  };
 }
 
 

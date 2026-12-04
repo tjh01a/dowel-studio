@@ -162,7 +162,8 @@ await page.waitForFunction(() => !window.__dowel.state.busy, { timeout: 180000 }
 await sleep(600);
 const cutRes = await ev(() => document.querySelector('#resultBody').innerText);
 check('平面切割出结果', /平面切割/.test(cutRes), cutRes.slice(0, 80));
-check('平面切割后销钉数合理', await ev(() => window.__dowel.state.dowels.length >= 2), String(await ev(() => window.__dowel.state.dowels.length)));
+// v1.2 起 placePegs 默认只在接触面圆心布 1 根（放不下才向外找），所以 >=1 才是正确期望
+check('平面切割后销钉数合理', await ev(() => window.__dowel.state.dowels.length >= 1), String(await ev(() => window.__dowel.state.dowels.length)));
 
 // ---------- 9. 视图工具 ----------
 for (const [btn, name] of [['#btnSection', '剖面'], ['#btnIsolate', '只看A+B'], ['#btnXray', '透视'], ['#btnExplode', '分离']]) {

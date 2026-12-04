@@ -17156,6 +17156,69 @@ var BoxGeometry = class _BoxGeometry extends BufferGeometry {
     return new _BoxGeometry(data.width, data.height, data.depth, data.widthSegments, data.heightSegments, data.depthSegments);
   }
 };
+var CircleGeometry = class _CircleGeometry extends BufferGeometry {
+  /**
+   * Constructs a new circle geometry.
+   *
+   * @param {number} [radius=1] - Radius of the circle.
+   * @param {number} [segments=32] - Number of segments (triangles), minimum = `3`.
+   * @param {number} [thetaStart=0] - Start angle for first segment in radians.
+   * @param {number} [thetaLength=Math.PI*2] - The central angle, often called theta,
+   * of the circular sector in radians. The default value results in a complete circle.
+   */
+  constructor(radius = 1, segments = 32, thetaStart = 0, thetaLength = Math.PI * 2) {
+    super();
+    this.type = "CircleGeometry";
+    this.parameters = {
+      radius,
+      segments,
+      thetaStart,
+      thetaLength
+    };
+    segments = Math.max(3, segments);
+    const indices = [];
+    const vertices = [];
+    const normals = [];
+    const uvs = [];
+    const vertex2 = new Vector3();
+    const uv = new Vector2();
+    vertices.push(0, 0, 0);
+    normals.push(0, 0, 1);
+    uvs.push(0.5, 0.5);
+    for (let s = 0, i3 = 3; s <= segments; s++, i3 += 3) {
+      const segment = thetaStart + s / segments * thetaLength;
+      vertex2.x = radius * Math.cos(segment);
+      vertex2.y = radius * Math.sin(segment);
+      vertices.push(vertex2.x, vertex2.y, vertex2.z);
+      normals.push(0, 0, 1);
+      uv.x = (vertices[i3] / radius + 1) / 2;
+      uv.y = (vertices[i3 + 1] / radius + 1) / 2;
+      uvs.push(uv.x, uv.y);
+    }
+    for (let i3 = 1; i3 <= segments; i3++) {
+      indices.push(i3, i3 + 1, 0);
+    }
+    this.setIndex(indices);
+    this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+    this.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+    this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+  }
+  copy(source) {
+    super.copy(source);
+    this.parameters = Object.assign({}, source.parameters);
+    return this;
+  }
+  /**
+   * Factory method for creating an instance of this class from the given
+   * JSON object.
+   *
+   * @param {Object} data - A JSON object representing the serialized geometry.
+   * @return {CircleGeometry} A new instance.
+   */
+  static fromJSON(data) {
+    return new _CircleGeometry(data.radius, data.segments, data.thetaStart, data.thetaLength);
+  }
+};
 var CylinderGeometry = class _CylinderGeometry extends BufferGeometry {
   /**
    * Constructs a new cylinder geometry.
@@ -53363,8 +53426,8 @@ async function Module(moduleArg = {}) {
   var runDestructors = (destructors) => {
     while (destructors.length) {
       var ptr = destructors.pop();
-      var del = destructors.pop();
-      del(ptr);
+      var del2 = destructors.pop();
+      del2(ptr);
     }
   };
   function readPointer(pointer) {
@@ -55709,54 +55772,6 @@ function planeCutter(center, u, v, n, d, size, keepAbove, depth) {
   box.delete();
   return cut;
 }
-function splitSolid(mesh, normal, point, clearance = 0.2) {
-  const n = normal.clone().normalize();
-  const d = point.dot(n);
-  const c = Math.max(0, clearance) / 2;
-  const man = geoToManifold(mesh.geometry);
-  const lo = man.splitByPlane([n.x, n.y, n.z], d - c);
-  if (!lo || !lo[0] || !lo[1]) {
-    man.delete();
-    throw new Error("\u5207\u9762\u6CA1\u6709\u7A7F\u8FC7\u6A21\u578B\uFF0C\u6362\u4E2A\u4F4D\u7F6E\u518D\u8BD5");
-  }
-  const hi = man.splitByPlane([n.x, n.y, n.z], d + c);
-  if (!hi || !hi[0] || !hi[1]) {
-    lo.forEach((m) => m && m.delete());
-    man.delete();
-    throw new Error("\u5207\u9762\u6CA1\u6709\u7A7F\u8FC7\u6A21\u578B\uFF0C\u6362\u4E2A\u4F4D\u7F6E\u518D\u8BD5");
-  }
-  const [aboveLo, belowLo] = lo;
-  const [aboveHi, belowHi] = hi;
-  const A = belowLo;
-  const B = aboveHi;
-  for (const m of [aboveLo, belowHi]) {
-    try {
-      m.delete();
-    } catch (e) {
-    }
-  }
-  try {
-    man.delete();
-  } catch (e) {
-  }
-  const volA = A.volume(), volB = B.volume();
-  if (volA < 1 || volB < 1) {
-    A.delete();
-    B.delete();
-    throw new Error("\u5207\u5F00\u540E\u6709\u4E00\u5757\u51E0\u4E4E\u6CA1\u6709\u4F53\u79EF\uFF0C\u6362\u4E2A\u4F4D\u7F6E\u518D\u8BD5");
-  }
-  const colored = !!mesh.geometry.attributes.color;
-  let geoA = manifoldToGeometry(A);
-  let geoB = manifoldToGeometry(B);
-  if (colored) {
-    geoA = transferColors(geoA, mesh);
-    geoB = transferColors(geoB, mesh);
-  }
-  const area2 = Math.min(volA, volB) ** (2 / 3) * 4;
-  A.delete();
-  B.delete();
-  return { geoA, geoB, volA, volB, area: area2 };
-}
 var EXPAND_DIRS = (() => {
   const d = [];
   for (let x3 = -1; x3 <= 1; x3++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
@@ -56103,6 +56118,464 @@ function dowelSolid(r, len, seg, base, n, style) {
   tail.delete();
   return out;
 }
+var KERF_MIN = 0.05;
+function del(m) {
+  if (!m) return;
+  try {
+    m.delete();
+  } catch (e) {
+  }
+}
+function perpOf(axis) {
+  const ref = Math.abs(axis.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+  return new Vector3().crossVectors(axis, ref).normalize();
+}
+function cutterSolid(point, n, R, half, shape = "disc") {
+  const axis = n.clone().normalize();
+  if (shape === "square") {
+    const c = wasm.Manifold.cube([R * 2, R * 2, half * 2], true);
+    const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), axis);
+    const m = new Matrix4().compose(point, q, new Vector3(1, 1, 1));
+    const out = c.transform(m.elements);
+    c.delete();
+    return out;
+  }
+  return cylinder(R, half * 2, 48, point.clone().addScaledVector(axis, -half), axis);
+}
+function fallbackRest(man, point, n, R, half, shape) {
+  const d = point.dot(n);
+  const BIG = 1e4;
+  const parts = [];
+  let longCyl = null;
+  try {
+    if (shape === "square") {
+      const c = wasm.Manifold.cube([R * 2, R * 2, BIG], true);
+      const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), n);
+      const m = new Matrix4().compose(point, q, new Vector3(1, 1, 1));
+      longCyl = c.transform(m.elements);
+      c.delete();
+    } else {
+      longCyl = cylinder(R, BIG, 48, point.clone().addScaledVector(n, -BIG / 2), n);
+    }
+    const outside = man.subtract(longCyl);
+    parts.push(outside);
+    parts.push(man.trimByPlane([-n.x, -n.y, -n.z], -(d - half)));
+    parts.push(man.trimByPlane([n.x, n.y, n.z], d + half));
+    const mid = outside.trimByPlane([n.x, n.y, n.z], d - half).trimByPlane([-n.x, -n.y, -n.z], -(d + half));
+    parts.push(mid);
+    const rest = wasm.Manifold.union(parts);
+    if (String(rest.status()) !== "NoError") {
+      del(rest);
+      throw new Error("\u56DE\u9000\u6784\u9020\u4E5F\u5931\u8D25\u4E86\uFF08" + rest.status() + "\uFF09");
+    }
+    return rest;
+  } finally {
+    parts.forEach(del);
+    del(longCyl);
+  }
+}
+function partitionComps(comps, point, n, R, half, shape) {
+  const eps = Math.max(0.02, half * 0.5);
+  let wide = null;
+  try {
+    wide = cutterSolid(point, n, R, half + eps, shape);
+    const list = comps.map((m) => {
+      const v = m.volume();
+      const bb = m.boundingBox();
+      const cen = new Vector3(
+        (bb.min[0] + bb.max[0]) / 2,
+        (bb.min[1] + bb.max[1]) / 2,
+        (bb.min[2] + bb.max[2]) / 2
+      );
+      const solid = v > 1e-9;
+      let touched = false;
+      if (solid) {
+        const t = m.intersect(wide);
+        const tv = String(t.status()) === "NoError" ? t.volume() : 0;
+        del(t);
+        touched = tv > 1e-4;
+      }
+      return {
+        m,
+        v,
+        cen,
+        solid,
+        bbMin: new Vector3(bb.min[0], bb.min[1], bb.min[2]),
+        bbMax: new Vector3(bb.max[0], bb.max[1], bb.max[2]),
+        side: cen.clone().sub(point).dot(n) >= 0 ? 1 : -1,
+        touched,
+        isMain: false,
+        debris: false,
+        host: null
+      };
+    });
+    const solids = list.filter((c) => c.solid);
+    const sum = (g) => g.reduce((s, c) => s + c.v, 0);
+    if (!solids.length) {
+      return {
+        list,
+        solids: [],
+        gA: [],
+        gB: [],
+        main: null,
+        total: 0,
+        groupMode: null,
+        compCount: 0,
+        cavityCount: list.length,
+        debrisCount: 0,
+        volA: 0,
+        volB: 0,
+        hasA: false,
+        hasB: false
+      };
+    }
+    let main = solids[0];
+    for (const c of solids) if (c.v > main.v) main = c;
+    main.isMain = true;
+    for (const cav of list) {
+      if (cav.solid) continue;
+      let best = null, bestSize = Infinity;
+      for (const s of solids) {
+        if (s.bbMin.x - 1e-6 <= cav.cen.x && cav.cen.x <= s.bbMax.x + 1e-6 && s.bbMin.y - 1e-6 <= cav.cen.y && cav.cen.y <= s.bbMax.y + 1e-6 && s.bbMin.z - 1e-6 <= cav.cen.z && cav.cen.z <= s.bbMax.z + 1e-6) {
+          const size = s.bbMax.clone().sub(s.bbMin).length();
+          if (size < bestSize) {
+            bestSize = size;
+            best = s;
+          }
+        }
+      }
+      cav.host = best || main;
+    }
+    const total = sum(solids);
+    for (const c of solids) if (!c.isMain && !c.touched) c.side = main.side;
+    let groupMode = "side";
+    if (!solids.some((c) => c.side < 0) || !solids.some((c) => c.side > 0)) {
+      groupMode = "main-vs-rest";
+      for (const c of solids) c.side = c.isMain ? main.side : -main.side;
+    }
+    const debrisMin = Math.max(1e-3, total * 2e-3);
+    for (const c of solids) {
+      if (!c.isMain && c.v < debrisMin) {
+        c.side = main.side;
+        c.debris = true;
+      }
+    }
+    for (const cav of list) if (!cav.solid && cav.host) cav.side = cav.host.side;
+    const gA = list.filter((c) => c.side < 0), gB = list.filter((c) => c.side > 0);
+    return {
+      list,
+      solids,
+      gA,
+      gB,
+      main,
+      total,
+      groupMode,
+      compCount: solids.length,
+      cavityCount: list.length - solids.length,
+      debrisCount: solids.filter((c) => c.debris).length,
+      volA: sum(gA),
+      volB: sum(gB),
+      hasA: gA.some((c) => c.solid),
+      hasB: gB.some((c) => c.solid)
+    };
+  } finally {
+    del(wide);
+  }
+}
+function groupGeometry(group) {
+  if (!group.length) return null;
+  let man = group[0].m, owned = false;
+  if (group.length > 1) {
+    man = wasm.Manifold.compose(group.map((c) => c.m));
+    owned = true;
+  }
+  const st = String(man.status());
+  if (st !== "NoError") {
+    if (owned) del(man);
+    throw new Error("\u5408\u5E76\u5207\u5757\u5931\u8D25\uFF08" + st + "\uFF09");
+  }
+  const geo = manifoldToGeometry(man);
+  if (owned) del(man);
+  return geo;
+}
+function runCut(mesh, cutter) {
+  const point = cutter.point.clone();
+  const n = cutter.normal.clone().normalize();
+  const R = Math.max(0.5, cutter.radius);
+  const half = Math.max(KERF_MIN, cutter.kerf ?? 0.2) / 2;
+  const shape = cutter.shape === "square" ? "square" : "disc";
+  const man = geoToManifold(mesh.geometry);
+  const cut = cutterSolid(point, n, R, half, shape);
+  const stats = { fallback: false, groupMode: null, debris: 0, compCount: 0, solidCount: 0, cavityCount: 0 };
+  let hit = null, rest = null, comps = null;
+  try {
+    const pair = man.split(cut);
+    hit = pair[0];
+    rest = pair[1];
+    const hitVol = String(hit.status()) === "NoError" ? hit.volume() : 0;
+    if (hitVol < 1e-3) throw new Error("\u5207\u5200\u6CA1\u6709\u78B0\u5230\u6A21\u578B\uFF0C\u628A\u5207\u9762\u5F80\u6A21\u578B\u4E0A\u632A\u4E00\u70B9");
+    if (String(rest.status()) !== "NoError") {
+      del(rest);
+      rest = null;
+      stats.fallback = true;
+      rest = fallbackRest(man, point, n, R, half, shape);
+    }
+    comps = rest.decompose();
+    stats.compCount = comps.length;
+    const part = partitionComps(comps, point, n, R, half, shape);
+    stats.solidCount = part.compCount;
+    stats.cavityCount = part.cavityCount;
+    stats.groupMode = part.groupMode;
+    stats.debris = part.debrisCount;
+    return {
+      point,
+      n,
+      R,
+      half,
+      shape,
+      cut,
+      stats,
+      man,
+      rest,
+      hit,
+      hitVol,
+      comps,
+      part,
+      separated: part.hasA && part.hasB
+    };
+  } catch (e) {
+    del(hit);
+    del(rest);
+    if (comps) comps.forEach(del);
+    del(cut);
+    del(man);
+    throw e;
+  }
+}
+function splitLocal(mesh, cutter) {
+  const r = runCut(mesh, cutter);
+  try {
+    const colored = !!(mesh.geometry.attributes.color || mesh.geometry.userData && mesh.geometry.userData.faceMaskId);
+    if (!r.separated) {
+      let geoRest = manifoldToGeometry(r.rest);
+      if (colored) geoRest = transferColors(geoRest, mesh);
+      return { separated: false, geoRest, kerfVolume: r.hitVol, stats: r.stats };
+    }
+    if (r.part.volA < 1 || r.part.volB < 1) {
+      throw new Error("\u5207\u4E0B\u6765\u7684\u4E00\u5C0F\u5757\u51E0\u4E4E\u6CA1\u6709\u4F53\u79EF\uFF0C\u6362\u4E2A\u4F4D\u7F6E\u518D\u8BD5");
+    }
+    let geoA = groupGeometry(r.part.gA);
+    let geoB = groupGeometry(r.part.gB);
+    if (colored) {
+      geoA = transferColors(geoA, mesh);
+      geoB = transferColors(geoB, mesh);
+    }
+    return {
+      separated: true,
+      geoA,
+      geoB,
+      volA: r.part.volA,
+      volB: r.part.volB,
+      kerfVolume: r.hitVol,
+      area: r.hitVol / (r.half * 2),
+      stats: r.stats
+    };
+  } finally {
+    del(r.hit);
+    del(r.rest);
+    del(r.cut);
+    del(r.man);
+    if (r.comps) r.comps.forEach(del);
+  }
+}
+function previewSplit(mesh, cutter, opts = {}) {
+  const out = {
+    ok: false,
+    error: null,
+    kerf: null,
+    kerfVolume: 0,
+    separated: false,
+    comps: [],
+    volA: null,
+    volB: null,
+    groupMode: null,
+    stats: null
+  };
+  let r = null;
+  try {
+    r = runCut(mesh, cutter);
+    out.ok = true;
+    out.kerfVolume = r.hitVol;
+    out.stats = r.stats;
+    if (opts.kerfGeo !== false) out.kerf = { geo: manifoldToGeometry(r.hit), volume: r.hitVol };
+    out.separated = r.separated;
+    out.groupMode = r.part.groupMode;
+    out.volA = r.part.hasA ? r.part.volA : null;
+    out.volB = r.part.hasB ? r.part.volB : null;
+    out.comps = r.part.solids.map((c) => ({
+      volume: c.v,
+      side: c.side,
+      touched: c.touched,
+      isMain: c.isMain,
+      debris: c.debris,
+      center: c.cen.toArray()
+    }));
+    return out;
+  } catch (e) {
+    out.error = e.message || String(e);
+    return out;
+  } finally {
+    if (r) {
+      del(r.hit);
+      del(r.rest);
+      del(r.cut);
+      del(r.man);
+      if (r.comps) r.comps.forEach(del);
+    }
+  }
+}
+function cutOutline(mesh, cutter) {
+  const n = cutter.normal.clone().normalize();
+  const R = Math.max(0.5, cutter.radius);
+  const q = new Quaternion().setFromUnitVectors(n, new Vector3(0, 0, 1));
+  const m = new Matrix4().compose(cutter.point, q, new Vector3(1, 1, 1));
+  const inv = m.clone().invert();
+  let man = null, local = null, cs = null;
+  const segs = [];
+  try {
+    man = geoToManifold(mesh.geometry);
+    local = man.transform(inv.elements);
+    if (String(local.status()) !== "NoError") return new Float32Array(0);
+    cs = local.slice(0);
+    const polys = cs.toPolygons();
+    const p1 = new Vector3(), p2 = new Vector3();
+    for (const poly of polys) {
+      for (let i3 = 0; i3 < poly.length; i3++) {
+        const a = poly[i3], b = poly[(i3 + 1) % poly.length];
+        const clip = clipSegToCircle(a, b, R);
+        if (!clip) continue;
+        p1.set(clip[0][0], clip[0][1], 0).applyMatrix4(m);
+        p2.set(clip[1][0], clip[1][1], 0).applyMatrix4(m);
+        segs.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
+      }
+    }
+    return new Float32Array(segs);
+  } catch (e) {
+    return new Float32Array(0);
+  } finally {
+    del(man);
+    del(local);
+    if (cs) {
+      try {
+        cs.delete();
+      } catch (e) {
+      }
+    }
+  }
+}
+function clipSegToCircle(a, b, R) {
+  const ax = a[0], ay = a[1], bx = b[0], by = b[1];
+  const da = ax * ax + ay * ay - R * R, db = bx * bx + by * by - R * R;
+  if (da <= 0 && db <= 0) return [a, b];
+  const dx = bx - ax, dy = by - ay;
+  const A = dx * dx + dy * dy, B = 2 * (ax * dx + ay * dy), C = da;
+  const disc = B * B - 4 * A * C;
+  if (A < 1e-12 || disc <= 0) return null;
+  const sq = Math.sqrt(disc);
+  const lo = Math.max(0, (-B - sq) / (2 * A));
+  const hi = Math.min(1, (-B + sq) / (2 * A));
+  if (hi - lo < 1e-9) return null;
+  return [[ax + dx * lo, ay + dy * lo], [ax + dx * hi, ay + dy * hi]];
+}
+function refineCutterBySection(mesh, cutter, opts = {}) {
+  const { grow = 1.15, pad = 0.5, minR = 2, passes = 2 } = opts;
+  const n = cutter.normal.clone().normalize();
+  let cur = { point: cutter.point.clone(), normal: n.clone(), radius: Math.max(0.5, cutter.radius) };
+  for (let pass = 0; pass < passes; pass++) {
+    const clip = cur.radius >= 1e5 ? 1e6 : cur.radius * 2;
+    const segs = cutOutline(mesh, { point: cur.point, normal: n, radius: clip, kerf: cutter.kerf, shape: "disc" });
+    if (segs.length < 6) return pass === 0 ? null : cur;
+    const u = perpOf(n);
+    const v = new Vector3().crossVectors(n, u).normalize();
+    const d = new Vector3();
+    const ab = [];
+    let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+    for (let i3 = 0; i3 < segs.length; i3 += 3) {
+      d.set(segs[i3] - cur.point.x, segs[i3 + 1] - cur.point.y, segs[i3 + 2] - cur.point.z);
+      const a = d.dot(u), b = d.dot(v);
+      ab.push([a, b]);
+      if (a < aMin) aMin = a;
+      if (a > aMax) aMax = a;
+      if (b < bMin) bMin = b;
+      if (b > bMax) bMax = b;
+    }
+    const ca = (aMin + aMax) / 2, cb = (bMin + bMax) / 2;
+    let r = 0;
+    for (const [a, b] of ab) r = Math.max(r, Math.hypot(a - ca, b - cb));
+    const shift = u.clone().multiplyScalar(ca).addScaledVector(v, cb);
+    cur = {
+      point: cur.point.clone().add(shift),
+      normal: n.clone(),
+      radius: Math.max(minR, r * grow + pad)
+    };
+  }
+  return cur;
+}
+function shapeAxes(pts) {
+  if (!pts || pts.length < 3) return null;
+  const c = new Vector3();
+  for (const p of pts) c.add(p);
+  c.multiplyScalar(1 / pts.length);
+  let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+  for (const p of pts) {
+    const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
+    xx += dx * dx;
+    xy += dx * dy;
+    xz += dx * dz;
+    yy += dy * dy;
+    yz += dy * dz;
+    zz += dz * dz;
+  }
+  const k = 1 / pts.length;
+  const eig = jacobiEigen3([
+    [xx * k, xy * k, xz * k],
+    [xy * k, yy * k, yz * k],
+    [xz * k, yz * k, zz * k]
+  ]);
+  const order = [0, 1, 2].sort((i3, j) => eig.values[j] - eig.values[i3]);
+  const values = order.map((i3) => Math.max(0, eig.values[i3]));
+  const axes = order.map((i3) => eig.vectors[i3].clone().normalize());
+  const elong = values[1] > 1e-12 ? Math.sqrt(values[0] / values[1]) : Infinity;
+  const flat = values[2] > 1e-12 ? Math.sqrt(values[1] / values[2]) : Infinity;
+  return { mean: c, axes, values, elong, flat };
+}
+function fitCutterToPoints(pts, normal, anchor, opts = {}) {
+  const { grow = 1.25, pad = 1, minR = 4 } = opts;
+  const axis = normal.clone().normalize();
+  const u = perpOf(axis);
+  const v = new Vector3().crossVectors(axis, u).normalize();
+  let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+  const ts = [];
+  for (const p of pts) {
+    const a = p.dot(u), b = p.dot(v);
+    if (a < aMin) aMin = a;
+    if (a > aMax) aMax = a;
+    if (b < bMin) bMin = b;
+    if (b > bMax) bMax = b;
+    ts.push(p.dot(axis));
+  }
+  const ca = (aMin + aMax) / 2, cb = (bMin + bMax) / 2;
+  let r = 0;
+  for (const p of pts) {
+    r = Math.max(r, Math.hypot(p.dot(u) - ca, p.dot(v) - cb));
+  }
+  const t = anchor ? anchor.dot(axis) : (Math.min(...ts) + Math.max(...ts)) / 2;
+  return {
+    point: u.clone().multiplyScalar(ca).addScaledVector(v, cb).addScaledVector(axis, t),
+    normal: axis.clone(),
+    radius: Math.max(minR, r * grow + pad)
+  };
+}
 
 // src/main.js
 var $ = (s) => document.querySelector(s);
@@ -56135,8 +56608,35 @@ var state = {
   xrayPref: true,
   cutMode: "none",
   palette: [],
-  split: { mesh: null, normal: new Vector3(1, 0, 0), point: new Vector3(), size: 20 },
+  split: {
+    mesh: null,
+    normal: new Vector3(1, 0, 0),
+    point: new Vector3(),
+    size: 20,
+    // 直径（兼容旧字段，等于 radius * 2）
+    radius: 10,
+    // 作用半径：切刀只在半径内下刀
+    kerf: 0.2,
+    // 锯缝厚度
+    shape: "disc",
+    // 'disc' 圆盘 | 'square' 方片
+    mode: "local",
+    // 'local' 局部切刀 | 'whole' 整件两半
+    orient: "auto",
+    // 圈选朝向：auto / screen / vertical / horizontal / limb
+    basePos: new Vector3(),
+    baseNormal: new Vector3(1, 0, 0),
+    baseQuat: new Quaternion(),
+    diag: 100
+    // 零件包围盒对角线，「覆盖整件」用
+  },
   splitViewAdjusted: false,
+  splitHistory: [],
+  splitPreviewTimer: null,
+  splitPreviewToken: 0,
+  splitPreview: null,
+  splitPreviewMeshes: [],
+  lassoNote: null,
   plans: [],
   rings: [],
   genRings: [],
@@ -56196,20 +56696,48 @@ function previewGeo(shape, style) {
   }
   return g;
 }
-var splitPlane = new Mesh(
-  new PlaneGeometry(1, 1),
-  new MeshBasicMaterial({ color: 5556479, transparent: true, opacity: 0.18, side: DoubleSide, depthTest: false })
+var splitDisc = new Mesh(
+  new CircleGeometry(1, 72),
+  new MeshBasicMaterial({ color: 5556479, transparent: true, opacity: 0.16, side: DoubleSide, depthTest: false })
 );
-splitPlane.visible = false;
-splitPlane.renderOrder = 994;
-scene.add(splitPlane);
-var splitEdge = new LineSegments(
-  new EdgesGeometry(new PlaneGeometry(1, 1)),
-  new LineBasicMaterial({ color: 8379647, transparent: true, opacity: 0.95, depthTest: false })
+splitDisc.visible = false;
+splitDisc.renderOrder = 994;
+scene.add(splitDisc);
+var circlePts = [];
+for (let i3 = 0; i3 < 72; i3++) {
+  const a = i3 / 72 * Math.PI * 2;
+  circlePts.push(new Vector3(Math.cos(a), Math.sin(a), 0));
+}
+var splitRing = new LineLoop(
+  new BufferGeometry().setFromPoints(circlePts),
+  new LineBasicMaterial({ color: 16777215, transparent: true, opacity: 0.95, depthTest: false })
 );
-splitEdge.visible = false;
-splitEdge.renderOrder = 995;
-scene.add(splitEdge);
+splitRing.visible = false;
+splitRing.renderOrder = 996;
+scene.add(splitRing);
+var zoneGeo = new CylinderGeometry(1, 1, 2, 16, 1, true);
+zoneGeo.rotateX(Math.PI / 2);
+var splitZone = new LineSegments(
+  new EdgesGeometry(zoneGeo),
+  new LineBasicMaterial({ color: 16753981, transparent: true, opacity: 0.55, depthTest: false })
+);
+splitZone.visible = false;
+splitZone.renderOrder = 993;
+scene.add(splitZone);
+var splitOutline = new LineSegments(
+  new BufferGeometry(),
+  new LineBasicMaterial({ color: 16769126, transparent: true, opacity: 1, depthTest: false })
+);
+splitOutline.visible = false;
+splitOutline.renderOrder = 998;
+scene.add(splitOutline);
+var kerfMat = new MeshBasicMaterial({
+  color: 16731469,
+  transparent: true,
+  opacity: 0.95,
+  depthTest: false,
+  side: DoubleSide
+});
 var transform = new TransformControls(camera, renderer.domElement);
 transform.setSize(1.15);
 transform.setSpace("local");
@@ -56292,6 +56820,12 @@ function clearModel() {
     if (h.oldA) h.oldA.dispose();
     if (h.oldB) h.oldB.dispose();
   }
+  for (const rec of state.splitHistory) {
+    if (rec.prev && rec.prev.geometry) rec.prev.geometry.dispose();
+    if (rec.prev && rec.prev.material) rec.prev.material.dispose();
+  }
+  state.splitHistory = [];
+  updateSplitUndoButton();
   for (const p of state.parts) {
     scene.remove(p);
     p.geometry.dispose();
@@ -57120,6 +57654,187 @@ function setSplitView(on) {
     p.material.needsUpdate = true;
   }
 }
+function cutterOf() {
+  const s = state.split;
+  return {
+    point: s.point.clone(),
+    normal: s.normal.clone().normalize(),
+    radius: s.radius,
+    kerf: s.kerf,
+    shape: s.shape
+  };
+}
+function placeCutterVisuals() {
+  const s = state.split;
+  splitRing.position.copy(splitDisc.position);
+  splitRing.quaternion.copy(splitDisc.quaternion);
+  splitRing.scale.setScalar(s.radius);
+  splitZone.position.copy(splitDisc.position);
+  splitZone.quaternion.copy(splitDisc.quaternion);
+  splitZone.scale.set(s.radius, s.radius, Math.max(s.radius * 0.6, 6));
+}
+function syncSplit() {
+  if (!state.split.mesh) return;
+  const s = state.split;
+  const n = new Vector3(0, 0, 1).applyQuaternion(splitDisc.quaternion).normalize();
+  s.normal.copy(n);
+  s.point.copy(splitDisc.position);
+  s.size = s.radius * 2;
+  splitDisc.scale.set(s.radius, s.radius, 1);
+  placeCutterVisuals();
+  const box = new Box3().setFromObject(s.mesh);
+  const c = box.getCenter(new Vector3());
+  const half = box.getSize(new Vector3()).length() * 0.5;
+  const dist = s.point.clone().sub(c).dot(n);
+  const info = $("#splitInfo");
+  if (info) {
+    const where = Math.abs(dist) < 0.5 ? "\u6B63\u4E2D" : dist > 0 ? `\u504F B \u4FA7 ${dist.toFixed(1)} mm` : `\u504F A \u4FA7 ${(-dist).toFixed(1)} mm`;
+    info.innerHTML = `\u4F4D\u7F6E <b>${where}</b> \xB7 \u534A\u5F84 <b>${s.radius.toFixed(1)}</b> \xB7 \u952F\u7F1D <b>${s.kerf.toFixed(2)}</b> mm` + (Math.abs(dist) > half ? ' <span class="warn">\xB7 \u5DF2\u5728\u6A21\u578B\u5916</span>' : "");
+  }
+  scheduleSplitPreview();
+}
+function applyCutter(point, normal, radius, opts = {}) {
+  const s = state.split;
+  if (!s.mesh) return;
+  if (point) splitDisc.position.copy(point);
+  if (normal) {
+    splitDisc.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), normal.clone().normalize());
+  }
+  if (radius != null) s.radius = Math.max(1, radius);
+  splitDisc.scale.set(s.radius, s.radius, 1);
+  syncSplit();
+  if (opts.rebase !== false) rebaseSplit();
+}
+function rebaseSplit() {
+  if (!state.split.mesh) return;
+  const s = state.split;
+  s.basePos = splitDisc.position.clone();
+  s.baseNormal = new Vector3(0, 0, 1).applyQuaternion(splitDisc.quaternion).normalize();
+  s.baseQuat = splitDisc.quaternion.clone();
+  s.normal.copy(s.baseNormal);
+  syncSplitSliders();
+}
+function syncSplitSliders() {
+  const s = state.split;
+  const posEl = $("#splitPos"), rotEl = $("#splitRot");
+  if (!posEl) return;
+  $("#splitPosVal").textContent = "0.0 mm";
+  $("#splitRotVal").textContent = "0\xB0";
+  posEl.value = "0";
+  rotEl.value = "0";
+  const rEl = $("#splitRadius");
+  if (rEl) {
+    rEl.max = String(Math.max(20, Math.ceil(s.diag)));
+    rEl.value = String(s.radius);
+    $("#splitRadiusVal").textContent = s.radius.toFixed(1) + " mm";
+  }
+  const kEl = $("#splitKerf");
+  if (kEl) {
+    kEl.value = String(s.kerf);
+    $("#splitKerfVal").textContent = s.kerf.toFixed(2) + " mm";
+  }
+}
+function clearSplitPreview() {
+  clearTimeout(state.splitPreviewTimer);
+  state.splitPreviewTimer = null;
+  ++state.splitPreviewToken;
+  for (const m of state.splitPreviewMeshes) {
+    scene.remove(m);
+    if (m.geometry) m.geometry.dispose();
+  }
+  state.splitPreviewMeshes = [];
+  splitOutline.visible = false;
+  if (splitOutline.geometry) splitOutline.geometry.dispose();
+  splitOutline.geometry = new BufferGeometry();
+  const st = $("#splitStatus");
+  if (st) {
+    st.textContent = "";
+    st.className = "fit-note";
+  }
+  const slot = $("#splitSlotBox");
+  if (slot) slot.classList.add("hidden");
+  state.splitPreview = null;
+}
+function scheduleSplitPreview() {
+  if (!state.split.mesh) return;
+  clearTimeout(state.splitPreviewTimer);
+  state.splitPreviewTimer = setTimeout(runSplitPreview, 150);
+}
+function runSplitPreview() {
+  const s = state.split;
+  if (!s.mesh) return;
+  const token = ++state.splitPreviewToken;
+  const mesh = s.mesh;
+  const cutter = cutterOf();
+  const tri = mesh.geometry.index ? mesh.geometry.index.count / 3 : mesh.geometry.attributes.position.count / 3;
+  const heavy = tri > 15e5;
+  let pv, outline;
+  try {
+    pv = previewSplit(mesh, cutter, { kerfGeo: !heavy });
+    outline = pv.ok && !heavy ? cutOutline(mesh, cutter) : new Float32Array(0);
+  } catch (e) {
+    pv = { ok: false, error: e.message || String(e), stats: null };
+    outline = new Float32Array(0);
+  }
+  if (token !== state.splitPreviewToken || state.split.mesh !== mesh) {
+    if (pv && pv.kerf && pv.kerf.geo) pv.kerf.geo.dispose();
+    return;
+  }
+  applySplitPreview(pv, outline);
+}
+function applySplitPreview(pv, outline) {
+  for (const m of state.splitPreviewMeshes) {
+    scene.remove(m);
+    if (m.geometry) m.geometry.dispose();
+  }
+  state.splitPreviewMeshes = [];
+  state.splitPreview = pv;
+  if (pv.kerf && pv.kerf.geo) {
+    const m = new Mesh(pv.kerf.geo, kerfMat);
+    m.renderOrder = 900;
+    m.userData.isSplitPreview = true;
+    scene.add(m);
+    state.splitPreviewMeshes.push(m);
+  }
+  if (outline && outline.length) {
+    if (splitOutline.geometry) splitOutline.geometry.dispose();
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(outline, 3));
+    splitOutline.geometry = g;
+    splitOutline.visible = true;
+  } else {
+    splitOutline.visible = false;
+  }
+  renderSplitStatus(pv);
+}
+function renderSplitStatus(pv) {
+  const st = $("#splitStatus"), slot = $("#splitSlotBox");
+  if (!st) return;
+  if (!pv.ok) {
+    st.className = "fit-note warn";
+    st.textContent = pv.error || "\u9884\u89C8\u5931\u8D25";
+    if (slot) slot.classList.add("hidden");
+    return;
+  }
+  const cm3 = (v) => (v / 1e3).toFixed(2) + " cm\xB3";
+  const stats = pv.stats || {};
+  let html = `<i class="cdot cut"></i>\u5C06\u88AB\u952F\u6389 <b>${pv.kerfVolume.toFixed(1)} mm\xB3</b>`;
+  if (pv.separated) {
+    st.className = "fit-note good";
+    html += `<br>\u7ED3\u679C\uFF1A\u5207\u6210 <b>${stats.solidCount}</b> \u4EF6\u3000<i class="cdot a"></i>A \u4FA7 <b>${cm3(pv.volA)}</b>\u3000<i class="cdot b"></i>B \u4FA7 <b>${cm3(pv.volB)}</b>`;
+    if (stats.groupMode === "main-vs-rest") {
+      html += `<br><span class="warn">\u6309\u4F4D\u7F6E\u5206\u4E0D\u51FA\u4E24\u4FA7\uFF0C\u5DF2\u6309\u300C\u4E3B\u4F53 / \u5176\u4F59\u300D\u5F52\u7EC4</span>`;
+    }
+    if (stats.debris) html += `<br>\u6709 ${stats.debris} \u5757\u788E\u5C51\u5DF2\u5E76\u56DE\u4E3B\u4F53`;
+    if (slot) slot.classList.add("hidden");
+  } else {
+    st.className = "fit-note warn";
+    html += `<br><span class="warn">\u6CA1\u6709\u5207\u65AD\uFF1A\u53EA\u5F00\u4E86\u4E00\u9053 ${state.split.kerf.toFixed(2)} mm \u7684\u69FD\uFF0C\u6A21\u578B\u4ECD\u662F\u4E00\u4E2A\u6574\u4F53</span>`;
+    if (stats.cavityCount) html += `<br>\u5207\u5200\u6CA1\u628A\u6750\u6599\u5B8C\u5168\u5206\u5F00\uFF0C\u8BD5\u8BD5\u300C\u52A0\u5927\u8303\u56F4\u300D\u6216\u300C\u8D34\u5408\u5F53\u524D\u90E8\u4F4D\u300D`;
+    if (slot) slot.classList.remove("hidden");
+  }
+  st.innerHTML = html;
+}
 function enterSplit(mesh) {
   if (!mesh) {
     toast("\u5148\u70B9\u4E00\u4E2A\u96F6\u4EF6", "err");
@@ -57128,26 +57843,26 @@ function enterSplit(mesh) {
   const box = new Box3().setFromObject(mesh);
   const c = box.getCenter(new Vector3());
   const sz = box.getSize(new Vector3());
-  const size = Math.max(Math.max(sz.x, sz.y, sz.z) * 1.15, 8);
+  const s = state.split;
+  s.diag = Math.max(8, sz.length());
+  s.mode = "local";
+  s.kerf = 0.2;
+  s.shape = "disc";
+  s.radius = Math.max(4, Math.min(Math.min(sz.x, sz.y, sz.z) * 0.6, 30));
   const dir = new Vector3();
   camera.getWorldDirection(dir);
   const n = dir.clone().negate().normalize();
-  splitPlane.position.copy(c);
-  splitPlane.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
-  splitPlane.scale.set(size, size, 1);
-  splitPlane.visible = true;
-  splitEdge.visible = true;
-  splitEdge.position.copy(splitPlane.position);
-  splitEdge.quaternion.copy(splitPlane.quaternion);
-  splitEdge.scale.copy(splitPlane.scale);
-  state.split.mesh = mesh;
-  state.split.normal.copy(n);
-  state.split.point.copy(c);
-  state.split.size = size;
-  state.split.basePos = c.clone();
-  state.split.baseNormal = n.clone();
-  state.split.baseQuat = splitPlane.quaternion.clone();
-  transform.attach(splitPlane);
+  splitDisc.position.copy(c);
+  splitDisc.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
+  splitDisc.scale.set(s.radius, s.radius, 1);
+  splitDisc.visible = true;
+  splitRing.visible = true;
+  splitZone.visible = true;
+  s.mesh = mesh;
+  s.normal.copy(n);
+  s.point.copy(c);
+  s.size = s.radius * 2;
+  transform.attach(splitDisc);
   transform.setMode("translate");
   transform.setSpace("local");
   transform.showX = true;
@@ -57155,6 +57870,11 @@ function enterSplit(mesh) {
   transform.showZ = true;
   transform.enabled = true;
   document.querySelectorAll("#gizmoMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "translate"));
+  document.querySelectorAll("#splitMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === s.mode));
+  const sq = $("#splitSquare");
+  if (sq) sq.checked = s.shape === "square";
+  const oEl = $("#splitOrient");
+  if (oEl) oEl.value = s.orient;
   $("#splitPanel").classList.remove("hidden");
   setIsolate(false);
   setXray(true);
@@ -57167,47 +57887,62 @@ function enterSplit(mesh) {
     state.splitViewAdjusted = true;
   }
   controls.update();
+  placeCutterVisuals();
+  rebaseSplit();
   syncSplit();
-  syncSplitSliders();
   resizeLasso();
-  toast("\u62D6\u52A8\u84DD\u8272\u7BAD\u5934 = \u6CBF\u5207\u9762\u6CD5\u7EBF\u524D\u540E\u79FB\u52A8\uFF1B\u5706\u73AF\u65CB\u8F6C\u65B9\u5411\uFF1B\u4E5F\u53EF\u7528\u6ED1\u5757\u6216\u300C\u5708\u9009\u300D");
+  updateSplitUndoButton();
+  toast("\u62D6\u84DD\u8272\u7BAD\u5934 = \u6CBF\u6CD5\u7EBF\u524D\u540E\u79FB\u52A8\uFF1B\u5706\u73AF = \u65CB\u8F6C\uFF1B\u4E5F\u53EF\u4EE5\u5728\u6A21\u578B\u4E0A\u753B\u4E00\u5708\u5B9A\u5207\u9762");
 }
 function exitSplit() {
   if (lasso.active || lasso.drawing) cancelLasso(true);
+  clearSplitPreview();
   setSplitView(false);
   state.split.mesh = null;
-  splitPlane.visible = false;
-  splitEdge.visible = false;
+  splitDisc.visible = false;
+  splitRing.visible = false;
+  splitZone.visible = false;
+  splitOutline.visible = false;
   transform.detach();
   transform.enabled = false;
   controls.enabled = true;
   $("#splitPanel").classList.add("hidden");
 }
-function syncSplit() {
-  if (!state.split.mesh) return;
-  const n = new Vector3(0, 0, 1).applyQuaternion(splitPlane.quaternion).normalize();
-  const size = Math.max(2, splitPlane.scale.x);
-  splitPlane.scale.set(size, size, 1);
-  splitEdge.position.copy(splitPlane.position);
-  splitEdge.quaternion.copy(splitPlane.quaternion);
-  splitEdge.scale.copy(splitPlane.scale);
-  state.split.normal.copy(n);
-  state.split.point.copy(splitPlane.position);
-  state.split.size = size;
-  const mesh = state.split.mesh;
-  const box = new Box3().setFromObject(mesh);
-  const c = box.getCenter(new Vector3());
-  const half = box.getSize(new Vector3()).length() * 0.5;
-  const dist = splitPlane.position.clone().sub(c).dot(n);
-  const where = Math.abs(dist) < 0.5 ? "\u6B63\u4E2D" : dist > 0 ? `\u504F B \u4FA7 ${dist.toFixed(1)} mm` : `\u504F A \u4FA7 ${(-dist).toFixed(1)} mm`;
-  const info = $("#splitInfo");
-  if (info) {
-    info.innerHTML = `\u5207\u9762\u4F4D\u7F6E\uFF1A<b>${where}</b> \xB7 \u5927\u5C0F <b>${size.toFixed(0)} mm</b><br>\u7EA2/\u7EFF\u7BAD\u5934\uFF1A\u5728\u5207\u9762\u5185\u5E73\u79FB\u3000\u84DD\u7BAD\u5934\uFF1A\u6CBF\u6CD5\u7EBF\u524D\u540E\uFF08\u6539\u53D8\u5207\u5272\u4F4D\u7F6E\uFF09\u3000\u6362\u65B9\u5411\u70B9\u300C\u65CB\u8F6C\u300D\u3002` + (Math.abs(dist) > half ? '<br><span class="warn">\u5207\u9762\u5DF2\u7ECF\u5728\u6A21\u578B\u5916\u9762\u4E86</span>' : "");
+function updateSplitUndoButton() {
+  const b = $("#btnSplitUndo");
+  if (b) b.disabled = !state.splitHistory.length;
+}
+function fitCutterToPart() {
+  const s = state.split;
+  if (!s.mesh) return;
+  const n = s.normal.clone().normalize();
+  const refined = refineCutterBySection(s.mesh, {
+    point: s.point.clone(),
+    normal: n,
+    radius: 1e6,
+    kerf: s.kerf,
+    shape: s.shape
+  });
+  if (!refined) {
+    toast("\u5207\u9762\u6CA1\u6709\u7A7F\u8FC7\u6A21\u578B\uFF0C\u5148\u628A\u5207\u9762\u632A\u5230\u6A21\u578B\u4E0A", "err");
+    return;
   }
+  applyCutter(refined.point, refined.normal, refined.radius);
+  toast(`\u5DF2\u8D34\u5408\u5F53\u524D\u90E8\u4F4D\uFF1A\u4F5C\u7528\u534A\u5F84 ${s.radius.toFixed(1)} mm`);
+}
+function coverWholePart() {
+  const s = state.split;
+  if (!s.mesh) return;
+  s.mode = "whole";
+  document.querySelectorAll("#splitMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "whole"));
+  applyCutter(null, null, s.diag);
+  toast("\u5DF2\u8986\u76D6\u6574\u4EF6\uFF1A\u6548\u679C\u4E0E\u300C\u6574\u4EF6\u4E24\u534A\u300D\u76F8\u540C");
 }
 async function confirmSplit() {
   const mesh = state.split.mesh;
   if (!mesh || state.busy) return;
+  const s = state.split;
+  const cutter = cutterOf();
   state.busy = true;
   setLoading(true, "\u5207\u5272\u4E2D\u2026");
   await new Promise((r) => setTimeout(r, 30));
@@ -57224,14 +57959,9 @@ async function confirmSplit() {
     clearAutoPreview();
     clearCutPreview();
     updateHistoryUI();
-    const res = splitSolid(mesh, state.split.normal, state.split.point, 0.2);
+    const res = splitLocal(mesh, cutter);
     const mat = mesh.material.clone();
-    const nameA = `${mesh.name}_A`;
-    const nameB = `${mesh.name}_B`;
-    scene.remove(mesh);
-    state.parts = state.parts.filter((p) => p !== mesh);
-    mesh.geometry.dispose();
-    mesh.material.dispose();
+    const parentName = mesh.name;
     const mk = (geo, name) => {
       const m = new Mesh(geo, mat.clone());
       m.name = name;
@@ -57240,19 +57970,47 @@ async function confirmSplit() {
       state.parts.push(m);
       return m;
     };
-    const A = mk(res.geoA, nameA);
-    const B = mk(res.geoB, nameB);
-    exitSplit();
-    state.a = A;
-    state.b = B;
-    updateColors();
-    renderParts();
-    updateStats();
-    setStep(2);
-    await analyze();
-    unlockStep(3);
-    updateStepButtons();
-    toast(`\u5DF2\u5207\u5F00\uFF1A${nameA} / ${nameB}\uFF0C\u53EF\u4EE5\u7EE7\u7EED\u5E03\u70B9`);
+    if (res.separated) {
+      const nameA = `${parentName}_A`, nameB = `${parentName}_B`;
+      scene.remove(mesh);
+      state.parts = state.parts.filter((p) => p !== mesh);
+      const A = mk(res.geoA, nameA);
+      const B = mk(res.geoB, nameB);
+      state.splitHistory.push({ name: parentName, prev: mesh, next: [A, B], kind: "split" });
+      if (state.splitHistory.length > 10) {
+        const old = state.splitHistory.shift();
+        if (old.prev && old.prev.geometry) old.prev.geometry.dispose();
+      }
+      exitSplit();
+      state.a = A;
+      state.b = B;
+      updateColors();
+      renderParts();
+      updateStats();
+      setStep(2);
+      await analyze();
+      unlockStep(3);
+      updateStepButtons();
+      const big = res.volA >= res.volB ? nameA : nameB;
+      toast(`\u5DF2\u5207\u5F00\uFF1A${nameA} / ${nameB}\uFF08\u4E3B\u4F53\u662F ${big}\uFF09\uFF0C\u53EF\u4EE5\u7EE7\u7EED\u5E03\u70B9`);
+    } else {
+      const m = mk(res.geoRest, parentName);
+      m.userData = { ...mesh.userData, isPart: true };
+      m.position.copy(mesh.position);
+      m.quaternion.copy(mesh.quaternion);
+      m.scale.copy(mesh.scale);
+      scene.remove(mesh);
+      state.parts = state.parts.filter((p) => p !== mesh);
+      if (state.a === mesh) state.a = m;
+      if (state.b === mesh) state.b = m;
+      state.splitHistory.push({ name: parentName, prev: mesh, next: [m], kind: "slot" });
+      exitSplit();
+      updateColors();
+      renderParts();
+      updateStats();
+      toast(`\u5DF2\u5728 ${parentName} \u4E0A\u5F00\u4E86\u4E00\u9053 ${s.kerf.toFixed(2)} mm \u7684\u69FD\uFF08\u6CA1\u6709\u5207\u65AD\uFF09`);
+    }
+    updateSplitUndoButton();
   } catch (e) {
     console.error(e);
     toast(e.message || "\u5207\u5272\u5931\u8D25", "err");
@@ -57261,9 +58019,47 @@ async function confirmSplit() {
     setLoading(false);
   }
 }
+function undoSplit() {
+  const rec = state.splitHistory.pop();
+  if (!rec) {
+    toast("\u6CA1\u6709\u53EF\u4EE5\u64A4\u9500\u7684\u5207\u5272", "err");
+    return;
+  }
+  if (state.busy) return;
+  for (const m of rec.next) {
+    for (let i3 = state.history.length - 1; i3 >= 0; i3--) {
+      const h = state.history[i3];
+      if (h.a === m || h.b === m) {
+        state.history.splice(i3, 1);
+        restoreGroup(h);
+      }
+    }
+    scene.remove(m);
+    state.parts = state.parts.filter((p) => p !== m);
+    if (m.geometry) m.geometry.dispose();
+    if (m.material) m.material.dispose();
+  }
+  const prev2 = rec.prev;
+  if (prev2.material) prev2.material.opacity = 1;
+  scene.add(prev2);
+  if (!state.parts.includes(prev2)) state.parts.push(prev2);
+  state.a = prev2;
+  state.b = null;
+  state.info = null;
+  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
+  clearGenRings();
+  clearAutoPreview();
+  clearCutPreview();
+  updateColors();
+  renderParts();
+  updateStats();
+  updateHistoryUI();
+  updateSplitUndoButton();
+  toast(`\u5DF2\u64A4\u9500\u5207\u5272\uFF1A${rec.name} \u6062\u590D\u539F\u6837`);
+}
 var lassoCanvas = $("#lasso");
 var lctx = lassoCanvas.getContext("2d");
-var lasso = { active: false, drawing: false, pts: [], baseRot: 0 };
+var lasso = { active: false, drawing: false, pts: [], fadeToken: 0 };
 function resizeLasso() {
   if (!lassoCanvas) return;
   const r = canvas.getBoundingClientRect();
@@ -57283,19 +58079,81 @@ window.addEventListener("keydown", (e) => {
     cancelLasso();
   }
 });
-function drawLassoPath() {
+function minEnclosingCircle(pts) {
+  let cx = 0, cy = 0;
+  for (const p of pts) {
+    cx += p.x;
+    cy += p.y;
+  }
+  cx /= pts.length;
+  cy /= pts.length;
+  let r = 0;
+  for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
+  for (let it = 0; it < 24; it++) {
+    let far = null, fd3 = -1;
+    for (const p of pts) {
+      const d = Math.hypot(p.x - cx, p.y - cy);
+      if (d > fd3) {
+        fd3 = d;
+        far = p;
+      }
+    }
+    if (fd3 <= r + 1e-6) break;
+    const t = (fd3 - r) / (2 * fd3);
+    cx += (far.x - cx) * t;
+    cy += (far.y - cy) * t;
+    r = 0;
+    for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
+  }
+  return { x: cx, y: cy, r };
+}
+function drawLassoPath(alpha = 1, pts = lasso.pts, circ = null) {
   if (!lctx) return;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
-  if (lasso.pts.length < 2) return;
+  if (pts.length < 2) return;
+  lctx.save();
+  lctx.globalAlpha = alpha;
   lctx.beginPath();
-  lctx.moveTo(lasso.pts[0].x, lasso.pts[0].y);
-  for (const p of lasso.pts) lctx.lineTo(p.x, p.y);
+  lctx.moveTo(pts[0].x, pts[0].y);
+  for (const p of pts) lctx.lineTo(p.x, p.y);
   lctx.strokeStyle = "#ff5d5d";
   lctx.lineWidth = 2.5;
   lctx.lineJoin = "round";
   lctx.stroke();
   lctx.fillStyle = "rgba(255, 93, 93, .12)";
   lctx.fill();
+  const c = circ || (pts.length >= 6 ? minEnclosingCircle(pts) : null);
+  if (c) {
+    lctx.setLineDash([6, 5]);
+    lctx.beginPath();
+    lctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+    lctx.strokeStyle = "#7fdcff";
+    lctx.lineWidth = 1.6;
+    lctx.stroke();
+    lctx.setLineDash([]);
+    lctx.beginPath();
+    lctx.moveTo(c.x - 7, c.y);
+    lctx.lineTo(c.x + 7, c.y);
+    lctx.moveTo(c.x, c.y - 7);
+    lctx.lineTo(c.x, c.y + 7);
+    lctx.strokeStyle = "#ffffff";
+    lctx.lineWidth = 1.6;
+    lctx.stroke();
+  }
+  lctx.restore();
+}
+function fadeLasso(pts, circ) {
+  const token = ++lasso.fadeToken;
+  const t0 = performance.now();
+  const dur = 620;
+  const step = () => {
+    if (token !== lasso.fadeToken) return;
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    drawLassoPath(1 - k, pts, circ);
+    if (k < 1) requestAnimationFrame(step);
+    else lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+  };
+  requestAnimationFrame(step);
 }
 function startLasso() {
   if (!state.split.mesh) {
@@ -57304,6 +58162,7 @@ function startLasso() {
   }
   lasso.active = true;
   lasso.pts = [];
+  ++lasso.fadeToken;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
   canvas.style.cursor = "crosshair";
   transform.enabled = false;
@@ -57314,11 +58173,62 @@ function cancelLasso(silent = false) {
   if (!lasso.active && !lasso.drawing) return;
   lasso.drawing = false;
   lasso.active = false;
+  ++lasso.fadeToken;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
   canvas.style.cursor = "default";
   controls.enabled = true;
   transform.enabled = !!state.split.mesh;
   if (!silent) toast("\u5DF2\u53D6\u6D88\u5708\u9009");
+}
+function surfacePointAt(sx, sy, rect, mesh) {
+  const ndc = new Vector2(sx / rect.width * 2 - 1, -(sy / rect.height) * 2 + 1);
+  const ray = new Raycaster();
+  ray.setFromCamera(ndc, camera);
+  const inv = new Matrix4().copy(mesh.matrixWorld).invert();
+  const local = ray.ray.clone().applyMatrix4(inv);
+  const bvh = bvhOf(mesh);
+  const hit = bvh.raycastFirst(local, DoubleSide);
+  if (hit) return hit.point.clone().applyMatrix4(mesh.matrixWorld);
+  const box = new Box3().setFromObject(mesh);
+  const c = box.getCenter(new Vector3());
+  const t = Math.max(0, c.clone().sub(ray.ray.origin).dot(ray.ray.direction));
+  const q = ray.ray.origin.clone().addScaledVector(ray.ray.direction, t);
+  const qLocal = q.clone().applyMatrix4(inv);
+  const near = bvh.closestPointToPoint(qLocal, new Vector3());
+  if (!near) return null;
+  if (near.distance > box.getSize(new Vector3()).length() * 0.15) return null;
+  return near.point.clone().applyMatrix4(mesh.matrixWorld);
+}
+function sampleCircleHits(cx, cy, R, mesh, rect) {
+  const pts = [];
+  const ray = new Raycaster();
+  const ndc = new Vector2();
+  const inv = new Matrix4().copy(mesh.matrixWorld).invert();
+  const bvh = bvhOf(mesh);
+  const add = (sx, sy) => {
+    ndc.set(sx / rect.width * 2 - 1, -(sy / rect.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const local = ray.ray.clone().applyMatrix4(inv);
+    const hit = bvh.raycastFirst(local, DoubleSide);
+    if (hit) pts.push(hit.point.clone().applyMatrix4(mesh.matrixWorld));
+  };
+  add(cx, cy);
+  for (const f of [0.34, 0.67, 1]) {
+    for (let k = 0; k < 20; k++) {
+      const a = k / 20 * Math.PI * 2;
+      add(cx + Math.cos(a) * R * f, cy + Math.sin(a) * R * f);
+    }
+  }
+  return pts;
+}
+function verticalNormal(camDir) {
+  const n = new Vector3().crossVectors(camDir, new Vector3(0, 0, 1));
+  if (n.lengthSq() < 1e-8) return new Vector3(1, 0, 0);
+  return n.normalize();
+}
+function pickSign(v, camDir) {
+  const u = v.clone().normalize();
+  return u.dot(camDir) > 0 ? u.negate() : u;
 }
 function finishLasso() {
   if (!state.split.mesh) {
@@ -57330,65 +58240,75 @@ function finishLasso() {
   canvas.style.cursor = "default";
   transform.enabled = true;
   controls.enabled = true;
-  if (lasso.pts.length < 6) {
+  const pts = lasso.pts.slice();
+  if (pts.length < 6) {
     lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
     return;
   }
   const rect = canvas.getBoundingClientRect();
-  const poly = lasso.pts.map((p) => [p.x, p.y]);
   const mesh = state.split.mesh;
-  let pcx = 0, pcy = 0;
-  for (const p of poly) {
-    pcx += p[0];
-    pcy += p[1];
-  }
-  pcx /= poly.length;
-  pcy /= poly.length;
-  let screenR = 0;
-  for (const p of poly) screenR = Math.max(screenR, Math.hypot(p[0] - pcx, p[1] - pcy));
-  const ndc = new Vector2(pcx / rect.width * 2 - 1, -(pcy / rect.height) * 2 + 1);
-  const ray = new Raycaster();
-  ray.setFromCamera(ndc, camera);
-  const hits = ray.intersectObject(mesh, false);
-  lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
-  if (!hits.length) {
-    toast("\u5708\u7684\u4E2D\u5FC3\u6CA1\u6709\u843D\u5728\u6A21\u578B\u4E0A\uFF0C\u628A\u5708\u5F80\u91CC\u632A\u4E00\u70B9\u518D\u8BD5", "err");
+  const s = state.split;
+  const circ = minEnclosingCircle(pts);
+  const anchor = surfacePointAt(circ.x, circ.y, rect, mesh);
+  if (!anchor) {
+    lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+    toast("\u5708\u6CA1\u6709\u843D\u5728\u6A21\u578B\u4E0A\uFF0C\u628A\u5708\u5F80\u6A21\u578B\u4E0A\u632A\u4E00\u70B9\u518D\u8BD5", "err");
     return;
   }
-  const c = hits[0].point.clone();
   const camDir = new Vector3();
   camera.getWorldDirection(camDir);
-  const nrm = camDir.clone().negate().normalize();
-  const dist = camera.position.distanceTo(c);
-  const worldPerPixel = 2 * dist * Math.tan(MathUtils.degToRad(camera.fov / 2)) / rect.height;
-  const size = Math.max(8, screenR * worldPerPixel * 2 * 1.08);
-  splitPlane.position.copy(c);
-  splitPlane.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), nrm);
-  splitPlane.scale.set(size, size, 1);
-  transform.attach(splitPlane);
-  transform.enabled = true;
-  transform.setSpace("local");
-  syncSplit();
-  rebaseSplit();
-  toast(`\u5DF2\u6309\u5708\u9009\u751F\u6210\u5207\u9762\uFF08\u6CD5\u7EBF\u671D ${nrm.toArray().map((v) => v.toFixed(2)).join(", ")}\uFF09`);
-}
-function rebaseSplit() {
-  if (!state.split.mesh) return;
-  state.split.basePos = splitPlane.position.clone();
-  state.split.baseNormal = new Vector3(0, 0, 1).applyQuaternion(splitPlane.quaternion).normalize();
-  state.split.baseQuat = splitPlane.quaternion.clone();
-  state.split.normal.copy(state.split.baseNormal);
-  syncSplitSliders();
-}
-function syncSplitSliders() {
-  const posEl = $("#splitPos"), rotEl = $("#splitRot"), sizeEl = $("#splitSize");
-  if (!posEl) return;
-  $("#splitPosVal").textContent = "0.0 mm";
-  $("#splitRotVal").textContent = "0\xB0";
-  $("#splitSizeVal").textContent = state.split.size.toFixed(0) + " mm";
-  posEl.value = "0";
-  rotEl.value = "0";
-  sizeEl.value = String(Math.min(120, Math.max(4, Math.round(state.split.size))));
+  const samples = sampleCircleHits(circ.x, circ.y, circ.r, mesh, rect);
+  const ax = samples.length >= 8 ? shapeAxes(samples) : null;
+  let normal = null, mode = s.orient;
+  if (s.orient === "screen") {
+    normal = camDir.clone().negate();
+  } else if (s.orient === "vertical") {
+    normal = verticalNormal(camDir);
+  } else if (s.orient === "horizontal") {
+    normal = new Vector3(0, 0, 1);
+  } else if (s.orient === "limb") {
+    if (!ax) {
+      toast("\u5708\u592A\u5C0F\u6216\u6CA1\u76D6\u4F4F\u6A21\u578B\uFF0C\u5224\u65AD\u4E0D\u51FA\u8D70\u5411", "err");
+      return;
+    }
+    normal = pickSign(ax.axes[0], camDir);
+  } else if (s.orient === "face") {
+    if (!ax) {
+      toast("\u5708\u592A\u5C0F\u6216\u6CA1\u76D6\u4F4F\u6A21\u578B\uFF0C\u5224\u65AD\u4E0D\u51FA\u671D\u5411", "err");
+      return;
+    }
+    normal = pickSign(ax.axes[2], camDir);
+  } else {
+    if (ax && ax.elong >= 1.5) {
+      normal = pickSign(ax.axes[0], camDir);
+      mode = "limb";
+    } else {
+      normal = camDir.clone().negate();
+      mode = "screen";
+    }
+  }
+  let cutter;
+  if (mode === "screen") {
+    const dist = camera.position.distanceTo(anchor);
+    const worldPerPixel = 2 * dist * Math.tan(MathUtils.degToRad(camera.fov / 2)) / rect.height;
+    cutter = { point: anchor.clone(), normal: normal.clone(), radius: Math.max(4, circ.r * worldPerPixel * 1.08) };
+  } else {
+    if (samples.length < 8) {
+      toast("\u5708\u592A\u5C0F\u6216\u6CA1\u76D6\u4F4F\u6A21\u578B\uFF0C\u5DF2\u6309\u89C6\u89D2\u5B9A\u9762", "err");
+      mode = "screen";
+    }
+    cutter = samples.length >= 8 ? fitCutterToPoints(samples, normal, anchor) : { point: anchor.clone(), normal: normal.clone(), radius: 6 };
+    const refined = refineCutterBySection(mesh, { ...cutter, kerf: s.kerf, shape: s.shape });
+    if (refined) cutter = refined;
+  }
+  s.mode = "local";
+  document.querySelectorAll("#splitMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "local"));
+  applyCutter(cutter.point, cutter.normal, cutter.radius);
+  fadeLasso(pts, circ);
+  state.lassoNote = { mode, samples: samples.length, radius: cutter.radius, elong: ax ? ax.elong : null, flat: ax ? ax.flat : null };
+  const label = { limb: "\u6A2A\u5207\u80A2\u4F53", face: "\u8D34\u5408\u8BE5\u9762", screen: "\u5E73\u884C\u5C4F\u5E55", vertical: "\u7AD6\u76F4", horizontal: "\u6C34\u5E73" }[mode] || mode;
+  const tip = mode === "screen" && s.orient === "auto" ? "\uFF08\u6CA1\u80FD\u5224\u65AD\u8D70\u5411\uFF0C\u53EF\u5728\u4E0B\u62C9\u91CC\u6539\u6210\u300C\u6A2A\u5207\u80A2\u4F53\u300D\uFF09" : "";
+  toast(`\u5DF2\u6309\u5708\u9009\u5B9A\u9762\uFF1A${label} \xB7 \u4F5C\u7528\u534A\u5F84 ${cutter.radius.toFixed(1)} mm${tip}`);
 }
 function restoreCurrentPair() {
   if (!state.a || !state.b) return false;
@@ -58115,6 +59035,28 @@ document.querySelectorAll("#gizmoMode button").forEach((btn) => {
     transform.showZ = true;
   });
 });
+document.querySelectorAll("#splitMode button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!state.split.mesh) return;
+    if (btn.dataset.mode === "whole") {
+      coverWholePart();
+      return;
+    }
+    document.querySelectorAll("#splitMode button").forEach((b) => b.classList.toggle("on", b === btn));
+    state.split.mode = "local";
+    applyCutter(null, null, Math.max(4, Math.min(state.split.diag * 0.25, 30)));
+    toast("\u5DF2\u5207\u56DE\u5C40\u90E8\u5207\u5200");
+  });
+});
+$("#splitSquare").addEventListener("change", (e) => {
+  if (!state.split.mesh) return;
+  state.split.shape = e.target.checked ? "square" : "disc";
+  syncSplit();
+});
+$("#splitOrient").addEventListener("change", (e) => {
+  state.split.orient = e.target.value;
+  if (state.split.mesh && state.lassoNote) toast("\u4E0B\u6B21\u5708\u9009\u65F6\u751F\u6548\uFF1B\u4E5F\u53EF\u4EE5\u76F4\u63A5\u62D6\u624B\u67C4\u6216\u7528\u300C\u65CB\u8F6C\u300D\u8C03\u6574");
+});
 $("#btnSplitStart").addEventListener("click", () => {
   const mesh = state.a || (state.parts.length === 1 ? state.parts[0] : null);
   if (!mesh) {
@@ -58125,28 +59067,53 @@ $("#btnSplitStart").addEventListener("click", () => {
   enterSplit(mesh);
 });
 $("#btnSplitOk").addEventListener("click", confirmSplit);
+$("#btnSplitUndo").addEventListener("click", undoSplit);
 $("#btnLasso").addEventListener("click", startLasso);
+$("#btnSplitFit").addEventListener("click", fitCutterToPart);
+$("#btnSplitWhole").addEventListener("click", coverWholePart);
 $("#splitPos").addEventListener("input", (e) => {
   if (!state.split.mesh) return;
   const d = parseFloat(e.target.value) || 0;
   $("#splitPosVal").textContent = d.toFixed(1) + " mm";
-  splitPlane.position.copy(state.split.basePos).addScaledVector(state.split.baseNormal, d);
+  splitDisc.position.copy(state.split.basePos).addScaledVector(state.split.baseNormal, d);
   syncSplit();
 });
 $("#splitRot").addEventListener("input", (e) => {
   if (!state.split.mesh) return;
   const deg = parseFloat(e.target.value) || 0;
   $("#splitRotVal").textContent = deg + "\xB0";
-  splitPlane.quaternion.copy(state.split.baseQuat);
-  splitPlane.rotateX(MathUtils.degToRad(deg));
+  splitDisc.quaternion.copy(state.split.baseQuat);
+  splitDisc.rotateX(MathUtils.degToRad(deg));
   syncSplit();
 });
-$("#splitSize").addEventListener("input", (e) => {
+$("#splitRadius").addEventListener("input", (e) => {
   if (!state.split.mesh) return;
-  const v = parseFloat(e.target.value) || 20;
-  $("#splitSizeVal").textContent = v + " mm";
-  splitPlane.scale.set(v, v, 1);
+  const v = Math.max(1, parseFloat(e.target.value) || 10);
+  state.split.radius = v;
+  state.split.mode = "local";
+  $("#splitRadiusVal").textContent = v.toFixed(1) + " mm";
+  document.querySelectorAll("#splitMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "local"));
   syncSplit();
+});
+$("#splitKerf").addEventListener("input", (e) => {
+  if (!state.split.mesh) return;
+  const v = Math.max(KERF_MIN, parseFloat(e.target.value) || 0.2);
+  state.split.kerf = v;
+  $("#splitKerfVal").textContent = v.toFixed(2) + " mm";
+  syncSplit();
+});
+$("#btnSplitGrow").addEventListener("click", () => {
+  if (!state.split.mesh) return;
+  const s = state.split;
+  applyCutter(null, null, Math.min(s.diag, s.radius * 1.5 + 2));
+  toast(`\u4F5C\u7528\u534A\u5F84\u52A0\u5927\u5230 ${s.radius.toFixed(1)} mm`);
+});
+$("#btnSplitSlot").addEventListener("click", () => {
+  confirmSplit();
+});
+$("#btnSplitSlotCancel").addEventListener("click", () => {
+  exitSplit();
+  toast("\u5DF2\u53D6\u6D88\u5207\u5272");
 });
 $("#btnSplitCancel").addEventListener("click", () => {
   exitSplit();
@@ -58154,8 +59121,9 @@ $("#btnSplitCancel").addEventListener("click", () => {
 });
 $("#btnSplitFlip").addEventListener("click", () => {
   if (!state.split.mesh) return;
-  splitPlane.rotateY(Math.PI);
+  splitDisc.rotateY(Math.PI);
   syncSplit();
+  rebaseSplit();
 });
 document.querySelectorAll("#stepper .step").forEach((btn) => {
   btn.addEventListener("click", () => setStep(+btn.dataset.step));
@@ -58263,6 +59231,7 @@ window.__dowel = {
   confirmSplit,
   startLasso,
   finishLasso,
+  cancelLasso,
   camera,
   findVisiblePoint(name) {
     const p = state.parts.find((x3) => x3.name === name);
@@ -58381,12 +59350,54 @@ window.__dowel = {
       mesh: state.split.mesh.name,
       normal: state.split.normal.toArray().map((v) => +v.toFixed(3)),
       point: state.split.point.toArray().map((v) => +v.toFixed(2)),
-      size: +state.split.size.toFixed(1)
+      size: +state.split.size.toFixed(1),
+      radius: +state.split.radius.toFixed(2),
+      kerf: +state.split.kerf.toFixed(3),
+      shape: state.split.shape,
+      mode: state.split.mode,
+      orient: state.split.orient,
+      diag: +state.split.diag.toFixed(1)
     } : null;
   },
+  get splitPreviewInfo() {
+    const pv = state.splitPreview;
+    return pv ? {
+      ok: pv.ok,
+      error: pv.error || null,
+      separated: pv.separated,
+      kerfVolume: +(pv.kerfVolume || 0).toFixed(3),
+      volA: pv.volA,
+      volB: pv.volB,
+      groupMode: pv.groupMode,
+      stats: pv.stats || null,
+      comps: pv.comps || [],
+      meshes: state.splitPreviewMeshes.length,
+      outlineSegs: splitOutline.visible ? splitOutline.geometry.attributes.position.count / 2 : 0,
+      status: $("#splitStatus") && $("#splitStatus").textContent || "",
+      statusClass: $("#splitStatus") && $("#splitStatus").className || "",
+      slotBoxVisible: !!($("#splitSlotBox") && !$("#splitSlotBox").classList.contains("hidden"))
+    } : null;
+  },
+  get lassoInfo() {
+    return state.lassoNote || null;
+  },
+  get splitUndoDepth() {
+    return state.splitHistory.length;
+  },
+  setCutter(o) {
+    if (!state.split.mesh) return false;
+    const pt = o.point ? new Vector3(...o.point) : null;
+    const nm = o.normal ? new Vector3(...o.normal) : null;
+    if (o.kerf != null) state.split.kerf = Math.max(KERF_MIN, o.kerf);
+    if (o.shape) state.split.shape = o.shape;
+    if (o.orient) state.split.orient = o.orient;
+    applyCutter(pt, nm, o.radius != null ? o.radius : null);
+    return true;
+  },
+  undoSplit,
   moveSplitAlongNormal(d) {
     if (!state.split.mesh) return;
-    splitPlane.position.addScaledVector(state.split.normal, d);
+    splitDisc.position.addScaledVector(state.split.normal, d);
     syncSplit();
   },
   splitHandleScreen(offset = 10) {
@@ -58397,19 +59408,24 @@ window.__dowel = {
       return { x: (p.x * 0.5 + 0.5) * r.width + r.left, y: (-p.y * 0.5 + 0.5) * r.height + r.top };
     };
     return {
-      center: toS(splitPlane.position.clone()),
-      tip: toS(splitPlane.position.clone().addScaledVector(state.split.normal, offset))
+      center: toS(splitDisc.position.clone()),
+      tip: toS(splitDisc.position.clone().addScaledVector(state.split.normal, offset))
     };
   },
   rotateSplit(axis, deg) {
     if (!state.split.mesh) return;
-    splitPlane.rotateOnAxis(new Vector3(...axis).normalize(), MathUtils.degToRad(deg));
+    splitDisc.rotateOnAxis(new Vector3(...axis).normalize(), MathUtils.degToRad(deg));
     syncSplit();
   },
   scaleSplit(v) {
     if (!state.split.mesh) return;
-    splitPlane.scale.set(v, v, 1);
+    state.split.radius = Math.max(1, v);
     syncSplit();
+  },
+  runSplitPreviewNow() {
+    clearTimeout(state.splitPreviewTimer);
+    runSplitPreview();
+    return true;
   },
   setCutParam(k, v) {
     const el = $("#" + k);
