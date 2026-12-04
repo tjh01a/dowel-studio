@@ -309,6 +309,22 @@ export function geoToManifold(geometry) {
   return man;
 }
 
+/* Manifold 缓存：200 万面模型每次 geoToManifold 要 ~1.8 s，
+   预览/切割反复重建会卡死主线程。Manifold 的布尔运算都是不可变的（返回新对象），
+   所以同一个 geometry 可以安全复用。只保留一份，换几何时释放旧的。 */
+let manCache = { geo: null, man: null };
+export function clearManifoldCache() {
+  if (manCache.man) { try { manCache.man.delete(); } catch (e) { /* ignore */ } }
+  manCache = { geo: null, man: null };
+}
+export function manifoldOf(geometry) {
+  if (manCache.geo === geometry && manCache.man) return manCache.man;
+  clearManifoldCache();
+  const man = geoToManifold(geometry);
+  manCache = { geo: geometry, man };
+  return man;
+}
+
 /* 布尔后把原网格的颜色搬到新网格上：每个输出面取最近原面的颜色。
    输出改为非索引几何，避免相邻面颜色互相污染。 */
 export function transferColors(geo, srcMesh) {
@@ -916,26 +932,17 @@ export function partitionComps(comps, point, n, R, half, shape) {
   const eps = Math.max(0.02, half * 0.5);
   let wide = null;
   try {
-    wide = cutterSolid(point, n, R, half + eps, shape);
     const list = comps.map(m => {
       const v = m.volume();
       const bb = m.boundingBox();
       const cen = new THREE.Vector3(
         (bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2, (bb.min[2] + bb.max[2]) / 2);
-      const solid = v > 1e-9;
-      let touched = false;
-      if (solid) {
-        const t = m.intersect(wide);
-        const tv = String(t.status()) === 'NoError' ? t.volume() : 0;
-        del(t);
-        touched = tv > 1e-4;
-      }
       return {
-        m, v, cen, solid,
+        m, v, cen, solid: v > 1e-9,
         bbMin: new THREE.Vector3(bb.min[0], bb.min[1], bb.min[2]),
         bbMax: new THREE.Vector3(bb.max[0], bb.max[1], bb.max[2]),
         side: cen.clone().sub(point).dot(n) >= 0 ? 1 : -1,
-        touched, isMain: false, debris: false, host: null,
+        touched: false, isMain: false, debris: false, host: null,
       };
     });
     const solids = list.filter(c => c.solid);
@@ -946,6 +953,21 @@ export function partitionComps(comps, point, n, R, half, shape) {
         compCount: 0, cavityCount: list.length, debrisCount: 0,
         volA: 0, volB: 0, hasA: false, hasB: false,
       };
+    }
+
+    // 常见情况：只有两块实体、质心分列两侧 —— 不需要再做两次全模型布尔来判 touched。
+    // 这一步在 72 万面上能省约 2 s。
+    if (solids.length === 2 && solids[0].side !== solids[1].side) {
+      solids[0].touched = true;
+      solids[1].touched = true;
+    } else {
+      wide = cutterSolid(point, n, R, half + eps, shape);
+      for (const c of solids) {
+        const t = c.m.intersect(wide);
+        const tv = String(t.status()) === 'NoError' ? t.volume() : 0;
+        del(t);
+        c.touched = tv > 1e-4;
+      }
     }
 
     let main = solids[0];
@@ -1022,7 +1044,7 @@ function runCut(mesh, cutter) {
   const half = Math.max(KERF_MIN, cutter.kerf ?? 0.2) / 2;
   const shape = cutter.shape === 'square' ? 'square' : 'disc';
 
-  const man = geoToManifold(mesh.geometry);
+  const man = manifoldOf(mesh.geometry);
   const cut = cutterSolid(point, n, R, half, shape);
   const stats = { fallback: false, groupMode: null, debris: 0, compCount: 0, solidCount: 0, cavityCount: 0 };
   let hit = null, rest = null, comps = null;
@@ -1048,14 +1070,14 @@ function runCut(mesh, cutter) {
     stats.debris = part.debrisCount;
 
     return {
-      point, n, R, half, shape, cut, stats, man, rest,
+      point, n, R, half, shape, cut, stats, rest,
       hit, hitVol, comps, part,
       separated: part.hasA && part.hasB,
     };
   } catch (e) {
     del(hit); del(rest);
     if (comps) comps.forEach(del);
-    del(cut); del(man);
+    del(cut);
     throw e;
   }
 }
@@ -1092,7 +1114,7 @@ export function splitLocal(mesh, cutter) {
       stats: r.stats,
     };
   } finally {
-    del(r.hit); del(r.rest); del(r.cut); del(r.man);
+    del(r.hit); del(r.rest); del(r.cut);
     if (r.comps) r.comps.forEach(del);
   }
 }
@@ -1126,7 +1148,7 @@ export function previewSplit(mesh, cutter, opts = {}) {
     return out;
   } finally {
     if (r) {
-      del(r.hit); del(r.rest); del(r.cut); del(r.man);
+      del(r.hit); del(r.rest); del(r.cut);
       if (r.comps) r.comps.forEach(del);
     }
   }
@@ -1142,7 +1164,7 @@ export function cutOutline(mesh, cutter) {
   let man = null, local = null, cs = null;
   const segs = [];
   try {
-    man = geoToManifold(mesh.geometry);
+    man = manifoldOf(mesh.geometry);
     local = man.transform(inv.elements);
     if (String(local.status()) !== 'NoError') return new Float32Array(0);
     cs = local.slice(0);
@@ -1162,7 +1184,7 @@ export function cutOutline(mesh, cutter) {
   } catch (e) {
     return new Float32Array(0);
   } finally {
-    del(man); del(local);
+    del(local);
     if (cs) { try { cs.delete(); } catch (e) { /* ignore */ } }
   }
 }

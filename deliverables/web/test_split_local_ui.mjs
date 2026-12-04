@@ -126,6 +126,7 @@ await sleep(200);
 const s6a = await ev(() => window.__dowel.splitPreviewInfo);
 check('U6 前提：半径 3 时切不断', s6a.ok && s6a.separated === false, s6a.status);
 await ev(() => document.querySelector('#btnSplitFit').click());
+await sleep(400);   // 贴合按钮现在带 loading，是异步触发的
 await ev(() => window.__dowel.runSplitPreviewNow());
 await sleep(200);
 const s6 = await ev(() => ({ info: window.__dowel.splitInfo, pv: window.__dowel.splitPreviewInfo }));

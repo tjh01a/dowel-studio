@@ -1,5 +1,5 @@
 import zipfile, hashlib, os
-V = 'v1.3.0'
+V = 'v1.3.1'
 web = 'deliverables/web'
 
 def zf(path, files):
@@ -32,6 +32,7 @@ names = [
     '计划书_v1.3_整件切割与圈选重写.md',
     'test_split_local.mjs', 'test_split_local_ui.mjs', 'test_lasso.mjs',
     'make_joint_stl.mjs', 'shot_joint.mjs', 'testdata/joint_T.stl',
+    'make_big_stl.mjs', 'test_big_perf.mjs', 'bench_preview.mjs',
 ]
 for f in names:
     p = os.path.join(web, f)

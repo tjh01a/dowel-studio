@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import { FBXExporter } from '@comfyorg/fbx-exporter-three';
 import { build3MF } from './export3mf.js';
 import { parseFiles } from './loaders.js';
-import { initManifold, analyzeContact, generate, insidePoly, distToPoly, planPeg, placePegs, bvhOf, measureOverlap, cutNormal, previewCarve, splitLocal, previewSplit, cutOutline, shapeAxes, fitCutterToPoints, refineCutterBySection, KERF_MIN } from './geom.js';
+import { initManifold, analyzeContact, generate, insidePoly, distToPoly, planPeg, placePegs, bvhOf, measureOverlap, cutNormal, previewCarve, splitLocal, previewSplit, cutOutline, shapeAxes, fitCutterToPoints, refineCutterBySection, clearManifoldCache, KERF_MIN } from './geom.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
@@ -248,6 +248,7 @@ function clearModel() {
   state.cutPreviewTimer = null;
   clearAutoPreview();
   clearCutPreview();
+  clearManifoldCache();   // 释放大模型缓存的 Manifold（200 万面约占数百 MB）
   for (const r of [...state.markers, ...state.rings, ...state.genRings]) {
     if (r.parent) r.parent.remove(r);
     if (r.material) r.material.dispose();
@@ -1157,10 +1158,18 @@ function syncSplitSliders() {
 }
 
 /* ---------------------------------------------------------------- 切削预览 */
-function clearSplitPreview() {
-  clearTimeout(state.splitPreviewTimer);
-  state.splitPreviewTimer = null;
-  ++state.splitPreviewToken;
+/* 199.9 万面模型实测：单次 geoToManifold ~1.8 s、previewSplit ~2.8 s、cutOutline ~1.4 s，
+   且全部同步阻塞主线程。所以大模型不再自动算布尔预览，只在手动点击时算一次。 */
+const SPLIT_AUTO_PREVIEW_LIMIT = 600000;
+const SPLIT_KERF_GEO_LIMIT = 150000;
+
+function previewTriCount() {
+  const g = state.split.mesh && state.split.mesh.geometry;
+  if (!g) return 0;
+  return g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+}
+
+function clearSplitPreviewMeshes() {
   for (const m of state.splitPreviewMeshes) {
     scene.remove(m);
     if (m.geometry) m.geometry.dispose();
@@ -1169,33 +1178,54 @@ function clearSplitPreview() {
   splitOutline.visible = false;
   if (splitOutline.geometry) splitOutline.geometry.dispose();
   splitOutline.geometry = new THREE.BufferGeometry();
+}
+
+function clearSplitPreview() {
+  clearTimeout(state.splitPreviewTimer);
+  state.splitPreviewTimer = null;
+  ++state.splitPreviewToken;
+  clearSplitPreviewMeshes();
   const st = $('#splitStatus');
   if (st) { st.textContent = ''; st.className = 'fit-note'; }
   const slot = $('#splitSlotBox');
   if (slot) slot.classList.add('hidden');
+  const manual = $('#btnSplitPreview');
+  if (manual) manual.classList.add('hidden');
   state.splitPreview = null;
 }
 
 function scheduleSplitPreview() {
   if (!state.split.mesh) return;
+  if (previewTriCount() > SPLIT_AUTO_PREVIEW_LIMIT) {
+    // 大模型：不排队，直接给出"可手动计算"的提示，避免主线程被反复卡住
+    clearTimeout(state.splitPreviewTimer);
+    state.splitPreviewTimer = null;
+    state.splitPreview = { ok: true, skipped: true, tri: previewTriCount() };
+    renderSplitStatus(state.splitPreview);
+    return;
+  }
   clearTimeout(state.splitPreviewTimer);
-  state.splitPreviewTimer = setTimeout(runSplitPreview, 150);
+  state.splitPreviewTimer = setTimeout(() => runSplitPreview(false), 200);
 }
 
-function runSplitPreview() {
+function runSplitPreview(force = false) {
   const s = state.split;
   if (!s.mesh) return;
   const token = ++state.splitPreviewToken;
   const mesh = s.mesh;
   const cutter = cutterOf();
-  const tri = mesh.geometry.index
-    ? mesh.geometry.index.count / 3
-    : mesh.geometry.attributes.position.count / 3;
-  const heavy = tri > 1500000;   // 超大模型只算统计，不生成预览网格，保证拖动不卡
+  const tri = previewTriCount();
+  clearSplitPreviewMeshes();
+  if (tri > SPLIT_AUTO_PREVIEW_LIMIT && !force) {
+    state.splitPreview = { ok: true, skipped: true, tri };
+    renderSplitStatus(state.splitPreview);
+    return;
+  }
+  const withGeo = tri <= SPLIT_KERF_GEO_LIMIT;
   let pv, outline;
   try {
-    pv = previewSplit(mesh, cutter, { kerfGeo: !heavy });
-    outline = (pv.ok && !heavy) ? cutOutline(mesh, cutter) : new Float32Array(0);
+    pv = previewSplit(mesh, cutter, { kerfGeo: withGeo });
+    outline = (pv.ok && withGeo) ? cutOutline(mesh, cutter) : new Float32Array(0);
   } catch (e) {
     pv = { ok: false, error: e.message || String(e), stats: null };
     outline = new Float32Array(0);
@@ -1208,13 +1238,7 @@ function runSplitPreview() {
 }
 
 function applySplitPreview(pv, outline) {
-  for (const m of state.splitPreviewMeshes) {
-    scene.remove(m);
-    if (m.geometry) m.geometry.dispose();
-  }
-  state.splitPreviewMeshes = [];
   state.splitPreview = pv;
-
   if (pv.kerf && pv.kerf.geo) {
     const m = new THREE.Mesh(pv.kerf.geo, kerfMat);
     m.renderOrder = 900;
@@ -1235,8 +1259,17 @@ function applySplitPreview(pv, outline) {
 }
 
 function renderSplitStatus(pv) {
+  const manual = $('#btnSplitPreview');
+  if (manual) manual.classList.toggle('hidden', !pv.skipped);
   const st = $('#splitStatus'), slot = $('#splitSlotBox');
   if (!st) return;
+  if (pv.skipped) {
+    st.className = 'fit-note warn';
+    st.innerHTML = `模型有 <b>${fmtTris(pv.tri)}</b> 面，自动预览已关闭以保证流畅。<br>` +
+      `可以拖手柄摆好切面后点「计算预览」，或直接「确认切割」（结果会在确认时算出）。`;
+    if (slot) slot.classList.add('hidden');
+    return;
+  }
   if (!pv.ok) {
     st.className = 'fit-note warn';
     st.textContent = pv.error || '预览失败';
@@ -1350,7 +1383,7 @@ function updateSplitUndoButton() {
 }
 
 /* 「贴合当前部位」：按切面处的实际截面求刚好能切断的圆心与半径 */
-function fitCutterToPart() {
+function fitCutterToPart(force = false) {
   const s = state.split;
   if (!s.mesh) return;
   const n = s.normal.clone().normalize();
@@ -1360,6 +1393,17 @@ function fitCutterToPart() {
   if (!refined) { toast('切面没有穿过模型，先把切面挪到模型上', 'err'); return; }
   applyCutter(refined.point, refined.normal, refined.radius);
   toast(`已贴合当前部位：作用半径 ${s.radius.toFixed(1)} mm`);
+}
+
+/* 大模型手动触发的重计算：给 loading 提示，避免用户以为卡死 */
+async function withHeavyLoading(label, fn) {
+  if (!state.split.mesh || state.busy) return;
+  state.busy = true;
+  setLoading(true, label);
+  await new Promise(r => setTimeout(r, 40));
+  try { fn(); }
+  catch (e) { console.error(e); toast(e.message || '计算失败', 'err'); }
+  finally { state.busy = false; setLoading(false); }
 }
 
 function coverWholePart() {
@@ -1722,9 +1766,14 @@ function finishLasso() {
     cutter = samples.length >= 8
       ? fitCutterToPoints(samples, normal, anchor)
       : { point: anchor.clone(), normal: normal.clone(), radius: 6 };
-    // 采样只落在朝向相机的半边，圆心会偏、半径会偏小 → 用切面真实截面修正
-    const refined = refineCutterBySection(mesh, { ...cutter, kerf: s.kerf, shape: s.shape });
-    if (refined) cutter = refined;
+    // 采样只落在朝向相机的半边，圆心会偏、半径会偏小 → 用切面真实截面修正。
+    // 大模型上两次 cutOutline 约 2.9 s，圈选时跳过，用放大半径兜底。
+    if (previewTriCount() <= SPLIT_AUTO_PREVIEW_LIMIT) {
+      const refined = refineCutterBySection(mesh, { ...cutter, kerf: s.kerf, shape: s.shape });
+      if (refined) cutter = refined;
+    } else {
+      cutter.radius *= 1.4;
+    }
   }
 
   s.mode = 'local';
@@ -2482,7 +2531,8 @@ $('#btnSplitStart').addEventListener('click', () => {
 $('#btnSplitOk').addEventListener('click', confirmSplit);
 $('#btnSplitUndo').addEventListener('click', undoSplit);
 $('#btnLasso').addEventListener('click', startLasso);
-$('#btnSplitFit').addEventListener('click', fitCutterToPart);
+$('#btnSplitFit').addEventListener('click', () => withHeavyLoading('正在计算截面…', () => fitCutterToPart(true)));
+$('#btnSplitPreview').addEventListener('click', () => withHeavyLoading('正在计算切面预览…', () => runSplitPreview(true)));
 $('#btnSplitWhole').addEventListener('click', coverWholePart);
 $('#splitPos').addEventListener('input', (e) => {
   if (!state.split.mesh) return;
@@ -2749,7 +2799,8 @@ window.__dowel = {
   get splitPreviewInfo() {
     const pv = state.splitPreview;
     return pv ? {
-      ok: pv.ok, error: pv.error || null,
+      ok: pv.ok, error: pv.error || null, skipped: !!pv.skipped,
+      tri: pv.tri || 0,
       separated: pv.separated,
       kerfVolume: +(pv.kerfVolume || 0).toFixed(3),
       volA: pv.volA, volB: pv.volB,
@@ -2805,7 +2856,7 @@ window.__dowel = {
   },
   runSplitPreviewNow() {
     clearTimeout(state.splitPreviewTimer);
-    runSplitPreview();
+    runSplitPreview(true);
     return true;
   },
   setCutParam(k, v) {
