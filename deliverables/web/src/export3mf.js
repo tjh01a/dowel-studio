@@ -194,6 +194,8 @@ export async function build3MF(parts, paletteHex, onProgress = () => {}, opts = 
     objects.forEach((o, i) => out.push(`<item objectid="${objId(i)}" printable="1"/>`));
   }
   out.push('</build></model>');
+  // XML 已生成，释放中间网格数组，降低大模型导出时的内存峰值
+  objects.forEach(o => { o.verts = null; o.tris = null; o.masks = null; o.faceIdx = null; });
 
   /* ---------------- model_settings.config ---------------- */
   const ms = ['<?xml version="1.0" encoding="UTF-8"?>', '<config>'];

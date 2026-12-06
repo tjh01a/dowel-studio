@@ -54,6 +54,9 @@ check('进入切割 < 3 s', enterMs < 3000, enterMs + ' ms');
 console.log('   进入耗时', enterMs, 'ms');
 
 await sleep(600);
+check('进入切割不摆切刀', (await ev(() => window.__dowel.splitInfo)).shown === false);
+await ev(() => document.querySelector('#btnPickCustom').click());
+await sleep(900);
 const p1 = await ev(() => window.__dowel.splitPreviewInfo);
 check('自动预览被跳过', !!p1 && p1.skipped === true, JSON.stringify(p1));
 check('状态行说明已降级', /自动预览已关闭/.test(p1.status), p1.status);

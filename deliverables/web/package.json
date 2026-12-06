@@ -1,10 +1,23 @@
 {
   "name": "dowel-studio",
-  "version": "1.3.1",
+  "version": "2.5.0",
   "description": "销钉工坊：浏览器里给 3D 打印模型加销钉（纯前端，模型不上传）",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node build.mjs",
+    "test:geom": "node test_audit_geom.mjs",
+    "test:split": "node test_split_local.mjs",
+    "test:lasso": "node test_lasso.mjs",
+    "test:ui": "node test_ui_v2.mjs",
+    "test:ab": "node test_ab_colors.mjs",
+    "test:v22": "node test_v22.mjs",
+    "test:ring": "node test_ring_fit.mjs",
+    "test:ringcut": "node test_ring_cut.mjs",
+    "test:contact": "node test_contact_scale.mjs",
+    "test:section": "node test_section_refine.mjs",
+    "test:shape": "node test_shape_cut.mjs",
+    "test:flow": "node test_split_flow.mjs",
+    "test:name": "node test_export_name.mjs"
   },
   "keywords": [],
   "author": "",

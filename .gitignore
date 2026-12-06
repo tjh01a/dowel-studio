@@ -3,6 +3,7 @@
 
 # ---- 本地工具产生的浏览器配置 / 调试缓存 ----
 deliverables/web/.pptr/
+deliverables/web/.pptr_audit/
 deliverables/web/.edgeprof*/
 deliverables/dowel/addon/test_out*/
 

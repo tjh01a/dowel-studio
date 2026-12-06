@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshBVH } from 'three-mesh-bvh';
+import { MeshBVH, INTERSECTED, NOT_INTERSECTED } from 'three-mesh-bvh';
 import Module from 'manifold-3d';
 
 let wasm = null;
@@ -103,19 +103,58 @@ export function buildBVH(geometry) {
   return new MeshBVH(geometry);
 }
 
-export function analyzeContact(meshA, meshB, tol = 0.8, maxSamples = 3000) {
-  const bvhB = buildBVH(meshB.geometry);
-  const pos = meshA.geometry.attributes.position;
-  const step = Math.max(1, Math.floor(pos.count / maxSamples));
-  const target = new THREE.Vector3();
-  const pts = [];
-  for (let i = 0; i < pos.count; i += step) {
-    const p = new THREE.Vector3().fromBufferAttribute(pos, i);
-    const hit = bvhB.closestPointToPoint(p, target);
-    if (hit && hit.distance < tol) pts.push(p.clone());
-  }
-  if (pts.length < 30) return null;
+/* 只在「两件包围盒重叠的一小块」里找接触点。
+   v2.4.1 修复：之前是把整件的顶点等距抽 3000 个去比距离——
+   对几十万面的模型，切面只占整件很小一块，3000 个采样里可能一个都落不到切面上，
+   于是切开的两件被判成「没有接触面」（实测 202 万顶点只抽到 6 个切面点）。
+   现在先按包围盒把候选点筛到重叠区，再在候选里比较距离，采样密度不再跟整件大小挂钩。 */
+function contactPointsFrom(srcGeo, otherBvh, otherGeo, tol, cap) {
+  srcGeo.computeBoundingBox();
+  otherGeo.computeBoundingBox();
+  const sa = srcGeo.boundingBox, sb = otherGeo.boundingBox;
+  if (!sa || !sb) return [];
+  // 先各向外扩 tol 再求交：切开的两个半件本来就有锯缝（0.2 mm），
+  // 直接求交会是空集，接触面就被漏掉了
+  const box = sa.clone().expandByScalar(tol).intersect(sb.clone().expandByScalar(tol));
+  if (box.isEmpty()) return [];        // 包围盒都不相交 → 肯定没接触，省掉 BVH 查询
 
+  const pos = srcGeo.attributes.position;
+  const n = pos.count;
+  const cand = [];
+  const step = Math.max(1, Math.floor(n / 400000)); // 超大网格先粗筛一遍，候选仍按重叠区过滤
+  for (let i = 0; i < n; i += step) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    if (x < box.min.x || x > box.max.x) continue;
+    if (y < box.min.y || y > box.max.y) continue;
+    if (z < box.min.z || z > box.max.z) continue;
+    cand.push(x, y, z);
+  }
+  const total = cand.length / 3;
+  if (!total) return [];
+
+  const stride = Math.max(1, Math.ceil(total / cap));
+  const out = [];
+  const p = new THREE.Vector3(), tgt = new THREE.Vector3();
+  for (let i = 0; i < total; i += stride) {
+    p.set(cand[i * 3], cand[i * 3 + 1], cand[i * 3 + 2]);
+    const hit = otherBvh.closestPointToPoint(p, tgt);
+    if (hit && hit.distance < tol) out.push(p.clone());
+  }
+  return out;
+}
+
+export function analyzeContact(meshA, meshB, tol = 0.8, maxSamples = 3000) {
+  const geoA = meshA.geometry, geoB = meshB.geometry;
+  const bvhA = buildBVH(geoA);
+  const bvhB = buildBVH(geoB);
+  // 两侧都采：切开的两件里，切面三角在某一侧可能很粗，只采一侧会点太少
+  const half = Math.max(60, Math.floor(maxSamples / 2));
+  const ptsA = contactPointsFrom(geoA, bvhB, geoB, tol, half);
+  const ptsB = contactPointsFrom(geoB, bvhA, geoA, tol, half);
+  const pts = ptsA.concat(ptsB);
+  // 只看点数够不够拟合：低面数的简单件，切面本身就只有十几个顶点，
+  // 用 30 这个门槛会把「真接触」也判成没接触（10 mm 方块切开只有 18 个点）
+  if (pts.length < 6) return null;
   const c = new THREE.Vector3();
   for (const p of pts) c.add(p);
   c.multiplyScalar(1 / pts.length);
@@ -155,6 +194,59 @@ export function analyzeContact(meshA, meshB, tol = 0.8, maxSamples = 3000) {
   const hull = hull2d(uv);
 
   return { count: pts.length, center: c, normal: n, u, v, rms, area: polyArea(hull), hull };
+}
+
+/* 刚切开的两件：直接按「这一刀的切面」做接口，不再靠通用接触检测去猜。
+   锯缝调大（比如 1 mm）时两件之间的缝会超过 0.8 mm 的接触容差，
+   通用检测会判成「没有接触面」，但接口其实是确定的 —— 就是这一刀。
+   geoA / geoB 是两侧半件的几何，point / normal 是切刀位置与朝向，
+   tol 是「切面附近多厚算这一刀锯出来的面」。 */
+export function interfaceFromPlane(geoA, geoB, point, normal, radius = Infinity, tol = 0.8) {
+  const n = normal.clone().normalize();
+  const p0 = point.clone();
+  const R = Math.max(1, radius) + 1;
+  const gather = (geo) => {
+    const out = [];
+    if (!geo || !geo.attributes || !geo.attributes.position) return out;
+    const pos = geo.attributes.position;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+      const dx = v.x - p0.x, dy = v.y - p0.y, dz = v.z - p0.z;
+      const d = dx * n.x + dy * n.y + dz * n.z;
+      if (d > tol || d < -tol) continue;
+      if (dx * dx + dy * dy + dz * dz - d * d > R * R) continue;
+      out.push(v.clone());
+    }
+    return out;
+  };
+  const pa = gather(geoA), pb = gather(geoB);
+  if (pa.length < 3 || pb.length < 3) return null;
+  const mean = (arr) => {
+    const c = new THREE.Vector3();
+    for (const p of arr) c.add(p);
+    return c.multiplyScalar(1 / arr.length);
+  };
+  const ca = mean(pa), cb = mean(pb);
+  if (n.dot(cb.clone().sub(ca)) < 0) n.negate();
+  const pts = pa.concat(pb);
+  const c = mean(pts);
+  const u = new THREE.Vector3(1, 0, 0);
+  if (Math.abs(n.dot(u)) > 0.9) u.set(0, 1, 0);
+  u.crossVectors(n, u).normalize();
+  const v = new THREE.Vector3().crossVectors(n, u).normalize();
+  let rms = 0;
+  for (const p of pts) { const d = p.clone().sub(c).dot(n); rms += d * d; }
+  rms = Math.sqrt(rms / pts.length);
+  const uv = pts.map(p => {
+    const d = p.clone().sub(c);
+    return { x: d.dot(u), y: d.dot(v) };
+  });
+  const hull = hull2d(uv);
+  return {
+    count: pts.length, center: c, normal: n, u, v, rms,
+    area: polyArea(hull), hull, fromCut: true,
+  };
 }
 
 /* ---------------------------------------------------------------- 射线工具 */
@@ -792,7 +884,7 @@ export function generate(meshA, meshB, info, params) {
   for (const solid of [Ah, Bh]) {
     if (String(solid.status()) !== 'NoError') {
       const st = solid.status();
-      Ah.delete(); Bh.delete(); A.delete(); B.delete();
+      del(Ah); del(Bh); del(A); del(B);
       dowels.forEach(d => d.delete()); pegs.forEach(x => x.delete());
       throw new Error('布尔运算失败（' + st + '）：这个位置表面共面或太薄，换位置或把直径改小一点。');
     }
@@ -809,7 +901,7 @@ export function generate(meshA, meshB, info, params) {
     : manifoldToGeometry(Bh);
   const dowelGeos = dowels.map(manifoldToGeometry);
 
-  A.delete(); B.delete(); Ah.delete(); Bh.delete();
+  del(A); del(B); del(Ah); del(Bh);
   dowels.forEach(d => d.delete()); pegs.forEach(x => x.delete());
 
   const stats = kept.map(({ p, plan, pegLen }) => ({
@@ -870,7 +962,7 @@ function perpOf(axis) {
   return new THREE.Vector3().crossVectors(axis, ref).normalize();
 }
 
-/* 切刀实体：中心 point、轴向 n、厚度 2*half、半径 R 的薄圆柱（disc）或薄方片（square） */
+/* 切刀实体：中心 point、轴向 n、厚度 2*half、半径 R 的薄圆柱（disc）/ 薄六棱柱（hex）/ 薄方片（square） */
 export function cutterSolid(point, n, R, half, shape = 'disc') {
   const axis = n.clone().normalize();
   if (shape === 'square') {
@@ -881,7 +973,8 @@ export function cutterSolid(point, n, R, half, shape = 'disc') {
     c.delete();
     return out;
   }
-  return cylinder(R, half * 2, 48, point.clone().addScaledVector(axis, -half), axis);
+  const seg = shape === 'hex' ? 6 : 48;
+  return cylinder(R, half * 2, seg, point.clone().addScaledVector(axis, -half), axis);
 }
 
 /* 布尔失败时的回退：不用薄片，改用「半空间 trim + 长圆柱 subtract」拼出同一个 rest。
@@ -900,7 +993,7 @@ export function fallbackRest(man, point, n, R, half, shape) {
       longCyl = c.transform(m.elements);
       c.delete();
     } else {
-      longCyl = cylinder(R, BIG, 48, point.clone().addScaledVector(n, -BIG / 2), n);
+      longCyl = cylinder(R, BIG, shape === 'hex' ? 6 : 48, point.clone().addScaledVector(n, -BIG / 2), n);
     }
     const outside = man.subtract(longCyl);
     parts.push(outside);
@@ -1042,7 +1135,7 @@ function runCut(mesh, cutter) {
   const n = cutter.normal.clone().normalize();
   const R = Math.max(0.5, cutter.radius);
   const half = Math.max(KERF_MIN, cutter.kerf ?? 0.2) / 2;
-  const shape = cutter.shape === 'square' ? 'square' : 'disc';
+  const shape = (cutter.shape === 'square' || cutter.shape === 'hex') ? cutter.shape : 'disc';
 
   const man = manifoldOf(mesh.geometry);
   const cut = cutterSolid(point, n, R, half, shape);
@@ -1082,6 +1175,28 @@ function runCut(mesh, cutter) {
   }
 }
 
+/* 这一块身上有没有「真正被锯出来的切面」。
+   真切开的半件，切面顶点一定落在锯缝那一薄层里（±half 平面上、且切刀半径内）。
+   模型本来就分成互不相连的几块时，某一块可能整块落在切面另一侧，
+   但它身上没有切面 —— 这种情况不能当作「切开了」。 */
+function hasCutCap(geo, point, n, half, R, shape = 'disc') {
+  if (!geo) return false;
+  const pos = geo.attributes.position;
+  const lim = half + Math.max(0.05, half * 0.5);
+  // 方片切到角上时顶点离轴心 1.41R，六边形最远就是 R
+  const latMax = shape === 'square' ? R * Math.SQRT2 : R;
+  const R2 = (latMax + 0.6) * (latMax + 0.6);
+  let hit = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) - point.x, y = pos.getY(i) - point.y, z = pos.getZ(i) - point.z;
+    const d = x * n.x + y * n.y + z * n.z;
+    if (d > lim || d < -lim) continue;
+    if (x * x + y * y + z * z - d * d > R2) continue;
+    if (++hit >= 3) return true;
+  }
+  return false;
+}
+
 /* 局部切刀切割（确认时调用）。
    返回 { separated:true, geoA, geoB, volA, volB, kerfVolume, stats }
      或 { separated:false, geoRest, kerfVolume, stats }   ← 只开了一道槽 */
@@ -1101,6 +1216,18 @@ export function splitLocal(mesh, cutter) {
     }
     let geoA = groupGeometry(r.part.gA);
     let geoB = groupGeometry(r.part.gB);
+    /* v2.4.1：切刀范围不够时，模型本来就分开的几块会被误判成「切开了」。
+       两块身上都没有这一刀锯出来的切面 → 其实没切断，按「开了道槽」处理。 */
+    const capA = hasCutCap(geoA, r.point, r.n, r.half, r.R, r.shape);
+    const capB = hasCutCap(geoB, r.point, r.n, r.half, r.R, r.shape);
+    if (!capA || !capB) {
+      r.stats.fakeSeparation = true;
+      let geoRest = manifoldToGeometry(r.rest);
+      if (colored) geoRest = transferColors(geoRest, mesh);
+      if (geoA) geoA.dispose();
+      if (geoB) geoB.dispose();
+      return { separated: false, fake: true, geoRest, kerfVolume: r.hitVol, stats: r.stats };
+    }
     if (colored) {
       geoA = transferColors(geoA, mesh);
       geoB = transferColors(geoB, mesh);
@@ -1120,12 +1247,15 @@ export function splitLocal(mesh, cutter) {
 }
 
 /* 切削预览（拖动时调用，不做颜色转移）。
-   返回 { ok, error, kerf:{geo,volume}, separated, comps[], volA, volB, groupMode, stats } */
+   返回 { ok, error, kerf:{geo,volume}, separated, comps[], volA, volB, groupMode, stats }
+   v2.4：opts.wantSideGeo 为 true 时，额外返回体积较小一侧的几何（画圈切割的「将被切下」高亮用）。
+   默认关闭，不影响既有行为。 */
 export function previewSplit(mesh, cutter, opts = {}) {
   const out = {
     ok: false, error: null, kerf: null, kerfVolume: 0,
     separated: false, comps: [], volA: null, volB: null,
     groupMode: null, stats: null,
+    sideSmall: null, geoSmall: null,
   };
   let r = null;
   try {
@@ -1142,6 +1272,28 @@ export function previewSplit(mesh, cutter, opts = {}) {
       volume: c.v, side: c.side, touched: c.touched, isMain: c.isMain, debris: c.debris,
       center: c.cen.toArray(),
     }));
+    // v2.4：把「体积较小的一侧」（切手脚时就是被切下来的那一截）转成几何。
+    // 必须在 finally 释放 r.comps 之前完成，否则 Manifold 已被 delete。
+    if (opts.wantSideGeo && r.separated && r.part.hasA && r.part.hasB) {
+      const smallIsA = r.part.volA <= r.part.volB;
+      // groupGeometry 内部已经做完 compose + manifoldToGeometry，直接返回 BufferGeometry
+      const gSmall = groupGeometry(smallIsA ? r.part.gA : r.part.gB);
+      const gBig = groupGeometry(smallIsA ? r.part.gB : r.part.gA);
+      /* v2.4.1：和确认时同一套判据——两块身上都得有这一刀锯出来的切面，
+         否则只是「模型本来分开的几块」被分到了两侧，不能提示「会切下」。 */
+      const real = hasCutCap(gSmall, r.point, r.n, r.half, r.R) && hasCutCap(gBig, r.point, r.n, r.half, r.R);
+      if (real) {
+        out.sideSmall = smallIsA ? 'A' : 'B';
+        out.geoSmall = gSmall;
+        if (gBig) gBig.dispose();
+      } else {
+        out.separated = false;
+        out.fake = true;
+        r.stats.fakeSeparation = true;
+        if (gSmall) gSmall.dispose();
+        if (gBig) gBig.dispose();
+      }
+    }
     return out;
   } catch (e) {
     out.error = e.message || String(e);
@@ -1154,10 +1306,11 @@ export function previewSplit(mesh, cutter, opts = {}) {
   }
 }
 
-/* 切面交线：切刀平面与模型的截面轮廓（裁到半径 R 内），返回世界坐标线段数组 */
+/* 切面交线：切刀平面与模型的截面轮廓（裁到切刀形状内），返回世界坐标线段数组 */
 export function cutOutline(mesh, cutter) {
   const n = cutter.normal.clone().normalize();
   const R = Math.max(0.5, cutter.radius);
+  const shape = (cutter.shape === 'square' || cutter.shape === 'hex') ? cutter.shape : 'disc';
   const q = new THREE.Quaternion().setFromUnitVectors(n, new THREE.Vector3(0, 0, 1));
   const m = new THREE.Matrix4().compose(cutter.point, q, new THREE.Vector3(1, 1, 1));
   const inv = m.clone().invert();
@@ -1173,7 +1326,7 @@ export function cutOutline(mesh, cutter) {
     for (const poly of polys) {
       for (let i = 0; i < poly.length; i++) {
         const a = poly[i], b = poly[(i + 1) % poly.length];
-        const clip = clipSegToCircle(a, b, R);
+        const clip = clipSegToShape(a, b, R, shape);
         if (!clip) continue;
         p1.set(clip[0][0], clip[0][1], 0).applyMatrix4(m);
         p2.set(clip[1][0], clip[1][1], 0).applyMatrix4(m);
@@ -1187,6 +1340,38 @@ export function cutOutline(mesh, cutter) {
     del(local);
     if (cs) { try { cs.delete(); } catch (e) { /* ignore */ } }
   }
+}
+
+/* 按切面形状裁线段：圆用解方程，正方形/六边形用凸多边形半平面逐边夹 */
+function clipSegToShape(a, b, R, shape) {
+  if (shape !== 'square' && shape !== 'hex') return clipSegToCircle(a, b, R);
+  let planes;
+  if (shape === 'square') {
+    planes = [[1, 0, R], [-1, 0, R], [0, 1, R], [0, -1, R]];
+  } else {
+    planes = [];
+    const ap = R * Math.cos(Math.PI / 6);   // 边心距
+    for (let k = 0; k < 6; k++) {
+      const th = Math.PI / 6 + k * Math.PI / 3;
+      planes.push([Math.cos(th), Math.sin(th), ap]);
+    }
+  }
+  const ax = a[0], ay = a[1];
+  const dx = b[0] - ax, dy = b[1] - ay;
+  let lo = 0, hi = 1;
+  for (const [nx, ny, dd] of planes) {
+    const s0 = nx * ax + ny * ay - dd;
+    const s1 = nx * (ax + dx) + ny * (ay + dy) - dd;
+    if (Math.abs(s1 - s0) < 1e-12) {
+      if (s0 > 0) return null;
+      continue;
+    }
+    const t = -s0 / (s1 - s0);
+    if (s1 > s0) hi = Math.min(hi, t); else lo = Math.max(lo, t);
+    if (hi - lo < 1e-9) return null;
+  }
+  if (hi - lo < 1e-9) return null;
+  return [[ax + dx * lo, ay + dy * lo], [ax + dx * hi, ay + dy * hi]];
 }
 
 function clipSegToCircle(a, b, R) {
@@ -1241,6 +1426,248 @@ export function refineCutterBySection(mesh, cutter, opts = {}) {
   return cur;
 }
 
+/* ---------------------------------------------------------------- v2.4.2 按真实截面修正切刀
+   为什么要有这套：画圈时手只能碰到朝向相机的那半圈。按笔迹直接求圆，
+   圆心会往观察者一侧偏、半径会偏小（实测 150 万面的手臂：半径 8.1 mm、偏 23 mm），
+   切下去就成了在表面刮一刀 —— 看起来歪歪扭扭。
+   这里把切面与模型求交，取「这一刀所在部位」的那一圈截面，用它的中心与半径当切刀。
+   实现上不碰 Manifold，只用已有的 BVH 把方盒附近的三角形挑出来做平面求交，
+   一百多万面的模型也是几十毫秒，可以每画一笔都跑一次。 */
+
+/* 切面与模型的交线：只处理以 point 为中心、边长 2*half 的方盒内的三角形。
+   返回每 6 个数一条线段（世界坐标）。 */
+export function planeSegments(mesh, point, normal, half) {
+  const geo = mesh && mesh.geometry;
+  if (!geo || !geo.attributes || !geo.attributes.position) return new Float32Array(0);
+  const n = normal.clone().normalize();
+  const M = mesh.matrixWorld || new THREE.Matrix4();
+  const inv = new THREE.Matrix4().copy(M).invert();
+  const lp = point.clone().applyMatrix4(inv);                 // 切面点 → 局部
+  const ln = n.clone().transformDirection(inv).normalize();   // 切面法线 → 局部
+  const box = new THREE.Box3(
+    new THREE.Vector3(lp.x - half, lp.y - half, lp.z - half),
+    new THREE.Vector3(lp.x + half, lp.y + half, lp.z + half),
+  );
+  const bvh = bvhOf(mesh);
+  const segs = [];
+  const w0 = new THREE.Vector3(), w1 = new THREE.Vector3();
+  const eps = 1e-6;
+  const pushEdge = (pts, a, b, da, db) => {
+    if ((da > eps && db > eps) || (da < -eps && db < -eps)) return;
+    const dd = da - db;
+    if (Math.abs(dd) < 1e-14) return;
+    const t = da / dd;
+    if (t < -1e-6 || t > 1 + 1e-6) return;
+    pts.push(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+  };
+  bvh.shapecast({
+    intersectsBounds: (b) => (b.intersectsBox(box) ? INTERSECTED : NOT_INTERSECTED),
+    intersectsTriangle: (tri) => {
+      const d0 = (tri.a.x - lp.x) * ln.x + (tri.a.y - lp.y) * ln.y + (tri.a.z - lp.z) * ln.z;
+      const d1 = (tri.b.x - lp.x) * ln.x + (tri.b.y - lp.y) * ln.y + (tri.b.z - lp.z) * ln.z;
+      const d2 = (tri.c.x - lp.x) * ln.x + (tri.c.y - lp.y) * ln.y + (tri.c.z - lp.z) * ln.z;
+      if ((d0 > eps && d1 > eps && d2 > eps) || (d0 < -eps && d1 < -eps && d2 < -eps)) return;
+      const pts = [];
+      pushEdge(pts, tri.a, tri.b, d0, d1);
+      pushEdge(pts, tri.b, tri.c, d1, d2);
+      pushEdge(pts, tri.c, tri.a, d2, d0);
+      if (pts.length < 6) return;
+      w0.set(pts[0], pts[1], pts[2]).applyMatrix4(M);
+      w1.set(pts[3], pts[4], pts[5]).applyMatrix4(M);
+      segs.push(w0.x, w0.y, w0.z, w1.x, w1.y, w1.z);
+    },
+  });
+  return new Float32Array(segs);
+}
+
+/* 把交线按端点连通性分成若干圈，给出每圈的中心、最大半径、是否闭合。
+   segs 每 6 个数一条线段；tol 是端点重合判定（按模型尺度传，太严会把一圈拆碎）。 */
+export function sectionContours(segs, tol) {
+  const n = segs ? segs.length / 6 : 0;
+  if (!n) return [];
+  const t = Math.max(1e-6, tol || 1e-4);
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb; };
+
+  const grid = new Map();
+  const cellCount = new Map();
+  const keyOf = (x, y, z) => `${Math.round(x / t)},${Math.round(y / t)},${Math.round(z / t)}`;
+  for (let i = 0; i < n; i++) {
+    const o = i * 6;
+    for (let k = 0; k < 2; k++) {
+      const kk = keyOf(segs[o + k * 3], segs[o + k * 3 + 1], segs[o + k * 3 + 2]);
+      const prev = grid.get(kk);
+      if (prev !== undefined) union(i, prev); else grid.set(kk, i);
+      cellCount.set(kk, (cellCount.get(kk) || 0) + 1);
+    }
+  }
+  const groups = new Map();
+  for (let i = 0; i < n; i++) {
+    const r = find(i);
+    let g = groups.get(r);
+    if (!g) { g = { pts: [], segs: 0, cells: new Map() }; groups.set(r, g); }
+    g.segs++;
+    const o = i * 6;
+    g.pts.push([segs[o], segs[o + 1], segs[o + 2]], [segs[o + 3], segs[o + 4], segs[o + 5]]);
+    for (let k = 0; k < 2; k++) {
+      const kk = keyOf(segs[o + k * 3], segs[o + k * 3 + 1], segs[o + k * 3 + 2]);
+      g.cells.set(kk, (g.cells.get(kk) || 0) + 1);
+    }
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    const c = new THREE.Vector3();
+    for (const p of g.pts) c.x += p[0], c.y += p[1], c.z += p[2];
+    c.multiplyScalar(1 / g.pts.length);
+    let maxR = 0;
+    for (const p of g.pts) maxR = Math.max(maxR, Math.hypot(p[0] - c.x, p[1] - c.y, p[2] - c.z));
+    let open = 0;
+    for (const k of g.cells.values()) if (k !== 2) open++;
+    /* 截面内主方向与长短轴比：这一刀要是斜着切的，截面就是个椭圆，
+       长轴方向 ≈ 部位轴线在切面上的投影，可以据此把切面扳正 */
+    let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+    for (const p of g.pts) {
+      const dx = p[0] - c.x, dy = p[1] - c.y, dz = p[2] - c.z;
+      xx += dx * dx; xy += dx * dy; xz += dx * dz;
+      yy += dy * dy; yz += dy * dz; zz += dz * dz;
+    }
+    const k2 = 1 / g.pts.length;
+    const eig = jacobiEigen3([[xx * k2, xy * k2, xz * k2], [xy * k2, yy * k2, yz * k2], [xz * k2, yz * k2, zz * k2]]);
+    const ord = [0, 1, 2].sort((i, j) => eig.values[j] - eig.values[i]);
+    const v1 = Math.max(0, eig.values[ord[0]]), v2 = Math.max(0, eig.values[ord[1]]);
+    /* 闭合判定：截面内极角覆盖是否接近一整圈。
+       （直接数「端点必须成对」在百万面模型上会因为顶点恰好落在切面上而误判成开口） */
+    const e1 = eig.vectors[ord[0]].clone().normalize();
+    const e2 = eig.vectors[ord[1]].clone().normalize();
+    const ang = [];
+    for (const p of g.pts) {
+      const dx = p[0] - c.x, dy = p[1] - c.y, dz = p[2] - c.z;
+      ang.push(Math.atan2(dx * e2.x + dy * e2.y + dz * e2.z, dx * e1.x + dy * e1.y + dz * e1.z));
+    }
+    const cover = angularCoverage(ang, 8);
+    out.push({
+      center: c,
+      maxR,
+      segs: g.segs,
+      closed: g.segs >= 4 && cover >= 330,
+      cover: +cover.toFixed(1),
+      pts: g.pts,
+      majorDir: e1,
+      aspect: v2 > 1e-9 ? Math.sqrt(v1 / v2) : Infinity,
+    });
+  }
+  out.sort((a, b) => b.maxR - a.maxR);
+  return out;
+}
+
+/* 在一组圈里挑「我画的那一圈」，必要时把方盒放大重算；返回 { g, d, cover, contours, half } */
+function pickSection(mesh, point, normal, half, seed, cap, log) {
+  let h = Math.max(2, half);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const segs = planeSegments(mesh, point, normal, h);
+    if (!segs.length) { if (log) log({ half: +h.toFixed(1), contours: 0 }); return null; }
+    const groups = sectionContours(segs, h * 1e-4);
+    if (!groups.length) { if (log) log({ half: +h.toFixed(1), contours: 0 }); return null; }
+    let best = null;
+    for (const g of groups) {
+      const d = g.center.distanceTo(seed);
+      const cover = d <= g.maxR * 1.08;
+      const score = (cover ? 0 : 1e6) + d * 1000 + g.maxR;
+      if (!best || score < best.score) best = { g, d, cover, score };
+    }
+    let maxD = 0;
+    for (const p of best.g.pts) {
+      maxD = Math.max(maxD, Math.hypot(p[0] - point.x, p[1] - point.y, p[2] - point.z));
+    }
+    if (log) log({ half: +h.toFixed(1), contours: groups.length, pickR: +best.g.maxR.toFixed(2), pickD: +best.d.toFixed(2), closed: best.g.closed, aspect: +best.g.aspect.toFixed(2) });
+    const clipped = maxD > h * 0.9 || !best.g.closed;
+    if (clipped && h < cap * 0.98) { h = Math.min(cap, h * 1.8); continue; }
+    return { g: best.g, d: best.d, cover: best.cover, contours: groups.length, half: h };
+  }
+  return null;
+}
+
+/* 用真实截面修正切刀：返回 { point, normal, radius, sectionR, offset, contours, closed, aspect, half, tried }
+   anchor：画圈笔迹的重心（用来挑「我画的是哪一个部位」的那一圈），缺省用 cutter.point。
+   返回 null 表示这一刀压根没切到模型 / 算不出来。 */
+export function refineCutterFromSection(mesh, cutter, opts = {}) {
+  const { grow = 1.06, pad = 0.4, minR = 1.2, anchor = null, startHalf = 0, snapAxis = true, search = false, ringRadius = 0, avgNormal = null } = opts;
+  const n0 = cutter.normal.clone().normalize();
+  const geo = mesh.geometry;
+  if (geo && geo.computeBoundingBox) geo.computeBoundingBox();
+  const bb = geo && geo.boundingBox;
+  const diag = bb ? bb.getSize(new THREE.Vector3()).length() : 0;
+  const cap = diag > 0 ? diag * 0.5 : Math.max(60, cutter.radius * 8);
+  const half0 = startHalf || Math.max(8, Math.min(cap, Math.max(1, cutter.radius) * 4));
+  const seed = (anchor && anchor.isVector3) ? anchor.clone() : cutter.point.clone();
+  const tried = [];
+  const base = pickSection(mesh, cutter.point, n0, half0, seed, cap, (o) => tried.push(o));
+  if (!base) return null;
+
+  let best = base, bestN = n0.clone(), aspect = base.g.aspect;
+  /* 切面没跟部位垂直 → 截面是椭圆。往长轴方向扳一点再比一次，取更圆的那一刀。
+     这一步很关键：圈只画到半边时，估出来的轴向常常偏，切出来就是斜口（歪歪扭扭）。 */
+  if (snapAxis && base.g.closed && isFinite(base.g.aspect)) {
+    for (let it = 0; it < 3 && aspect > 1.02 && best.g.closed; it++) {
+      const phi = Math.min(THREE.MathUtils.degToRad(30), Math.acos(Math.min(1, 1 / aspect)) * 0.9);
+      if (!isFinite(phi) || phi < THREE.MathUtils.degToRad(1.5)) break;
+      const dir = best.g.majorDir.clone();
+      let improved = false;
+      for (const sgn of [1, -1]) {
+        const nn = bestN.clone().multiplyScalar(Math.cos(phi)).addScaledVector(dir, sgn * Math.sin(phi)).normalize();
+        const cand = pickSection(mesh, best.g.center.clone(), nn, best.half, seed, cap, null);
+        if (cand && cand.g.aspect < aspect - 0.01) { aspect = cand.g.aspect; best = cand; bestN = nn; improved = true; }
+      }
+      if (!improved) break;
+    }
+    tried.push({ snap: true, aspect: +aspect.toFixed(2) });
+  }
+
+  /* 切口只是「擦」过表面（截面不闭合）时，在「稍微挪一点 / 稍微转一点」里挑一个真能穿过部位的。
+     只试 5 个候选（挪 ±0.5 个部位半径、转 ±10°），一两百毫秒，避免大模型上卡手。 */
+  if (search && (!best.g.closed || aspect > 1.15)) {
+    const R = Math.max(1, ringRadius || cutter.radius);
+    const scoreOf = (s, offK, tiltDeg) =>
+      (s.g.closed ? 0 : 1000) +
+      Math.max(0, s.g.aspect - 1) * 300 +
+      Math.abs(offK) * 60 + Math.abs(tiltDeg) * 2.5 +
+      Math.max(0, s.g.maxR / R - 2.2) * 400;
+    let bestScore = scoreOf(best, 0, 0);
+    const rockAxis = (avgNormal && Math.abs(avgNormal.dot(bestN)) < 0.95) ? avgNormal.clone().normalize() : perpOf(bestN);
+    const cands = [[0, -10], [0, 10], [0.5, 0], [-0.5, 0], [1.2, 0], [-1.2, 0]];
+    for (const [offK, tiltDeg] of cands) {
+      const nn = tiltDeg === 0 ? bestN.clone()
+        : bestN.clone().applyAxisAngle(rockAxis, THREE.MathUtils.degToRad(tiltDeg)).normalize();
+      const pt = (offK === 0 ? best.g.center.clone() : best.g.center.clone().addScaledVector(bestN, offK * R));
+      const s = pickSection(mesh, pt, nn, best.half, seed, cap, null);
+      if (!s) continue;
+      const sc = scoreOf(s, offK, tiltDeg);
+      if (sc < bestScore - 1) { bestScore = sc; best = s; bestN = nn; aspect = s.g.aspect; }
+    }
+    tried.push({ search: true, score: +bestScore.toFixed(1) });
+  }
+
+  const g = best.g;
+  if (!g.closed && best.d > Math.max(g.maxR * 1.6, 3)) return null;
+  const normal = bestN.clone();
+  if (normal.dot(n0) < 0) normal.negate();      // 朝向跟原来一致，免得 A/B 互换
+  return {
+    point: g.center.clone(),
+    normal,
+    radius: Math.max(minR, g.maxR * grow + pad),
+    sectionR: g.maxR,
+    offset: best.d,
+    contours: best.contours,
+    closed: g.closed,
+    aspect: +Number(aspect).toFixed(3),
+    half: best.half,
+    tried,
+  };
+}
+
+
 /* ---------------------------------------------------------------- 圈选定面辅助 */
 /* 点集的 PCA：返回均值、降序特征值与特征向量，以及细长比 / 扁平比 */
 export function shapeAxes(pts) {
@@ -1294,6 +1721,327 @@ export function fitCutterToPoints(pts, normal, anchor, opts = {}) {
     normal: axis.clone(),
     radius: Math.max(minR, r * grow + pad),
   };
+}
+
+/* ================================================================ v2.4 表面画圈切割
+   用户沿模型表面画一圈（可分多笔），把笔迹逐点投影到表面得到 3D 折线，
+   再用这条折线本身作为几何证据：拟合切面平面 + 拟合圆 → 切刀。
+   与 v1.3「屏幕圆 + 61 点采样」的根本区别：
+   ① 笔迹形状不再被丢弃；② 不依赖视角；③ 只画前半圈也能算出肢体轴向。 */
+
+/* 法线符号：让它朝向观察者（与 main.js 的 pickSign 语义一致） */
+function signToward(v, camDir) {
+  const u = v.clone().normalize();
+  return camDir && u.dot(camDir) > 0 ? u.negate() : u;
+}
+
+/* 由点集 + 表面法线估计切面方向。
+   points: Vector3[]（世界坐标，已投影到模型表面）
+   normals: Vector3[]（对应外法线，可为 null）
+   返回 { n, centroid, basis:[u,v], normal, method, confidence,
+           planarity, spread, planeOk, axisOk, axisNormal, normalsFlat, angleDeg,
+           strokeDir, avgNormal } */
+export function fitRingPlane(points, normals) {
+  const n = points ? points.length : 0;
+  const out = {
+    n,
+    centroid: new THREE.Vector3(),
+    basis: null,
+    normal: null,
+    method: null,          // 'points' | 'normals' | 'line' | null
+    confidence: 'low',     // 'high' | 'medium' | 'low'
+    planarity: Infinity,
+    spread: Infinity,
+    planeOk: false,
+    axisOk: false,
+    axisNormal: null,
+    normalsFlat: false,
+    angleDeg: null,
+    strokeDir: null,
+    avgNormal: null,
+  };
+  if (n < 3) return out;
+
+  const c = new THREE.Vector3();
+  for (const p of points) c.add(p);
+  c.multiplyScalar(1 / n);
+  out.centroid = c;
+
+  let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+  for (const p of points) {
+    const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
+    xx += dx * dx; xy += dx * dy; xz += dx * dz;
+    yy += dy * dy; yz += dy * dz; zz += dz * dz;
+  }
+  const k = 1 / n;
+  const eig = jacobiEigen3([
+    [xx * k, xy * k, xz * k],
+    [xy * k, yy * k, yz * k],
+    [xz * k, yz * k, zz * k],
+  ]);
+  const order = [0, 1, 2].sort((i, j) => eig.values[j] - eig.values[i]);
+  const vals = order.map(i => Math.max(0, eig.values[i]));
+  const axes = order.map(i => eig.vectors[i].clone().normalize());
+  const s1 = Math.sqrt(vals[0]), s2 = Math.sqrt(vals[1]), s3 = Math.sqrt(vals[2]);
+  out.strokeDir = axes[0].clone();
+  out.planarity = s1 > 1e-9 ? s3 / s1 : 0;
+  out.spread = s2 > 1e-9 ? s1 / s2 : Infinity;
+  const planeN = axes[2].clone();
+  out.planeOk = n >= 12 && out.spread <= 3.5 && out.planarity <= 0.35;
+
+  // 由表面法线反推肢体轴向：沿横截面一圈画时，这些法线全都垂直于肢体轴线，
+  // 所以轴向 = 与所有法线都最垂直的方向（M 的最小特征向量）。
+  if (normals && normals.length === n) {
+    let mxx = 0, mxy = 0, mxz = 0, myy = 0, myz = 0, mzz = 0;
+    const avg = new THREE.Vector3();
+    for (const nn of normals) {
+      mxx += nn.x * nn.x; mxy += nn.x * nn.y; mxz += nn.x * nn.z;
+      myy += nn.y * nn.y; myz += nn.y * nn.z; mzz += nn.z * nn.z;
+      avg.add(nn);
+    }
+    avg.multiplyScalar(1 / n);
+    out.avgNormal = avg.lengthSq() > 1e-12 ? avg.clone().normalize() : null;
+    const e2 = jacobiEigen3([
+      [mxx * k, mxy * k, mxz * k],
+      [mxy * k, myy * k, myz * k],
+      [mxz * k, myz * k, mzz * k],
+    ]);
+    const o2 = [0, 1, 2].sort((i, j) => e2.values[j] - e2.values[i]);
+    const mu = o2.map(i => Math.max(0, e2.values[i]));
+    out.axisNormal = e2.vectors[o2[2]].clone().normalize();
+    // 法线几乎全平行 → 画在一块平面上，轴向在平面内任意，不可用
+    out.normalsFlat = mu[1] < 0.02;
+    out.axisOk = mu[2] < 0.15 && !out.normalsFlat;
+  }
+
+  let normal = null;
+  if (out.planeOk && out.axisOk) {
+    const dot = Math.min(1, Math.abs(planeN.dot(out.axisNormal)));
+    out.angleDeg = THREE.MathUtils.radToDeg(Math.acos(dot));
+    if (out.angleDeg < 25) { out.method = 'points'; out.confidence = 'high'; normal = planeN; }
+    else if (out.angleDeg < 60) { out.method = 'points'; out.confidence = 'medium'; normal = planeN; }
+    else { out.method = 'normals'; out.confidence = 'low'; normal = out.axisNormal; }
+  } else if (out.planeOk) {
+    out.method = 'points';
+    out.confidence = n >= 24 ? 'high' : 'medium';
+    normal = planeN;
+  } else if (out.axisOk) {
+    out.method = 'normals';
+    out.confidence = 'medium';
+    normal = out.axisNormal;
+  } else if (out.avgNormal) {
+    // 兜底：切面包含这一笔，并且垂直于表面 ——「我画一条线，就从这里切」
+    const nn = new THREE.Vector3().crossVectors(out.strokeDir, out.avgNormal);
+    if (nn.lengthSq() > 1e-10) {
+      out.method = 'line';
+      out.confidence = 'low';
+      normal = nn.normalize();
+    }
+  }
+  if (!normal) return out;
+
+  out.normal = normal;
+  const u = perpOf(normal);
+  const v = new THREE.Vector3().crossVectors(normal, u).normalize();
+  out.basis = [u, v];
+  return out;
+}
+
+/* 2D 圆拟合（Kåsa 代数最小二乘）。xy: [[x,y], ...]
+   返回 { cx, cy, r, rms, degenerate } */
+export function fitCircle2D(xy) {
+  const out = { cx: 0, cy: 0, r: 0, rms: 0, degenerate: false };
+  const n = xy ? xy.length : 0;
+  if (n < 3) { out.degenerate = true; return out; }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of xy) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const mx = (minX + maxX) / 2, my = (minY + maxY) / 2;
+  const scale = Math.max(maxX - minX, maxY - minY, 1e-9);
+
+  // 在归一化坐标里解，避免病态
+  let sxx = 0, syy = 0, sxy = 0, sx = 0, sy = 0, sxz = 0, syz = 0, sz = 0;
+  for (const [x, y] of xy) {
+    const px = (x - mx) / scale, py = (y - my) / scale;
+    const z = px * px + py * py;
+    sxx += px * px; syy += py * py; sxy += px * py;
+    sx += px; sy += py; sxz += px * z; syz += py * z; sz += z;
+  }
+  const A = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]];
+  const b = [-sxz, -syz, -sz];
+  const det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1])
+    - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0])
+    + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
+
+  let cx = 0, cy = 0, r = 0, ok = false;
+  if (Math.abs(det) > 1e-12) {
+    const solve = (col) => {
+      const M = A.map((row, i) => row.map((v, j) => (j === col ? b[i] : v)));
+      return M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1])
+        - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0])
+        + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+    };
+    const D = solve(0) / det, E = solve(1) / det, F = solve(2) / det;
+    cx = -D / 2; cy = -E / 2;
+    const r2 = cx * cx + cy * cy - F;
+    if (r2 > 0) { r = Math.sqrt(r2); ok = r <= 4; }   // 归一化后正常圆半径约 0.5
+  }
+  if (ok) {
+    out.cx = mx + cx * scale;
+    out.cy = my + cy * scale;
+    out.r = r * scale;
+  } else {
+    // 退化为「包围盒中心 + 最大离心距」
+    out.degenerate = true;
+    out.cx = mx; out.cy = my;
+    let far = 0;
+    for (const [x, y] of xy) far = Math.max(far, Math.hypot(x - mx, y - my));
+    out.r = far;
+  }
+  let sum = 0;
+  for (const [x, y] of xy) {
+    const d = Math.hypot(x - out.cx, y - out.cy) - out.r;
+    sum += d * d;
+  }
+  out.rms = Math.sqrt(sum / n);
+  return out;
+}
+
+/* 覆盖角（度）：极角集合覆盖了圆周上多少度。间隔 < mergeDeg 视为连续。 */
+export function angularCoverage(angles, mergeDeg = 15) {
+  if (!angles || !angles.length) return 0;
+  const a = angles.slice().sort((x, y) => x - y);
+  const merge = THREE.MathUtils.degToRad(mergeDeg);
+  let open = 0;
+  for (let i = 0; i < a.length; i++) {
+    const next = i + 1 < a.length ? a[i + 1] : a[0] + Math.PI * 2;
+    const gap = next - a[i];
+    if (gap >= merge) open += gap;
+  }
+  const cov = Math.PI * 2 - open;
+  return THREE.MathUtils.radToDeg(Math.max(0, Math.min(Math.PI * 2, cov)));
+}
+
+/* 由表面折线推导切刀。
+   opts: { camDir, grow=1.12, pad=0.6, minR=2, first, last }
+   返回 { ok, reason, point, normal, radius, ringRadius, coverage, roundness,
+           method, confidence, closed, warnings[], n, centroid, plane } */
+export function cutterFromRing(points, normals, opts = {}) {
+  const { camDir = null, grow = 1.12, pad = 0.6, minR = 2, first = null, last = null } = opts;
+  const out = {
+    ok: false, reason: null,
+    point: null, normal: null, radius: 0, ringRadius: 0,
+    coverage: 0, roundness: 0,
+    method: null, confidence: 'low', closed: false,
+    warnings: [], n: points ? points.length : 0, centroid: null, plane: null,
+  };
+  const plane = fitRingPlane(points, normals);
+  out.plane = plane;
+  out.centroid = plane.centroid.clone();
+  if (points.length < 8) { out.reason = 'too-few-points'; return out; }
+  if (!plane.normal) { out.reason = 'no-direction'; return out; }
+
+  const [u, v] = plane.basis;
+  const c = plane.centroid;
+  const xy = [];
+  const angles = [];
+  for (const p of points) {
+    const d = p.clone().sub(c);
+    xy.push([d.dot(u), d.dot(v)]);
+  }
+  const circ = fitCircle2D(xy);
+  for (const [x, y] of xy) angles.push(Math.atan2(y - circ.cy, x - circ.cx));
+
+  out.coverage = angularCoverage(angles);
+  out.ringRadius = circ.r;
+  out.roundness = circ.r > 1e-9 ? circ.rms / circ.r : 0;
+  if (circ.degenerate) out.warnings.push('circle-degenerate');
+  if (out.roundness > 0.35) out.warnings.push('not-round');
+
+  out.point = c.clone().addScaledVector(u, circ.cx).addScaledVector(v, circ.cy);
+  out.normal = signToward(plane.normal, camDir);
+  out.radius = Math.max(minR, circ.r * grow + pad);
+  out.method = plane.method;
+  out.confidence = plane.confidence;
+  out.warnings.push('method-' + plane.method);
+
+  if (first && last) {
+    const th = Math.max(0.15 * circ.r, 1.5);
+    out.closed = first.distanceTo(last) <= th;
+  }
+  out.ok = true;
+  return out;
+}
+
+/* 自动补全出来的整圈（世界坐标点列，首尾相同，用于画虚线） */
+export function ringCirclePoints(point, normal, radius, n = 96) {
+  const ax = normal.clone().normalize();
+  const u = perpOf(ax);
+  const v = new THREE.Vector3().crossVectors(ax, u).normalize();
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const a = i / n * Math.PI * 2;
+    out.push(point.clone().addScaledVector(u, Math.cos(a) * radius).addScaledVector(v, Math.sin(a) * radius));
+  }
+  return out;
+}
+
+/* 切面交线的统计：最大离心距（平面内）与总长度。
+   segs: cutOutline 的返回值（每 6 个数一条线段） */
+export function outlineStats(segs, point, normal) {
+  const out = { maxR: 0, length: 0, count: segs ? segs.length / 6 : 0 };
+  if (!segs || !segs.length) return out;
+  const n = normal.clone().normalize();
+  const d = new THREE.Vector3();
+  for (let i = 0; i < segs.length; i += 6) {
+    d.set(segs[i] - point.x, segs[i + 1] - point.y, segs[i + 2] - point.z);
+    d.addScaledVector(n, -d.dot(n));
+    out.maxR = Math.max(out.maxR, d.length());
+    d.set(segs[i + 3] - point.x, segs[i + 4] - point.y, segs[i + 5] - point.z);
+    d.addScaledVector(n, -d.dot(n));
+    out.maxR = Math.max(out.maxR, d.length());
+    out.length += Math.hypot(segs[i + 3] - segs[i], segs[i + 4] - segs[i + 1], segs[i + 5] - segs[i + 2]);
+  }
+  return out;
+}
+
+/* 交线由几条独立轮廓组成（用于判断「这一刀同时切到了别的部位」）。
+   端点按坐标去重后做并查集；长度小于 minLen 的碎轮廓不计数。 */
+export function sectionContourCount(segs, opts = {}) {
+  const { tol = 1e-4, minLen = 0 } = opts;
+  const n = segs ? segs.length / 6 : 0;
+  if (!n) return 0;
+  const parent = new Int32Array(n * 2);
+  for (let i = 0; i < parent.length; i++) parent[i] = i;
+  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb; };
+
+  const grid = new Map();
+  const keyOf = (x, y, z) => `${Math.round(x / tol)},${Math.round(y / tol)},${Math.round(z / tol)}`;
+  const len = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const o = i * 6;
+    len[i] = Math.hypot(segs[o + 3] - segs[o], segs[o + 4] - segs[o + 1], segs[o + 5] - segs[o + 2]);
+    union(i * 2, i * 2 + 1);            // 一条线段自身的两端必然连通
+    for (let k = 0; k < 2; k++) {
+      const idx = i * 2 + k;
+      const key = keyOf(segs[o + k * 3], segs[o + k * 3 + 1], segs[o + k * 3 + 2]);
+      const prev = grid.get(key);
+      if (prev !== undefined) union(prev, idx);
+      else grid.set(key, idx);
+    }
+  }
+  const total = new Map();
+  for (let i = 0; i < n; i++) {
+    const root = find(i * 2);
+    total.set(root, (total.get(root) || 0) + len[i]);
+  }
+  let count = 0;
+  for (const L of total.values()) if (L >= minLen) count++;
+  return count;
 }
 
 

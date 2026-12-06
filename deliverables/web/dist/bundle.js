@@ -14763,6 +14763,180 @@ var Material = class extends EventDispatcher {
     if (value === true) this.version++;
   }
 };
+var SpriteMaterial = class extends Material {
+  /**
+   * Constructs a new sprite material.
+   *
+   * @param {Object} [parameters] - An object with one or more properties
+   * defining the material's appearance. Any property of the material
+   * (including any property from inherited materials) can be passed
+   * in here. Color values can be passed any type of value accepted
+   * by {@link Color#set}.
+   */
+  constructor(parameters) {
+    super();
+    this.isSpriteMaterial = true;
+    this.type = "SpriteMaterial";
+    this.color = new Color(16777215);
+    this.map = null;
+    this.alphaMap = null;
+    this.rotation = 0;
+    this.sizeAttenuation = true;
+    this.transparent = true;
+    this.fog = true;
+    this.setValues(parameters);
+  }
+  copy(source) {
+    super.copy(source);
+    this.color.copy(source.color);
+    this.map = source.map;
+    this.alphaMap = source.alphaMap;
+    this.rotation = source.rotation;
+    this.sizeAttenuation = source.sizeAttenuation;
+    this.fog = source.fog;
+    return this;
+  }
+};
+var _geometry;
+var _intersectPoint = /* @__PURE__ */ new Vector3();
+var _worldScale = /* @__PURE__ */ new Vector3();
+var _mvPosition = /* @__PURE__ */ new Vector3();
+var _alignedPosition = /* @__PURE__ */ new Vector2();
+var _rotatedPosition = /* @__PURE__ */ new Vector2();
+var _viewWorldMatrix = /* @__PURE__ */ new Matrix4();
+var _vA$1 = /* @__PURE__ */ new Vector3();
+var _vB$1 = /* @__PURE__ */ new Vector3();
+var _vC$1 = /* @__PURE__ */ new Vector3();
+var _uvA = /* @__PURE__ */ new Vector2();
+var _uvB = /* @__PURE__ */ new Vector2();
+var _uvC = /* @__PURE__ */ new Vector2();
+var Sprite = class extends Object3D {
+  /**
+   * Constructs a new sprite.
+   *
+   * @param {(SpriteMaterial|SpriteNodeMaterial)} [material] - The sprite material.
+   */
+  constructor(material = new SpriteMaterial()) {
+    super();
+    this.isSprite = true;
+    this.type = "Sprite";
+    if (_geometry === void 0) {
+      _geometry = new BufferGeometry();
+      const float32Array = new Float32Array([
+        -0.5,
+        -0.5,
+        0,
+        0,
+        0,
+        0.5,
+        -0.5,
+        0,
+        1,
+        0,
+        0.5,
+        0.5,
+        0,
+        1,
+        1,
+        -0.5,
+        0.5,
+        0,
+        0,
+        1
+      ]);
+      const interleavedBuffer = new InterleavedBuffer(float32Array, 5);
+      _geometry.setIndex([0, 1, 2, 0, 2, 3]);
+      _geometry.setAttribute("position", new InterleavedBufferAttribute(interleavedBuffer, 3, 0, false));
+      _geometry.setAttribute("uv", new InterleavedBufferAttribute(interleavedBuffer, 2, 3, false));
+    }
+    this.geometry = _geometry;
+    this.material = material;
+    this.center = new Vector2(0.5, 0.5);
+    this.count = 1;
+  }
+  /**
+   * Returns `true` if this sprite intersects the given frustum.
+   *
+   * @param {Frustum|FrustumArray} frustum - The frustum to test.
+   * @return {boolean} Whether this sprite intersects the given frustum or not.
+   */
+  intersectsFrustum(frustum2) {
+    return frustum2.intersectsSprite(this);
+  }
+  /**
+   * Computes intersection points between a casted ray and this sprite.
+   *
+   * @param {Raycaster} raycaster - The raycaster.
+   * @param {Array<Object>} intersects - The target array that holds the intersection points.
+   */
+  raycast(raycaster, intersects2) {
+    if (raycaster.camera === null) {
+      error('Sprite: "Raycaster.camera" needs to be set in order to raycast against sprites.');
+    }
+    _worldScale.setFromMatrixScale(this.matrixWorld);
+    _viewWorldMatrix.copy(raycaster.camera.matrixWorld);
+    this.modelViewMatrix.multiplyMatrices(raycaster.camera.matrixWorldInverse, this.matrixWorld);
+    _mvPosition.setFromMatrixPosition(this.modelViewMatrix);
+    if (raycaster.camera.isPerspectiveCamera && this.material.sizeAttenuation === false) {
+      _worldScale.multiplyScalar(-_mvPosition.z);
+    }
+    const rotation = this.material.rotation;
+    let sin, cos;
+    if (rotation !== 0) {
+      cos = Math.cos(rotation);
+      sin = Math.sin(rotation);
+    }
+    const center = this.center;
+    transformVertex(_vA$1.set(-0.5, -0.5, 0), _mvPosition, center, _worldScale, sin, cos);
+    transformVertex(_vB$1.set(0.5, -0.5, 0), _mvPosition, center, _worldScale, sin, cos);
+    transformVertex(_vC$1.set(0.5, 0.5, 0), _mvPosition, center, _worldScale, sin, cos);
+    _uvA.set(0, 0);
+    _uvB.set(1, 0);
+    _uvC.set(1, 1);
+    let intersect2 = raycaster.ray.intersectTriangle(_vA$1, _vB$1, _vC$1, false, _intersectPoint);
+    if (intersect2 === null) {
+      transformVertex(_vB$1.set(-0.5, 0.5, 0), _mvPosition, center, _worldScale, sin, cos);
+      _uvB.set(0, 1);
+      intersect2 = raycaster.ray.intersectTriangle(_vA$1, _vC$1, _vB$1, false, _intersectPoint);
+      if (intersect2 === null) {
+        return;
+      }
+    }
+    const distance = raycaster.ray.origin.distanceTo(_intersectPoint);
+    if (distance < raycaster.near || distance > raycaster.far) return;
+    intersects2.push({
+      distance,
+      point: _intersectPoint.clone(),
+      uv: Triangle.getInterpolation(_intersectPoint, _vA$1, _vB$1, _vC$1, _uvA, _uvB, _uvC, new Vector2()),
+      face: null,
+      object: this
+    });
+  }
+  copy(source, recursive) {
+    super.copy(source, recursive);
+    if (source.center !== void 0) this.center.copy(source.center);
+    this.material = source.material;
+    return this;
+  }
+  toJSON(meta) {
+    const data = super.toJSON(meta);
+    data.object.center = this.center.toArray();
+    return data;
+  }
+};
+function transformVertex(vertexPosition, mvPosition, center, scale, sin, cos) {
+  _alignedPosition.subVectors(vertexPosition, center).addScalar(0.5).multiply(scale);
+  if (sin !== void 0) {
+    _rotatedPosition.x = cos * _alignedPosition.x - sin * _alignedPosition.y;
+    _rotatedPosition.y = sin * _alignedPosition.x + cos * _alignedPosition.y;
+  } else {
+    _rotatedPosition.copy(_alignedPosition);
+  }
+  vertexPosition.copy(mvPosition);
+  vertexPosition.x += _rotatedPosition.x;
+  vertexPosition.y += _rotatedPosition.y;
+  vertexPosition.applyMatrix4(_viewWorldMatrix);
+}
 var _vector$7 = /* @__PURE__ */ new Vector3();
 var _segCenter = /* @__PURE__ */ new Vector3();
 var _segDir = /* @__PURE__ */ new Vector3();
@@ -16964,6 +17138,26 @@ var CubeTexture = class extends Texture {
     this.image = value;
   }
 };
+var CanvasTexture = class extends Texture {
+  /**
+   * Constructs a new texture.
+   *
+   * @param {HTMLCanvasElement} [canvas] - The HTML canvas element.
+   * @param {number} [mapping=Texture.DEFAULT_MAPPING] - The texture mapping.
+   * @param {number} [wrapS=ClampToEdgeWrapping] - The wrapS value.
+   * @param {number} [wrapT=ClampToEdgeWrapping] - The wrapT value.
+   * @param {number} [magFilter=LinearFilter] - The mag filter value.
+   * @param {number} [minFilter=LinearMipmapLinearFilter] - The min filter value.
+   * @param {number} [format=RGBAFormat] - The texture format.
+   * @param {number} [type=UnsignedByteType] - The texture type.
+   * @param {number} [anisotropy=Texture.DEFAULT_ANISOTROPY] - The anisotropy value.
+   */
+  constructor(canvas2, mapping, wrapS, wrapT, magFilter, minFilter, format, type, anisotropy) {
+    super(canvas2, mapping, wrapS, wrapT, magFilter, minFilter, format, type, anisotropy);
+    this.isCanvasTexture = true;
+    this.needsUpdate = true;
+  }
+};
 var DepthTexture = class extends Texture {
   /**
    * Constructs a new depth texture.
@@ -18827,6 +19021,82 @@ var TorusGeometry = class _TorusGeometry extends BufferGeometry {
     return new _TorusGeometry(data.radius, data.tube, data.radialSegments, data.tubularSegments, data.arc, data.thetaStart, data.thetaLength);
   }
 };
+var WireframeGeometry = class extends BufferGeometry {
+  /**
+   * Constructs a new wireframe geometry.
+   *
+   * @param {?BufferGeometry} [geometry=null] - The geometry.
+   */
+  constructor(geometry = null) {
+    super();
+    this.type = "WireframeGeometry";
+    this.parameters = {
+      geometry
+    };
+    if (geometry !== null) {
+      const vertices = [];
+      const edges = /* @__PURE__ */ new Set();
+      const start = new Vector3();
+      const end = new Vector3();
+      if (geometry.index !== null) {
+        const position = geometry.attributes.position;
+        const indices = geometry.index;
+        let groups = geometry.groups;
+        if (groups.length === 0) {
+          groups = [{ start: 0, count: indices.count, materialIndex: 0 }];
+        }
+        for (let o = 0, ol = groups.length; o < ol; ++o) {
+          const group = groups[o];
+          const groupStart = group.start;
+          const groupCount = group.count;
+          for (let i3 = groupStart, l = groupStart + groupCount; i3 < l; i3 += 3) {
+            for (let j = 0; j < 3; j++) {
+              const index1 = indices.getX(i3 + j);
+              const index2 = indices.getX(i3 + (j + 1) % 3);
+              start.fromBufferAttribute(position, index1);
+              end.fromBufferAttribute(position, index2);
+              if (isUniqueEdge(start, end, edges) === true) {
+                vertices.push(start.x, start.y, start.z);
+                vertices.push(end.x, end.y, end.z);
+              }
+            }
+          }
+        }
+      } else {
+        const position = geometry.attributes.position;
+        for (let i3 = 0, l = position.count / 3; i3 < l; i3++) {
+          for (let j = 0; j < 3; j++) {
+            const index1 = 3 * i3 + j;
+            const index2 = 3 * i3 + (j + 1) % 3;
+            start.fromBufferAttribute(position, index1);
+            end.fromBufferAttribute(position, index2);
+            if (isUniqueEdge(start, end, edges) === true) {
+              vertices.push(start.x, start.y, start.z);
+              vertices.push(end.x, end.y, end.z);
+            }
+          }
+        }
+      }
+      this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+    }
+  }
+  copy(source) {
+    super.copy(source);
+    this.parameters = Object.assign({}, source.parameters);
+    return this;
+  }
+};
+function isUniqueEdge(start, end, edges) {
+  const hash1 = `${start.x},${start.y},${start.z}-${end.x},${end.y},${end.z}`;
+  const hash2 = `${end.x},${end.y},${end.z}-${start.x},${start.y},${start.z}`;
+  if (edges.has(hash1) === true || edges.has(hash2) === true) {
+    return false;
+  } else {
+    edges.add(hash1);
+    edges.add(hash2);
+    return true;
+  }
+}
 function cloneUniforms(src) {
   const dst = {};
   for (const u in src) {
@@ -22365,6 +22635,28 @@ var LoaderUtils = class {
     return path + url;
   }
 };
+var InstancedBufferGeometry = class extends BufferGeometry {
+  /**
+   * Constructs a new instanced buffer geometry.
+   */
+  constructor() {
+    super();
+    this.isInstancedBufferGeometry = true;
+    this.type = "InstancedBufferGeometry";
+    this.instanceCount = Infinity;
+  }
+  copy(source) {
+    super.copy(source);
+    this.instanceCount = source.instanceCount;
+    return this;
+  }
+  toJSON() {
+    const data = super.toJSON();
+    data.instanceCount = this.instanceCount;
+    data.isInstancedBufferGeometry = true;
+    return data;
+  }
+};
 var _errorMap = /* @__PURE__ */ new WeakMap();
 var ImageBitmapLoader = class extends Loader {
   /**
@@ -23038,6 +23330,36 @@ PropertyBinding.prototype.SetterByBindingTypeAndVersioning = [
   ]
 ];
 var _controlInterpolantsResultBuffer = new Float32Array(1);
+var InstancedInterleavedBuffer = class extends InterleavedBuffer {
+  /**
+   * Constructs a new instanced interleaved buffer.
+   *
+   * @param {TypedArray} array - A typed array with a shared buffer storing attribute data.
+   * @param {number} stride - The number of typed-array elements per vertex.
+   * @param {number} [meshPerAttribute=1] - Defines how often a value of this interleaved buffer should be repeated.
+   */
+  constructor(array, stride, meshPerAttribute = 1) {
+    super(array, stride);
+    this.isInstancedInterleavedBuffer = true;
+    this.meshPerAttribute = meshPerAttribute;
+  }
+  copy(source) {
+    super.copy(source);
+    this.meshPerAttribute = source.meshPerAttribute;
+    return this;
+  }
+  clone(data) {
+    const ib = super.clone(data);
+    ib.meshPerAttribute = this.meshPerAttribute;
+    return ib;
+  }
+  toJSON(data) {
+    const json = super.toJSON(data);
+    json.isInstancedInterleavedBuffer = true;
+    json.meshPerAttribute = this.meshPerAttribute;
+    return json;
+  }
+};
 var _matrix = /* @__PURE__ */ new Matrix4();
 var Raycaster = class {
   /**
@@ -29274,7 +29596,7 @@ var _lightPositionWorld2 = /* @__PURE__ */ new Vector3();
 var _lookTarget2 = /* @__PURE__ */ new Vector3();
 function WebGLShadowMap(renderer2, objects, capabilities) {
   let _frustum = new Frustum();
-  const _shadowMapSize = new Vector2(), _viewportSize = new Vector2(), _viewport = new Vector4(), _depthMaterial = new MeshDepthMaterial(), _distanceMaterial = new MeshDistanceMaterial(), _materialCache = {}, _maxTextureSize = capabilities.maxTextureSize;
+  const _shadowMapSize = new Vector2(), _viewportSize = new Vector2(), _viewport2 = new Vector4(), _depthMaterial = new MeshDepthMaterial(), _distanceMaterial = new MeshDistanceMaterial(), _materialCache = {}, _maxTextureSize = capabilities.maxTextureSize;
   const shadowSide = { [FrontSide]: BackSide, [BackSide]: FrontSide, [DoubleSide]: DoubleSide };
   const shadowMaterialVertical = new ShaderMaterial({
     defines: {
@@ -29448,13 +29770,13 @@ function WebGLShadowMap(renderer2, objects, capabilities) {
             renderer2.clear();
           }
           const viewport = shadow.getViewport(face);
-          _viewport.set(
+          _viewport2.set(
             _viewportSize.x * viewport.x,
             _viewportSize.y * viewport.y,
             _viewportSize.x * viewport.z,
             _viewportSize.y * viewport.w
           );
-          _state.viewport(_viewport);
+          _state.viewport(_viewport2);
         }
         _frustum = shadow.getFrustum(face);
         renderObject(scene2, camera2, shadowCamera, light, layers, this.type);
@@ -33567,7 +33889,7 @@ var WebGLRenderer = class {
     let _pixelRatio = 1;
     let _opaqueSort = null;
     let _transparentSort = null;
-    const _viewport = new Vector4(0, 0, _width, _height);
+    const _viewport2 = new Vector4(0, 0, _width, _height);
     const _scissor = new Vector4(0, 0, _width, _height);
     let _scissorTest = false;
     const _frustum = new Frustum();
@@ -33743,15 +34065,15 @@ var WebGLRenderer = class {
       return target.copy(_currentViewport);
     };
     this.getViewport = function(target) {
-      return target.copy(_viewport);
+      return target.copy(_viewport2);
     };
     this.setViewport = function(x3, y, width, height) {
       if (x3.isVector4) {
-        _viewport.set(x3.x, x3.y, x3.z, x3.w);
+        _viewport2.set(x3.x, x3.y, x3.z, x3.w);
       } else {
-        _viewport.set(x3, y, width, height);
+        _viewport2.set(x3, y, width, height);
       }
-      state2.viewport(_currentViewport.copy(_viewport).multiplyScalar(getTargetPixelRatio()).round());
+      state2.viewport(_currentViewport.copy(_viewport2).multiplyScalar(getTargetPixelRatio()).round());
     };
     this.getScissor = function(target) {
       return target.copy(_scissor);
@@ -34828,7 +35150,7 @@ var WebGLRenderer = class {
         _currentScissor.copy(renderTarget.scissor);
         _currentScissorTest = renderTarget.scissorTest;
       } else {
-        _currentViewport.copy(_viewport).multiplyScalar(_pixelRatio).floor();
+        _currentViewport.copy(_viewport2).multiplyScalar(_pixelRatio).floor();
         _currentScissor.copy(_scissor).multiplyScalar(_pixelRatio).floor();
         _currentScissorTest = _scissorTest;
       }
@@ -37183,6 +37505,1018 @@ var TransformControlsPlane = class extends Mesh {
       this.quaternion.setFromRotationMatrix(_tempMatrix);
     }
     super.updateMatrixWorld(force);
+  }
+};
+
+// node_modules/three/examples/jsm/lines/LineSegmentsGeometry.js
+var _box = new Box3();
+var _vector = new Vector3();
+var LineSegmentsGeometry = class extends InstancedBufferGeometry {
+  /**
+   * Constructs a new line segments geometry.
+   */
+  constructor() {
+    super();
+    this.isLineSegmentsGeometry = true;
+    this.type = "LineSegmentsGeometry";
+    const positions = [-1, 2, 0, 1, 2, 0, -1, 1, 0, 1, 1, 0, -1, 0, 0, 1, 0, 0, -1, -1, 0, 1, -1, 0];
+    const uvs = [-1, 2, 1, 2, -1, 1, 1, 1, -1, -1, 1, -1, -1, -2, 1, -2];
+    const index = [0, 2, 1, 2, 3, 1, 2, 4, 3, 4, 5, 3, 4, 6, 5, 6, 7, 5];
+    this.setIndex(index);
+    this.setAttribute("position", new Float32BufferAttribute(positions, 3));
+    this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+  }
+  /**
+   * Applies the given 4x4 transformation matrix to the geometry.
+   *
+   * @param {Matrix4} matrix - The matrix to apply.
+   * @return {LineSegmentsGeometry} A reference to this instance.
+   */
+  applyMatrix4(matrix) {
+    const start = this.attributes.instanceStart;
+    const end = this.attributes.instanceEnd;
+    if (start !== void 0) {
+      start.applyMatrix4(matrix);
+      end.applyMatrix4(matrix);
+      start.needsUpdate = true;
+    }
+    if (this.boundingBox !== null) {
+      this.computeBoundingBox();
+    }
+    if (this.boundingSphere !== null) {
+      this.computeBoundingSphere();
+    }
+    return this;
+  }
+  /**
+   * Sets the given line positions for this geometry. The length must be a multiple of six since
+   * each line segment is defined by a start end vertex in the pattern `(xyz xyz)`.
+   *
+   * @param {Float32Array|Array<number>} array - The position data to set.
+   * @return {LineSegmentsGeometry} A reference to this geometry.
+   */
+  setPositions(array) {
+    let lineSegments;
+    if (array instanceof Float32Array) {
+      lineSegments = array;
+    } else if (Array.isArray(array)) {
+      lineSegments = new Float32Array(array);
+    }
+    const instanceBuffer = new InstancedInterleavedBuffer(lineSegments, 6, 1);
+    this.setAttribute("instanceStart", new InterleavedBufferAttribute(instanceBuffer, 3, 0));
+    this.setAttribute("instanceEnd", new InterleavedBufferAttribute(instanceBuffer, 3, 3));
+    this.instanceCount = this.attributes.instanceStart.count;
+    this.computeBoundingBox();
+    this.computeBoundingSphere();
+    return this;
+  }
+  /**
+   * Sets the given line colors for this geometry. The length must be a multiple of six since
+   * each line segment is defined by a start end color in the pattern `(rgb rgb)`.
+   *
+   * @param {Float32Array|Array<number>} array - The position data to set.
+   * @return {LineSegmentsGeometry} A reference to this geometry.
+   */
+  setColors(array) {
+    let colors;
+    if (array instanceof Float32Array) {
+      colors = array;
+    } else if (Array.isArray(array)) {
+      colors = new Float32Array(array);
+    }
+    const instanceColorBuffer = new InstancedInterleavedBuffer(colors, 6, 1);
+    this.setAttribute("instanceColorStart", new InterleavedBufferAttribute(instanceColorBuffer, 3, 0));
+    this.setAttribute("instanceColorEnd", new InterleavedBufferAttribute(instanceColorBuffer, 3, 3));
+    return this;
+  }
+  /**
+   * Setups this line segments geometry from the given wireframe geometry.
+   *
+   * @param {WireframeGeometry} geometry - The geometry that should be used as a data source for this geometry.
+   * @return {LineSegmentsGeometry} A reference to this geometry.
+   */
+  fromWireframeGeometry(geometry) {
+    this.setPositions(geometry.attributes.position.array);
+    return this;
+  }
+  /**
+   * Setups this line segments geometry from the given edges geometry.
+   *
+   * @param {EdgesGeometry} geometry - The geometry that should be used as a data source for this geometry.
+   * @return {LineSegmentsGeometry} A reference to this geometry.
+   */
+  fromEdgesGeometry(geometry) {
+    this.setPositions(geometry.attributes.position.array);
+    return this;
+  }
+  /**
+   * Setups this line segments geometry from the given mesh.
+   *
+   * @param {Mesh} mesh - The mesh geometry that should be used as a data source for this geometry.
+   * @return {LineSegmentsGeometry} A reference to this geometry.
+   */
+  fromMesh(mesh) {
+    this.fromWireframeGeometry(new WireframeGeometry(mesh.geometry));
+    return this;
+  }
+  /**
+   * Setups this line segments geometry from the given line segments.
+   *
+   * @param {LineSegments} lineSegments - The line segments that should be used as a data source for this geometry.
+   * Assumes the source geometry is not using indices.
+   * @return {LineSegmentsGeometry} A reference to this geometry.
+   */
+  fromLineSegments(lineSegments) {
+    const geometry = lineSegments.geometry;
+    this.setPositions(geometry.attributes.position.array);
+    return this;
+  }
+  computeBoundingBox() {
+    if (this.boundingBox === null) {
+      this.boundingBox = new Box3();
+    }
+    const start = this.attributes.instanceStart;
+    const end = this.attributes.instanceEnd;
+    if (start !== void 0 && end !== void 0) {
+      this.boundingBox.setFromBufferAttribute(start);
+      _box.setFromBufferAttribute(end);
+      this.boundingBox.union(_box);
+    }
+  }
+  computeBoundingSphere() {
+    if (this.boundingSphere === null) {
+      this.boundingSphere = new Sphere();
+    }
+    if (this.boundingBox === null) {
+      this.computeBoundingBox();
+    }
+    const start = this.attributes.instanceStart;
+    const end = this.attributes.instanceEnd;
+    if (start !== void 0 && end !== void 0) {
+      const center = this.boundingSphere.center;
+      this.boundingBox.getCenter(center);
+      let maxRadiusSq = 0;
+      for (let i3 = 0, il = start.count; i3 < il; i3++) {
+        _vector.fromBufferAttribute(start, i3);
+        maxRadiusSq = Math.max(maxRadiusSq, center.distanceToSquared(_vector));
+        _vector.fromBufferAttribute(end, i3);
+        maxRadiusSq = Math.max(maxRadiusSq, center.distanceToSquared(_vector));
+      }
+      this.boundingSphere.radius = Math.sqrt(maxRadiusSq);
+      if (isNaN(this.boundingSphere.radius)) {
+        console.error("THREE.LineSegmentsGeometry.computeBoundingSphere(): Computed radius is NaN. The instanced position data is likely to have NaN values.", this);
+      }
+    }
+  }
+  toJSON() {
+  }
+};
+
+// node_modules/three/examples/jsm/lines/LineMaterial.js
+UniformsLib.line = {
+  worldUnits: { value: 1 },
+  linewidth: { value: 1 },
+  resolution: { value: new Vector2() },
+  dashOffset: { value: 0 },
+  dashScale: { value: 1 },
+  dashSize: { value: 1 },
+  gapSize: { value: 1 }
+  // todo FIX - maybe change to totalSize
+};
+ShaderLib["line"] = {
+  uniforms: UniformsUtils.merge([
+    UniformsLib.common,
+    UniformsLib.fog,
+    UniformsLib.line
+  ]),
+  vertexShader: (
+    /* glsl */
+    `
+		#include <common>
+		#include <color_pars_vertex>
+		#include <fog_pars_vertex>
+		#include <logdepthbuf_pars_vertex>
+		#include <clipping_planes_pars_vertex>
+
+		uniform float linewidth;
+		uniform vec2 resolution;
+
+		attribute vec3 instanceStart;
+		attribute vec3 instanceEnd;
+
+		attribute vec3 instanceColorStart;
+		attribute vec3 instanceColorEnd;
+
+		#ifdef WORLD_UNITS
+
+			varying vec4 worldPos;
+			varying vec3 worldStart;
+			varying vec3 worldEnd;
+
+			#ifdef USE_DASH
+
+				varying vec2 vUv;
+
+			#endif
+
+		#else
+
+			varying vec2 vUv;
+
+		#endif
+
+		#ifdef USE_DASH
+
+			uniform float dashScale;
+			attribute float instanceDistanceStart;
+			attribute float instanceDistanceEnd;
+			varying float vLineDistance;
+
+		#endif
+
+		float trimSegmentAlpha( const in vec4 start, const in vec4 end ) {
+
+			// compute the interpolation factor needed to trim the segment so it terminates
+			// between the camera plane and the near plane
+
+			// conservative estimate of the near plane
+			float a = projectionMatrix[ 2 ][ 2 ]; // 3nd entry in 3th column
+			float b = projectionMatrix[ 3 ][ 2 ]; // 3nd entry in 4th column
+
+			// we need different nearEstimate formula for reversed and default depth buffer
+			// a is positive with a reversed depth buffer so it can be used for controlling the code flow
+			float nearEstimate = ( a > 0.0 ) ? ( - b / ( a + 1.0 ) ) : ( - 0.5 * b / a );
+
+			return ( nearEstimate - start.z ) / ( end.z - start.z );
+
+		}
+
+		void main() {
+
+			#ifdef USE_COLOR
+
+				vColor.xyz = ( position.y < 0.5 ) ? instanceColorStart : instanceColorEnd;
+
+			#endif
+
+			float aspect = resolution.x / resolution.y;
+
+			// camera space
+			vec4 start = modelViewMatrix * vec4( instanceStart, 1.0 );
+			vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );
+
+			#ifdef USE_DASH
+
+				float lineDistanceStart = dashScale * instanceDistanceStart;
+				float lineDistanceEnd = dashScale * instanceDistanceEnd;
+
+			#endif
+
+			#ifdef WORLD_UNITS
+
+				worldStart = start.xyz;
+				worldEnd = end.xyz;
+
+			#else
+
+				vUv = uv;
+
+			#endif
+
+			// special case for perspective projection, and segments that terminate either in, or behind, the camera plane
+			// clearly the gpu firmware has a way of addressing this issue when projecting into ndc space
+			// but we need to perform ndc-space calculations in the shader, so we must address this issue directly
+			// perhaps there is a more elegant solution -- WestLangley
+
+			bool perspective = ( projectionMatrix[ 2 ][ 3 ] == - 1.0 ); // 4th entry in the 3rd column
+
+			if ( perspective ) {
+
+				if ( start.z < 0.0 && end.z >= 0.0 ) {
+
+					float alpha = trimSegmentAlpha( start, end );
+					end.xyz = mix( start.xyz, end.xyz, alpha );
+
+					#ifdef USE_DASH
+
+						lineDistanceEnd = mix( lineDistanceStart, lineDistanceEnd, alpha );
+
+					#endif
+
+				} else if ( end.z < 0.0 && start.z >= 0.0 ) {
+
+					float alpha = trimSegmentAlpha( end, start );
+					start.xyz = mix( end.xyz, start.xyz, alpha );
+
+					#ifdef USE_DASH
+
+						lineDistanceStart = mix( lineDistanceEnd, lineDistanceStart, alpha );
+
+					#endif
+
+				}
+
+			}
+
+			#ifdef USE_DASH
+
+				vLineDistance = ( position.y < 0.5 ) ? lineDistanceStart : lineDistanceEnd;
+				vUv = uv;
+
+			#endif
+
+			// clip space
+			vec4 clipStart = projectionMatrix * start;
+			vec4 clipEnd = projectionMatrix * end;
+
+			// ndc space
+			vec3 ndcStart = clipStart.xyz / clipStart.w;
+			vec3 ndcEnd = clipEnd.xyz / clipEnd.w;
+
+			// direction
+			vec2 dir = ndcEnd.xy - ndcStart.xy;
+
+			// account for clip-space aspect ratio
+			dir.x *= aspect;
+			dir = normalize( dir );
+
+			#ifdef WORLD_UNITS
+
+				vec3 worldDir = normalize( end.xyz - start.xyz );
+				vec3 tmpFwd = perspective ? normalize( mix( start.xyz, end.xyz, 0.5 ) ) : vec3( 0.0, 0.0, - 1.0 );
+				vec3 worldUp = normalize( cross( worldDir, tmpFwd ) );
+				vec3 worldFwd = cross( worldDir, worldUp );
+				worldPos = position.y < 0.5 ? start: end;
+
+				// height offset
+				float hw = linewidth * 0.5;
+				worldPos.xyz += position.x < 0.0 ? hw * worldUp : - hw * worldUp;
+
+				// don't extend the line if we're rendering dashes because we
+				// won't be rendering the endcaps
+				#ifndef USE_DASH
+
+					// cap extension
+					worldPos.xyz += position.y < 0.5 ? - hw * worldDir : hw * worldDir;
+
+					// add width to the box
+					worldPos.xyz += worldFwd * hw;
+
+					// endcaps
+					if ( position.y > 1.0 || position.y < 0.0 ) {
+
+						worldPos.xyz -= worldFwd * 2.0 * hw;
+
+					}
+
+				#endif
+
+				// project the worldpos
+				vec4 clip = projectionMatrix * worldPos;
+
+				// shift the depth of the projected points so the line
+				// segments overlap neatly
+				vec3 clipPose = ( position.y < 0.5 ) ? ndcStart : ndcEnd;
+
+				// only shift the depth of vertices in front of the camera (#35137)
+				if ( clip.w > 0.0 ) clip.z = clipPose.z * clip.w;
+
+			#else
+
+				vec2 offset = vec2( dir.y, - dir.x );
+				// undo aspect ratio adjustment
+				dir.x /= aspect;
+				offset.x /= aspect;
+
+				// sign flip
+				if ( position.x < 0.0 ) offset *= - 1.0;
+
+				// endcaps
+				if ( position.y < 0.0 ) {
+
+					offset += - dir;
+
+				} else if ( position.y > 1.0 ) {
+
+					offset += dir;
+
+				}
+
+				// adjust for linewidth
+				offset *= linewidth;
+
+				// adjust for clip-space to screen-space conversion // maybe resolution should be based on viewport ...
+				offset /= resolution.y;
+
+				// select end
+				vec4 clip = ( position.y < 0.5 ) ? clipStart : clipEnd;
+
+				// back to clip space
+				offset *= clip.w;
+
+				clip.xy += offset;
+
+			#endif
+
+			gl_Position = clip;
+
+			vec4 mvPosition = ( position.y < 0.5 ) ? start : end; // this is an approximation
+
+			#include <logdepthbuf_vertex>
+			#include <clipping_planes_vertex>
+			#include <fog_vertex>
+
+		}
+		`
+  ),
+  fragmentShader: (
+    /* glsl */
+    `
+		uniform vec3 diffuse;
+		uniform float opacity;
+		uniform float linewidth;
+
+		#ifdef USE_DASH
+
+			uniform float dashOffset;
+			uniform float dashSize;
+			uniform float gapSize;
+
+		#endif
+
+		varying float vLineDistance;
+
+		#ifdef WORLD_UNITS
+
+			varying vec4 worldPos;
+			varying vec3 worldStart;
+			varying vec3 worldEnd;
+
+			#ifdef USE_DASH
+
+				varying vec2 vUv;
+
+			#endif
+
+		#else
+
+			varying vec2 vUv;
+
+		#endif
+
+		#include <common>
+		#include <color_pars_fragment>
+		#include <fog_pars_fragment>
+		#include <logdepthbuf_pars_fragment>
+		#include <clipping_planes_pars_fragment>
+
+		vec2 closestLineToLine(vec3 p1, vec3 p2, vec3 p3, vec3 p4) {
+
+			float mua;
+			float mub;
+
+			vec3 p13 = p1 - p3;
+			vec3 p43 = p4 - p3;
+
+			vec3 p21 = p2 - p1;
+
+			float d1343 = dot( p13, p43 );
+			float d4321 = dot( p43, p21 );
+			float d1321 = dot( p13, p21 );
+			float d4343 = dot( p43, p43 );
+			float d2121 = dot( p21, p21 );
+
+			float denom = d2121 * d4343 - d4321 * d4321;
+
+			float numer = d1343 * d4321 - d1321 * d4343;
+
+			mua = numer / denom;
+			mua = clamp( mua, 0.0, 1.0 );
+			mub = ( d1343 + d4321 * ( mua ) ) / d4343;
+			mub = clamp( mub, 0.0, 1.0 );
+
+			return vec2( mua, mub );
+
+		}
+
+		void main() {
+
+			float alpha = opacity;
+			vec4 diffuseColor = vec4( diffuse, alpha );
+
+			#include <clipping_planes_fragment>
+
+			#ifdef USE_DASH
+
+				if ( vUv.y < - 1.0 || vUv.y > 1.0 ) discard; // discard endcaps
+
+				if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard; // todo - FIX
+
+			#endif
+
+			#ifdef WORLD_UNITS
+
+				float len;
+
+				if ( isOrthographic ) {
+
+					// View rays are parallel to the z axis so the distance reduces to camera-space XY
+					vec2 lineDir = worldEnd.xy - worldStart.xy;
+					float t = clamp( dot( worldPos.xy - worldStart.xy, lineDir ) / dot( lineDir, lineDir ), 0.0, 1.0 );
+					len = length( worldStart.xy + lineDir * t - worldPos.xy );
+
+				} else {
+
+					// Find the closest points on the view ray and the line segment
+					vec3 rayEnd = normalize( worldPos.xyz ) * 1e5;
+					vec3 lineDir = worldEnd - worldStart;
+					vec2 params = closestLineToLine( worldStart, worldEnd, vec3( 0.0, 0.0, 0.0 ), rayEnd );
+
+					vec3 p1 = worldStart + lineDir * params.x;
+					vec3 p2 = rayEnd * params.y;
+					vec3 delta = p1 - p2;
+					len = length( delta );
+
+				}
+
+				float norm = len / linewidth;
+
+				#ifndef USE_DASH
+
+					#ifdef USE_ALPHA_TO_COVERAGE
+
+						float dnorm = fwidth( norm );
+						alpha = 1.0 - smoothstep( 0.5 - dnorm, 0.5 + dnorm, norm );
+
+					#else
+
+						if ( norm > 0.5 ) {
+
+							discard;
+
+						}
+
+					#endif
+
+				#endif
+
+			#else
+
+				#ifdef USE_ALPHA_TO_COVERAGE
+
+					// artifacts appear on some hardware if a derivative is taken within a conditional
+					float a = vUv.x;
+					float b = ( vUv.y > 0.0 ) ? vUv.y - 1.0 : vUv.y + 1.0;
+					float len2 = a * a + b * b;
+					float dlen = fwidth( len2 );
+
+					if ( abs( vUv.y ) > 1.0 ) {
+
+						alpha = 1.0 - smoothstep( 1.0 - dlen, 1.0 + dlen, len2 );
+
+					}
+
+				#else
+
+					if ( abs( vUv.y ) > 1.0 ) {
+
+						float a = vUv.x;
+						float b = ( vUv.y > 0.0 ) ? vUv.y - 1.0 : vUv.y + 1.0;
+						float len2 = a * a + b * b;
+
+						if ( len2 > 1.0 ) discard;
+
+					}
+
+				#endif
+
+			#endif
+
+			#include <logdepthbuf_fragment>
+			#include <color_fragment>
+
+			gl_FragColor = vec4( diffuseColor.rgb, alpha );
+
+			#include <tonemapping_fragment>
+			#include <colorspace_fragment>
+			#include <fog_fragment>
+			#include <premultiplied_alpha_fragment>
+
+		}
+		`
+  )
+};
+var LineMaterial = class extends ShaderMaterial {
+  /**
+   * Constructs a new line segments geometry.
+   *
+   * @param {Object} [parameters] - An object with one or more properties
+   * defining the material's appearance. Any property of the material
+   * (including any property from inherited materials) can be passed
+   * in here. Color values can be passed any type of value accepted
+   * by {@link Color#set}.
+   */
+  constructor(parameters) {
+    super({
+      type: "LineMaterial",
+      uniforms: UniformsUtils.clone(ShaderLib["line"].uniforms),
+      vertexShader: ShaderLib["line"].vertexShader,
+      fragmentShader: ShaderLib["line"].fragmentShader,
+      clipping: true
+      // required for clipping support
+    });
+    this.isLineMaterial = true;
+    this.setValues(parameters);
+  }
+  /**
+   * The material's color.
+   *
+   * @type {Color}
+   * @default (1,1,1)
+   */
+  get color() {
+    return this.uniforms.diffuse.value;
+  }
+  set color(value) {
+    this.uniforms.diffuse.value = value;
+  }
+  /**
+   * Whether the material's sizes (width, dash gaps) are in world units.
+   *
+   * @type {boolean}
+   * @default false
+   */
+  get worldUnits() {
+    return "WORLD_UNITS" in this.defines;
+  }
+  set worldUnits(value) {
+    if (value === true !== this.worldUnits) {
+      this.needsUpdate = true;
+    }
+    if (value === true) {
+      this.defines.WORLD_UNITS = "";
+    } else {
+      delete this.defines.WORLD_UNITS;
+    }
+  }
+  /**
+   * Controls line thickness in CSS pixel units when `worldUnits` is `false` (default),
+   * or in world units when `worldUnits` is `true`.
+   *
+   * @type {number}
+   * @default 1
+   */
+  get linewidth() {
+    return this.uniforms.linewidth.value;
+  }
+  set linewidth(value) {
+    if (!this.uniforms.linewidth) return;
+    this.uniforms.linewidth.value = value;
+  }
+  /**
+   * Whether the line is dashed, or solid.
+   *
+   * @type {boolean}
+   * @default false
+   */
+  get dashed() {
+    return "USE_DASH" in this.defines;
+  }
+  set dashed(value) {
+    if (value === true !== this.dashed) {
+      this.needsUpdate = true;
+    }
+    if (value === true) {
+      this.defines.USE_DASH = "";
+    } else {
+      delete this.defines.USE_DASH;
+    }
+  }
+  /**
+   * The scale of the dashes and gaps.
+   *
+   * @type {number}
+   * @default 1
+   */
+  get dashScale() {
+    return this.uniforms.dashScale.value;
+  }
+  set dashScale(value) {
+    this.uniforms.dashScale.value = value;
+  }
+  /**
+   * The size of the dash.
+   *
+   * @type {number}
+   * @default 1
+   */
+  get dashSize() {
+    return this.uniforms.dashSize.value;
+  }
+  set dashSize(value) {
+    this.uniforms.dashSize.value = value;
+  }
+  /**
+   * Where in the dash cycle the dash starts.
+   *
+   * @type {number}
+   * @default 0
+   */
+  get dashOffset() {
+    return this.uniforms.dashOffset.value;
+  }
+  set dashOffset(value) {
+    this.uniforms.dashOffset.value = value;
+  }
+  /**
+   * The size of the gap.
+   *
+   * @type {number}
+   * @default 0
+   */
+  get gapSize() {
+    return this.uniforms.gapSize.value;
+  }
+  set gapSize(value) {
+    this.uniforms.gapSize.value = value;
+  }
+  /**
+   * The opacity.
+   *
+   * @type {number}
+   * @default 1
+   */
+  get opacity() {
+    return this.uniforms.opacity.value;
+  }
+  set opacity(value) {
+    if (!this.uniforms) return;
+    this.uniforms.opacity.value = value;
+  }
+  /**
+   * The size of the viewport, in screen pixels. This must be kept updated to make
+   * screen-space rendering accurate. The `LineSegments2.onBeforeRender` callback
+   * performs the update for visible objects.
+   *
+   * @type {Vector2}
+   */
+  get resolution() {
+    return this.uniforms.resolution.value;
+  }
+  set resolution(value) {
+    this.uniforms.resolution.value.copy(value);
+  }
+  /**
+   * Whether to use alphaToCoverage or not. When enabled, this can improve the
+   * anti-aliasing of line edges when using MSAA.
+   *
+   * @type {boolean}
+   */
+  get alphaToCoverage() {
+    return "USE_ALPHA_TO_COVERAGE" in this.defines;
+  }
+  set alphaToCoverage(value) {
+    if (!this.defines) return;
+    if (value === true !== this.alphaToCoverage) {
+      this.needsUpdate = true;
+    }
+    if (value === true) {
+      this.defines.USE_ALPHA_TO_COVERAGE = "";
+    } else {
+      delete this.defines.USE_ALPHA_TO_COVERAGE;
+    }
+  }
+};
+
+// node_modules/three/examples/jsm/lines/LineSegments2.js
+var _viewport = new Vector4();
+var _start2 = new Vector3();
+var _end2 = new Vector3();
+var _start4 = new Vector4();
+var _end4 = new Vector4();
+var _ssOrigin = new Vector4();
+var _ssOrigin3 = new Vector3();
+var _mvMatrix = new Matrix4();
+var _line = new Line3();
+var _closestPoint = new Vector3();
+var _box2 = new Box3();
+var _sphere2 = new Sphere();
+var _clipToWorldVector = new Vector4();
+var _ray3;
+var _lineWidth;
+function getWorldSpaceHalfWidth(camera2, distance, resolution) {
+  _clipToWorldVector.set(0, 0, -distance, 1).applyMatrix4(camera2.projectionMatrix);
+  _clipToWorldVector.multiplyScalar(1 / _clipToWorldVector.w);
+  _clipToWorldVector.x = _lineWidth / resolution.width;
+  _clipToWorldVector.y = _lineWidth / resolution.height;
+  _clipToWorldVector.applyMatrix4(camera2.projectionMatrixInverse);
+  _clipToWorldVector.multiplyScalar(1 / _clipToWorldVector.w);
+  return Math.abs(Math.max(_clipToWorldVector.x, _clipToWorldVector.y));
+}
+function raycastWorldUnits(lineSegments, intersects2) {
+  const matrixWorld = lineSegments.matrixWorld;
+  const geometry = lineSegments.geometry;
+  const instanceStart = geometry.attributes.instanceStart;
+  const instanceEnd = geometry.attributes.instanceEnd;
+  const segmentCount = Math.min(geometry.instanceCount, instanceStart.count);
+  for (let i3 = 0, l = segmentCount; i3 < l; i3++) {
+    _line.start.fromBufferAttribute(instanceStart, i3);
+    _line.end.fromBufferAttribute(instanceEnd, i3);
+    _line.applyMatrix4(matrixWorld);
+    const pointOnLine = new Vector3();
+    const point = new Vector3();
+    _ray3.distanceSqToSegment(_line.start, _line.end, point, pointOnLine);
+    const isInside = point.distanceTo(pointOnLine) < _lineWidth * 0.5;
+    if (isInside) {
+      intersects2.push({
+        point,
+        pointOnLine,
+        distance: _ray3.origin.distanceTo(point),
+        object: lineSegments,
+        face: null,
+        faceIndex: i3,
+        uv: null,
+        uv1: null
+      });
+    }
+  }
+}
+function raycastScreenSpace(lineSegments, camera2, intersects2) {
+  const projectionMatrix = camera2.projectionMatrix;
+  const material = lineSegments.material;
+  const resolution = material.resolution;
+  const matrixWorld = lineSegments.matrixWorld;
+  const geometry = lineSegments.geometry;
+  const instanceStart = geometry.attributes.instanceStart;
+  const instanceEnd = geometry.attributes.instanceEnd;
+  const segmentCount = Math.min(geometry.instanceCount, instanceStart.count);
+  const near = -camera2.near;
+  _ray3.at(1, _ssOrigin);
+  _ssOrigin.w = 1;
+  _ssOrigin.applyMatrix4(camera2.matrixWorldInverse);
+  _ssOrigin.applyMatrix4(projectionMatrix);
+  _ssOrigin.multiplyScalar(1 / _ssOrigin.w);
+  _ssOrigin.x *= resolution.x / 2;
+  _ssOrigin.y *= resolution.y / 2;
+  _ssOrigin.z = 0;
+  _ssOrigin3.copy(_ssOrigin);
+  _mvMatrix.multiplyMatrices(camera2.matrixWorldInverse, matrixWorld);
+  for (let i3 = 0, l = segmentCount; i3 < l; i3++) {
+    _start4.fromBufferAttribute(instanceStart, i3);
+    _end4.fromBufferAttribute(instanceEnd, i3);
+    _start4.w = 1;
+    _end4.w = 1;
+    _start4.applyMatrix4(_mvMatrix);
+    _end4.applyMatrix4(_mvMatrix);
+    const isBehindCameraNear = _start4.z > near && _end4.z > near;
+    if (isBehindCameraNear) {
+      continue;
+    }
+    if (_start4.z > near) {
+      const deltaDist = _start4.z - _end4.z;
+      const t = (_start4.z - near) / deltaDist;
+      _start4.lerp(_end4, t);
+    } else if (_end4.z > near) {
+      const deltaDist = _end4.z - _start4.z;
+      const t = (_end4.z - near) / deltaDist;
+      _end4.lerp(_start4, t);
+    }
+    _start4.applyMatrix4(projectionMatrix);
+    _end4.applyMatrix4(projectionMatrix);
+    _start4.multiplyScalar(1 / _start4.w);
+    _end4.multiplyScalar(1 / _end4.w);
+    _start4.x *= resolution.x / 2;
+    _start4.y *= resolution.y / 2;
+    _end4.x *= resolution.x / 2;
+    _end4.y *= resolution.y / 2;
+    _line.start.copy(_start4);
+    _line.start.z = 0;
+    _line.end.copy(_end4);
+    _line.end.z = 0;
+    const param = _line.closestPointToPointParameter(_ssOrigin3, true);
+    _line.at(param, _closestPoint);
+    const zPos = MathUtils.lerp(_start4.z, _end4.z, param);
+    const isInClipSpace = zPos >= -1 && zPos <= 1;
+    const isInside = _ssOrigin3.distanceTo(_closestPoint) < _lineWidth * 0.5;
+    if (isInClipSpace && isInside) {
+      _line.start.fromBufferAttribute(instanceStart, i3);
+      _line.end.fromBufferAttribute(instanceEnd, i3);
+      _line.start.applyMatrix4(matrixWorld);
+      _line.end.applyMatrix4(matrixWorld);
+      const pointOnLine = new Vector3();
+      const point = new Vector3();
+      _ray3.distanceSqToSegment(_line.start, _line.end, point, pointOnLine);
+      intersects2.push({
+        point,
+        pointOnLine,
+        distance: _ray3.origin.distanceTo(point),
+        object: lineSegments,
+        face: null,
+        faceIndex: i3,
+        uv: null,
+        uv1: null
+      });
+    }
+  }
+}
+var LineSegments2 = class extends Mesh {
+  /**
+   * Constructs a new wide line.
+   *
+   * @param {LineSegmentsGeometry} [geometry] - The line geometry.
+   * @param {LineMaterial} [material] - The line material.
+   */
+  constructor(geometry = new LineSegmentsGeometry(), material = new LineMaterial({ color: Math.random() * 16777215 })) {
+    super(geometry, material);
+    this.isLineSegments2 = true;
+    this.type = "LineSegments2";
+  }
+  /**
+   * Computes an array of distance values which are necessary for rendering dashed lines.
+   * For each vertex in the geometry, the method calculates the cumulative length from the
+   * current point to the very beginning of the line.
+   *
+   * @return {LineSegments2} A reference to this instance.
+   */
+  computeLineDistances() {
+    const geometry = this.geometry;
+    const instanceStart = geometry.attributes.instanceStart;
+    const instanceEnd = geometry.attributes.instanceEnd;
+    const lineDistances = new Float32Array(2 * instanceStart.count);
+    for (let i3 = 0, j = 0, l = instanceStart.count; i3 < l; i3++, j += 2) {
+      _start2.fromBufferAttribute(instanceStart, i3);
+      _end2.fromBufferAttribute(instanceEnd, i3);
+      lineDistances[j] = j === 0 ? 0 : lineDistances[j - 1];
+      lineDistances[j + 1] = lineDistances[j] + _start2.distanceTo(_end2);
+    }
+    const instanceDistanceBuffer = new InstancedInterleavedBuffer(lineDistances, 2, 1);
+    geometry.setAttribute("instanceDistanceStart", new InterleavedBufferAttribute(instanceDistanceBuffer, 1, 0));
+    geometry.setAttribute("instanceDistanceEnd", new InterleavedBufferAttribute(instanceDistanceBuffer, 1, 1));
+    return this;
+  }
+  /**
+   * Computes intersection points between a casted ray and this instance.
+   *
+   * @param {Raycaster} raycaster - The raycaster.
+   * @param {Array<Object>} intersects - The target array that holds the intersection points.
+   */
+  raycast(raycaster, intersects2) {
+    const worldUnits = this.material.worldUnits;
+    const camera2 = raycaster.camera;
+    if (camera2 === null && !worldUnits) {
+      console.error('LineSegments2: "Raycaster.camera" needs to be set in order to raycast against LineSegments2 while worldUnits is set to false.');
+    }
+    if (worldUnits === false && (this.material.resolution.x === 0 || this.material.resolution.y === 0)) {
+      return;
+    }
+    const threshold = raycaster.params.Line2 !== void 0 ? raycaster.params.Line2.threshold || 0 : 0;
+    _ray3 = raycaster.ray;
+    const matrixWorld = this.matrixWorld;
+    const geometry = this.geometry;
+    const material = this.material;
+    _lineWidth = material.linewidth + threshold;
+    if (geometry.boundingSphere === null) {
+      geometry.computeBoundingSphere();
+    }
+    _sphere2.copy(geometry.boundingSphere).applyMatrix4(matrixWorld);
+    let sphereMargin;
+    if (worldUnits) {
+      sphereMargin = _lineWidth * 0.5;
+    } else {
+      const distanceToSphere = Math.max(camera2.near, _sphere2.distanceToPoint(_ray3.origin));
+      sphereMargin = getWorldSpaceHalfWidth(camera2, distanceToSphere, material.resolution);
+    }
+    _sphere2.radius += sphereMargin;
+    if (_ray3.intersectsSphere(_sphere2) === false) {
+      return;
+    }
+    if (geometry.boundingBox === null) {
+      geometry.computeBoundingBox();
+    }
+    _box2.copy(geometry.boundingBox).applyMatrix4(matrixWorld);
+    let boxMargin;
+    if (worldUnits) {
+      boxMargin = _lineWidth * 0.5;
+    } else {
+      const distanceToBox = Math.max(camera2.near, _box2.distanceToPoint(_ray3.origin));
+      boxMargin = getWorldSpaceHalfWidth(camera2, distanceToBox, material.resolution);
+    }
+    _box2.expandByScalar(boxMargin);
+    if (_ray3.intersectsBox(_box2) === false) {
+      return;
+    }
+    if (worldUnits) {
+      raycastWorldUnits(this, intersects2);
+    } else {
+      raycastScreenSpace(this, camera2, intersects2);
+    }
+  }
+  onBeforeRender(renderer2) {
+    const uniforms = this.material.uniforms;
+    if (uniforms && uniforms.resolution) {
+      renderer2.getViewport(_viewport);
+      this.material.uniforms.resolution.value.set(_viewport.z, _viewport.w);
+    }
   }
 };
 
@@ -41259,6 +42593,12 @@ async function build3MF(parts, paletteHex, onProgress = () => {
     objects.forEach((o, i3) => out.push(`<item objectid="${objId(i3)}" printable="1"/>`));
   }
   out.push("</build></model>");
+  objects.forEach((o) => {
+    o.verts = null;
+    o.tris = null;
+    o.masks = null;
+    o.faceIdx = null;
+  });
   const ms = ['<?xml version="1.0" encoding="UTF-8"?>', "<config>"];
   const identity = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
   if (assembly) {
@@ -48360,6 +49700,8 @@ function collectMeshes(root, baseName) {
   root.updateMatrixWorld(true);
   root.traverse((o) => {
     if (!o.isMesh || !o.geometry) return;
+    const src = o.geometry.attributes.position;
+    if (!src || src.count < 3) return;
     const geo = o.geometry.clone();
     geo.applyMatrix4(o.matrixWorld);
     if (!geo.attributes.position || geo.attributes.position.count < 3) return;
@@ -48462,6 +49804,8 @@ async function parseFiles(files, onProgress = () => {
 var CENTER = 0;
 var AVERAGE = 1;
 var SAH = 2;
+var NOT_INTERSECTED = 0;
+var INTERSECTED = 1;
 var CONTAINED = 2;
 var PRIMITIVE_INTERSECT_COST = 1.25;
 var TRAVERSAL_COST = 1;
@@ -48951,23 +50295,23 @@ var BufferStack = /* @__PURE__ */ new _BufferStack();
 
 // node_modules/three-mesh-bvh/src/core/cast/shapecast.js
 var _box1;
-var _box2;
+var _box22;
 var boxStack = [];
 var boxPool = /* @__PURE__ */ new PrimitivePool(() => new Box3());
 function shapecast(bvh, root, intersectsBounds, intersectsRange, boundsTraverseOrder, nodeOffset) {
   _box1 = boxPool.getPrimitive();
-  _box2 = boxPool.getPrimitive();
-  boxStack.push(_box1, _box2);
+  _box22 = boxPool.getPrimitive();
+  boxStack.push(_box1, _box22);
   BufferStack.setBuffer(bvh._roots[root]);
   const result = shapecastTraverse(0, bvh.geometry, intersectsBounds, intersectsRange, boundsTraverseOrder, nodeOffset);
   BufferStack.clearBuffer();
   boxPool.releasePrimitive(_box1);
-  boxPool.releasePrimitive(_box2);
+  boxPool.releasePrimitive(_box22);
   boxStack.pop();
   boxStack.pop();
   const length = boxStack.length;
   if (length > 0) {
-    _box2 = boxStack[length - 1];
+    _box22 = boxStack[length - 1];
     _box1 = boxStack[length - 2];
   }
   return result;
@@ -49007,7 +50351,7 @@ function shapecastTraverse(nodeIndex32, geometry, intersectsBoundsFunc, intersec
     let box1, box2;
     if (nodeScoreFunc) {
       box1 = _box1;
-      box2 = _box2;
+      box2 = _box22;
       arrayToBox(BOUNDING_DATA_INDEX(c1), float32Array, box1);
       arrayToBox(BOUNDING_DATA_INDEX(c2), float32Array, box2);
       score1 = nodeScoreFunc(box1);
@@ -49045,7 +50389,7 @@ function shapecastTraverse(nodeIndex32, geometry, intersectsBoundsFunc, intersec
       );
     }
     if (c1StopTraversal) return true;
-    box2 = _box2;
+    box2 = _box22;
     arrayToBox(BOUNDING_DATA_INDEX(c2), float32Array, box2);
     const isC2Leaf = IS_LEAF(c2 * 2, uint16Array);
     const c2Intersection = intersectsBoundsFunc(box2, isC2Leaf, score2, depth + 1, nodeIndexOffset + c2 / UINT32_PER_NODE);
@@ -50849,9 +52193,9 @@ var IS_LT_REVISION_161 = parseInt(REVISION) <= 161;
 var _vA3 = /* @__PURE__ */ new Vector3();
 var _vB3 = /* @__PURE__ */ new Vector3();
 var _vC3 = /* @__PURE__ */ new Vector3();
-var _uvA = /* @__PURE__ */ new Vector2();
-var _uvB = /* @__PURE__ */ new Vector2();
-var _uvC = /* @__PURE__ */ new Vector2();
+var _uvA2 = /* @__PURE__ */ new Vector2();
+var _uvB2 = /* @__PURE__ */ new Vector2();
+var _uvC2 = /* @__PURE__ */ new Vector2();
 var _normalA = /* @__PURE__ */ new Vector3();
 var _normalB = /* @__PURE__ */ new Vector3();
 var _normalC = /* @__PURE__ */ new Vector3();
@@ -50878,21 +52222,21 @@ function checkBufferGeometryIntersection(ray, position, normal, uv, uv1, a, b, c
   const intersection = checkIntersection2(ray, _vA3, _vB3, _vC3, _intersectionPoint2, side, near, far);
   if (intersection) {
     if (uv) {
-      _uvA.fromBufferAttribute(uv, a);
-      _uvB.fromBufferAttribute(uv, b);
-      _uvC.fromBufferAttribute(uv, c);
+      _uvA2.fromBufferAttribute(uv, a);
+      _uvB2.fromBufferAttribute(uv, b);
+      _uvC2.fromBufferAttribute(uv, c);
       intersection.uv = new Vector2();
-      const res = Triangle.getInterpolation(_intersectionPoint2, _vA3, _vB3, _vC3, _uvA, _uvB, _uvC, intersection.uv);
+      const res = Triangle.getInterpolation(_intersectionPoint2, _vA3, _vB3, _vC3, _uvA2, _uvB2, _uvC2, intersection.uv);
       if (!IS_GT_REVISION_169) {
         intersection.uv = res;
       }
     }
     if (uv1) {
-      _uvA.fromBufferAttribute(uv1, a);
-      _uvB.fromBufferAttribute(uv1, b);
-      _uvC.fromBufferAttribute(uv1, c);
+      _uvA2.fromBufferAttribute(uv1, a);
+      _uvB2.fromBufferAttribute(uv1, b);
+      _uvC2.fromBufferAttribute(uv1, c);
       intersection.uv1 = new Vector2();
-      const res = Triangle.getInterpolation(_intersectionPoint2, _vA3, _vB3, _vC3, _uvA, _uvB, _uvC, intersection.uv1);
+      const res = Triangle.getInterpolation(_intersectionPoint2, _vA3, _vB3, _vC3, _uvA2, _uvB2, _uvC2, intersection.uv1);
       if (!IS_GT_REVISION_169) {
         intersection.uv1 = res;
       }
@@ -51953,10 +53297,10 @@ function convertRaycastIntersect(hit, object, raycaster) {
 
 // node_modules/three-mesh-bvh/src/core/MeshBVH.js
 var _obb = /* @__PURE__ */ new OrientedBox();
-var _ray3 = /* @__PURE__ */ new Ray();
+var _ray4 = /* @__PURE__ */ new Ray();
 var _direction = /* @__PURE__ */ new Vector3();
 var _inverseMatrix2 = /* @__PURE__ */ new Matrix4();
-var _worldScale = /* @__PURE__ */ new Vector3();
+var _worldScale2 = /* @__PURE__ */ new Vector3();
 var _getters = ["getX", "getY", "getZ"];
 var MeshBVH = class _MeshBVH extends GeometryBVH {
   /**
@@ -52192,20 +53536,20 @@ var MeshBVH = class _MeshBVH extends GeometryBVH {
       return;
     }
     _inverseMatrix2.copy(object.matrixWorld).invert();
-    _ray3.copy(raycaster.ray).applyMatrix4(_inverseMatrix2);
-    _worldScale.setFromMatrixScale(object.matrixWorld);
-    _direction.copy(_ray3.direction).multiply(_worldScale);
+    _ray4.copy(raycaster.ray).applyMatrix4(_inverseMatrix2);
+    _worldScale2.setFromMatrixScale(object.matrixWorld);
+    _direction.copy(_ray4.direction).multiply(_worldScale2);
     const scaleFactor = _direction.length();
     const near = raycaster.near / scaleFactor;
     const far = raycaster.far / scaleFactor;
     if (raycaster.firstHitOnly === true) {
-      let hit = this.raycastFirst(_ray3, material, near, far);
+      let hit = this.raycastFirst(_ray4, material, near, far);
       hit = convertRaycastIntersect(hit, object, raycaster);
       if (hit) {
         intersects2.push(hit);
       }
     } else {
-      const hits = this.raycast(_ray3, material, near, far);
+      const hits = this.raycast(_ray4, material, near, far);
       for (let i3 = 0, l = hits.length; i3 < l; i3++) {
         const hit = convertRaycastIntersect(hits[i3], object, raycaster);
         if (hit) {
@@ -52499,6 +53843,310 @@ var MeshBVH = class _MeshBVH extends GeometryBVH {
     );
   }
 };
+
+// node_modules/three-mesh-bvh/src/webgl/glsl/common_functions.glsl.js
+var common_functions = (
+  /* glsl */
+  `
+
+// A stack of uint32 indices can can store the indices for
+// a perfectly balanced tree with a depth up to 31. Lower stack
+// depth gets higher performance.
+//
+// However not all trees are balanced. Best value to set this to
+// is the trees max depth.
+#ifndef BVH_STACK_DEPTH
+#define BVH_STACK_DEPTH 60
+#endif
+
+#ifndef INFINITY
+#define INFINITY 1e20
+#endif
+
+// Utilities
+uvec4 uTexelFetch1D( usampler2D tex, uint index ) {
+
+	uint width = uint( textureSize( tex, 0 ).x );
+	uvec2 uv;
+	uv.x = index % width;
+	uv.y = index / width;
+
+	return texelFetch( tex, ivec2( uv ), 0 );
+
+}
+
+ivec4 iTexelFetch1D( isampler2D tex, uint index ) {
+
+	uint width = uint( textureSize( tex, 0 ).x );
+	uvec2 uv;
+	uv.x = index % width;
+	uv.y = index / width;
+
+	return texelFetch( tex, ivec2( uv ), 0 );
+
+}
+
+vec4 texelFetch1D( sampler2D tex, uint index ) {
+
+	uint width = uint( textureSize( tex, 0 ).x );
+	uvec2 uv;
+	uv.x = index % width;
+	uv.y = index / width;
+
+	return texelFetch( tex, ivec2( uv ), 0 );
+
+}
+
+vec4 textureSampleBarycoord( sampler2D tex, vec3 barycoord, uvec3 faceIndices ) {
+
+	return
+		barycoord.x * texelFetch1D( tex, faceIndices.x ) +
+		barycoord.y * texelFetch1D( tex, faceIndices.y ) +
+		barycoord.z * texelFetch1D( tex, faceIndices.z );
+
+}
+
+void ndcToCameraRay(
+	vec2 coord, mat4 cameraWorld, mat4 invProjectionMatrix,
+	out vec3 rayOrigin, out vec3 rayDirection
+) {
+
+	// get camera look direction and near plane for camera clipping
+	vec4 lookDirection = cameraWorld * vec4( 0.0, 0.0, - 1.0, 0.0 );
+	vec4 nearVector = invProjectionMatrix * vec4( 0.0, 0.0, - 1.0, 1.0 );
+	float near = abs( nearVector.z / nearVector.w );
+
+	// get the camera direction and position from camera matrices
+	vec4 origin = cameraWorld * vec4( 0.0, 0.0, 0.0, 1.0 );
+	vec4 direction = invProjectionMatrix * vec4( coord, 0.5, 1.0 );
+	direction /= direction.w;
+	direction = cameraWorld * direction - origin;
+
+	// slide the origin along the ray until it sits at the near clip plane position
+	origin.xyz += direction.xyz * near / dot( direction, lookDirection );
+
+	rayOrigin = origin.xyz;
+	rayDirection = direction.xyz;
+
+}
+`
+);
+
+// node_modules/three-mesh-bvh/src/webgl/glsl/bvh_ray_functions.glsl.js
+var bvh_ray_functions = (
+  /* glsl */
+  `
+
+#ifndef TRI_INTERSECT_EPSILON
+#define TRI_INTERSECT_EPSILON 1e-5
+#endif
+
+// Raycasting
+bool intersectsBounds( vec3 rayOrigin, vec3 rayDirection, vec3 boundsMin, vec3 boundsMax, out float dist ) {
+
+	// https://www.reddit.com/r/opengl/comments/8ntzz5/fast_glsl_ray_box_intersection/
+	// https://tavianator.com/2011/ray_box.html
+	vec3 invDir = 1.0 / rayDirection;
+
+	// find intersection distances for each plane
+	vec3 tMinPlane = invDir * ( boundsMin - rayOrigin );
+	vec3 tMaxPlane = invDir * ( boundsMax - rayOrigin );
+
+	// get the min and max distances from each intersection
+	vec3 tMinHit = min( tMaxPlane, tMinPlane );
+	vec3 tMaxHit = max( tMaxPlane, tMinPlane );
+
+	// get the furthest hit distance
+	vec2 t = max( tMinHit.xx, tMinHit.yz );
+	float t0 = max( t.x, t.y );
+
+	// get the minimum hit distance
+	t = min( tMaxHit.xx, tMaxHit.yz );
+	float t1 = min( t.x, t.y );
+
+	// set distance to 0.0 if the ray starts inside the box
+	dist = max( t0, 0.0 );
+
+	return t1 >= dist;
+
+}
+
+bool intersectsTriangle(
+	vec3 rayOrigin, vec3 rayDirection, vec3 a, vec3 b, vec3 c,
+	out vec3 barycoord, out vec3 norm, out float dist, out float side
+) {
+
+	// https://stackoverflow.com/questions/42740765/intersection-between-line-and-triangle-in-3d
+	vec3 edge1 = b - a;
+	vec3 edge2 = c - a;
+	norm = cross( edge1, edge2 );
+
+	float det = - dot( rayDirection, norm );
+	float invdet = 1.0 / det;
+
+	vec3 AO = rayOrigin - a;
+	vec3 DAO = cross( AO, rayDirection );
+
+	vec4 uvt;
+	uvt.x = dot( edge2, DAO ) * invdet;
+	uvt.y = - dot( edge1, DAO ) * invdet;
+	uvt.z = dot( AO, norm ) * invdet;
+	uvt.w = 1.0 - uvt.x - uvt.y;
+
+	// set the hit information
+	barycoord = uvt.wxy; // arranged in A, B, C order
+	dist = uvt.z;
+	side = sign( det );
+	norm = side * normalize( norm );
+
+	// add an epsilon to avoid misses between triangles
+	uvt += vec4( TRI_INTERSECT_EPSILON );
+
+	return all( greaterThanEqual( uvt, vec4( 0.0 ) ) );
+
+}
+
+bool intersectTriangles(
+	// geometry info and triangle range
+	sampler2D positionAttr, usampler2D indexAttr, uint offset, uint count,
+
+	// ray
+	vec3 rayOrigin, vec3 rayDirection,
+
+	// outputs
+	inout float minDistance, inout uvec4 faceIndices, inout vec3 faceNormal, inout vec3 barycoord,
+	inout float side, inout float dist
+) {
+
+	bool found = false;
+	vec3 localBarycoord, localNormal;
+	float localDist, localSide;
+	for ( uint i = offset, l = offset + count; i < l; i ++ ) {
+
+		uvec3 indices = uTexelFetch1D( indexAttr, i ).xyz;
+		vec3 a = texelFetch1D( positionAttr, indices.x ).rgb;
+		vec3 b = texelFetch1D( positionAttr, indices.y ).rgb;
+		vec3 c = texelFetch1D( positionAttr, indices.z ).rgb;
+
+		if (
+			intersectsTriangle( rayOrigin, rayDirection, a, b, c, localBarycoord, localNormal, localDist, localSide )
+			&& localDist < minDistance
+		) {
+
+			found = true;
+			minDistance = localDist;
+
+			faceIndices = uvec4( indices.xyz, i );
+			faceNormal = localNormal;
+
+			side = localSide;
+			barycoord = localBarycoord;
+			dist = localDist;
+
+		}
+
+	}
+
+	return found;
+
+}
+
+bool intersectsBVHNodeBounds( vec3 rayOrigin, vec3 rayDirection, sampler2D bvhBounds, uint currNodeIndex, out float dist ) {
+
+	uint cni2 = currNodeIndex * 2u;
+	vec3 boundsMin = texelFetch1D( bvhBounds, cni2 ).xyz;
+	vec3 boundsMax = texelFetch1D( bvhBounds, cni2 + 1u ).xyz;
+	return intersectsBounds( rayOrigin, rayDirection, boundsMin, boundsMax, dist );
+
+}
+
+// use a macro to hide the fact that we need to expand the struct into separate fields
+#define	bvhIntersectFirstHit(		bvh,		rayOrigin, rayDirection, faceIndices, faceNormal, barycoord, side, dist	)	_bvhIntersectFirstHit(		bvh.position, bvh.index, bvh.bvhBounds, bvh.bvhContents,		rayOrigin, rayDirection, faceIndices, faceNormal, barycoord, side, dist	)
+
+bool _bvhIntersectFirstHit(
+	// bvh info
+	sampler2D bvh_position, usampler2D bvh_index, sampler2D bvh_bvhBounds, usampler2D bvh_bvhContents,
+
+	// ray
+	vec3 rayOrigin, vec3 rayDirection,
+
+	// output variables split into separate variables due to output precision
+	inout uvec4 faceIndices, inout vec3 faceNormal, inout vec3 barycoord,
+	inout float side, inout float dist
+) {
+
+	// stack needs to be twice as long as the deepest tree we expect because
+	// we push both the left and right child onto the stack every traversal
+	int pointer = 0;
+	uint stack[ BVH_STACK_DEPTH ];
+	stack[ 0 ] = 0u;
+
+	float triangleDistance = INFINITY;
+	bool found = false;
+	while ( pointer > - 1 && pointer < BVH_STACK_DEPTH ) {
+
+		uint currNodeIndex = stack[ pointer ];
+		pointer --;
+
+		// check if we intersect the current bounds
+		float boundsHitDistance;
+		if (
+			! intersectsBVHNodeBounds( rayOrigin, rayDirection, bvh_bvhBounds, currNodeIndex, boundsHitDistance )
+			|| boundsHitDistance > triangleDistance
+		) {
+
+			continue;
+
+		}
+
+		uvec2 boundsInfo = uTexelFetch1D( bvh_bvhContents, currNodeIndex ).xy;
+		bool isLeaf = bool( boundsInfo.x & 0xffff0000u );
+
+		if ( isLeaf ) {
+
+			uint count = boundsInfo.x & 0x0000ffffu;
+			uint offset = boundsInfo.y;
+
+			found = intersectTriangles(
+				bvh_position, bvh_index, offset, count,
+				rayOrigin, rayDirection, triangleDistance,
+				faceIndices, faceNormal, barycoord, side, dist
+			) || found;
+
+		} else {
+
+			uint leftIndex = currNodeIndex + 1u;
+			uint splitAxis = boundsInfo.x & 0x0000ffffu;
+			uint rightIndex = currNodeIndex + boundsInfo.y;
+
+			bool leftToRight = rayDirection[ splitAxis ] >= 0.0;
+			uint c1 = leftToRight ? leftIndex : rightIndex;
+			uint c2 = leftToRight ? rightIndex : leftIndex;
+
+			// set c2 in the stack so we traverse it later. We need to keep track of a pointer in
+			// the stack while we traverse. The second pointer added is the one that will be
+			// traversed first
+			pointer ++;
+			stack[ pointer ] = c2;
+
+			pointer ++;
+			stack[ pointer ] = c1;
+
+		}
+
+	}
+
+	return found;
+
+}
+`
+);
+
+// node_modules/three-mesh-bvh/src/index.js
+var shaderIntersectFunction = `
+	${common_functions}
+	${bvh_ray_functions}
+`;
 
 // node_modules/manifold-3d/manifold.js
 async function Module(moduleArg = {}) {
@@ -55428,18 +57076,45 @@ function distToPoly(x3, y, h) {
 function buildBVH(geometry) {
   return new MeshBVH(geometry);
 }
-function analyzeContact(meshA, meshB, tol = 0.8, maxSamples = 3e3) {
-  const bvhB = buildBVH(meshB.geometry);
-  const pos = meshA.geometry.attributes.position;
-  const step = Math.max(1, Math.floor(pos.count / maxSamples));
-  const target = new Vector3();
-  const pts = [];
-  for (let i3 = 0; i3 < pos.count; i3 += step) {
-    const p = new Vector3().fromBufferAttribute(pos, i3);
-    const hit = bvhB.closestPointToPoint(p, target);
-    if (hit && hit.distance < tol) pts.push(p.clone());
+function contactPointsFrom(srcGeo, otherBvh, otherGeo, tol, cap) {
+  srcGeo.computeBoundingBox();
+  otherGeo.computeBoundingBox();
+  const sa = srcGeo.boundingBox, sb = otherGeo.boundingBox;
+  if (!sa || !sb) return [];
+  const box = sa.clone().expandByScalar(tol).intersect(sb.clone().expandByScalar(tol));
+  if (box.isEmpty()) return [];
+  const pos = srcGeo.attributes.position;
+  const n = pos.count;
+  const cand = [];
+  const step = Math.max(1, Math.floor(n / 4e5));
+  for (let i3 = 0; i3 < n; i3 += step) {
+    const x3 = pos.getX(i3), y = pos.getY(i3), z = pos.getZ(i3);
+    if (x3 < box.min.x || x3 > box.max.x) continue;
+    if (y < box.min.y || y > box.max.y) continue;
+    if (z < box.min.z || z > box.max.z) continue;
+    cand.push(x3, y, z);
   }
-  if (pts.length < 30) return null;
+  const total = cand.length / 3;
+  if (!total) return [];
+  const stride = Math.max(1, Math.ceil(total / cap));
+  const out = [];
+  const p = new Vector3(), tgt = new Vector3();
+  for (let i3 = 0; i3 < total; i3 += stride) {
+    p.set(cand[i3 * 3], cand[i3 * 3 + 1], cand[i3 * 3 + 2]);
+    const hit = otherBvh.closestPointToPoint(p, tgt);
+    if (hit && hit.distance < tol) out.push(p.clone());
+  }
+  return out;
+}
+function analyzeContact(meshA, meshB, tol = 0.8, maxSamples = 3e3) {
+  const geoA = meshA.geometry, geoB = meshB.geometry;
+  const bvhA = buildBVH(geoA);
+  const bvhB = buildBVH(geoB);
+  const half = Math.max(60, Math.floor(maxSamples / 2));
+  const ptsA = contactPointsFrom(geoA, bvhB, geoB, tol, half);
+  const ptsB = contactPointsFrom(geoB, bvhA, geoA, tol, half);
+  const pts = ptsA.concat(ptsB);
+  if (pts.length < 6) return null;
   const c = new Vector3();
   for (const p of pts) c.add(p);
   c.multiplyScalar(1 / pts.length);
@@ -55477,6 +57152,63 @@ function analyzeContact(meshA, meshB, tol = 0.8, maxSamples = 3e3) {
   });
   const hull = hull2d(uv);
   return { count: pts.length, center: c, normal: n, u, v, rms, area: polyArea(hull), hull };
+}
+function interfaceFromPlane(geoA, geoB, point, normal, radius = Infinity, tol = 0.8) {
+  const n = normal.clone().normalize();
+  const p0 = point.clone();
+  const R = Math.max(1, radius) + 1;
+  const gather = (geo) => {
+    const out = [];
+    if (!geo || !geo.attributes || !geo.attributes.position) return out;
+    const pos = geo.attributes.position;
+    const v2 = new Vector3();
+    for (let i3 = 0; i3 < pos.count; i3++) {
+      v2.set(pos.getX(i3), pos.getY(i3), pos.getZ(i3));
+      const dx = v2.x - p0.x, dy = v2.y - p0.y, dz = v2.z - p0.z;
+      const d = dx * n.x + dy * n.y + dz * n.z;
+      if (d > tol || d < -tol) continue;
+      if (dx * dx + dy * dy + dz * dz - d * d > R * R) continue;
+      out.push(v2.clone());
+    }
+    return out;
+  };
+  const pa = gather(geoA), pb = gather(geoB);
+  if (pa.length < 3 || pb.length < 3) return null;
+  const mean = (arr) => {
+    const c2 = new Vector3();
+    for (const p of arr) c2.add(p);
+    return c2.multiplyScalar(1 / arr.length);
+  };
+  const ca = mean(pa), cb = mean(pb);
+  if (n.dot(cb.clone().sub(ca)) < 0) n.negate();
+  const pts = pa.concat(pb);
+  const c = mean(pts);
+  const u = new Vector3(1, 0, 0);
+  if (Math.abs(n.dot(u)) > 0.9) u.set(0, 1, 0);
+  u.crossVectors(n, u).normalize();
+  const v = new Vector3().crossVectors(n, u).normalize();
+  let rms = 0;
+  for (const p of pts) {
+    const d = p.clone().sub(c).dot(n);
+    rms += d * d;
+  }
+  rms = Math.sqrt(rms / pts.length);
+  const uv = pts.map((p) => {
+    const d = p.clone().sub(c);
+    return { x: d.dot(u), y: d.dot(v) };
+  });
+  const hull = hull2d(uv);
+  return {
+    count: pts.length,
+    center: c,
+    normal: n,
+    u,
+    v,
+    rms,
+    area: polyArea(hull),
+    hull,
+    fromCut: true
+  };
 }
 var FAR = 1200;
 var bvhCache = /* @__PURE__ */ new WeakMap();
@@ -56062,10 +57794,10 @@ function generate(meshA, meshB, info, params) {
   for (const solid of [Ah, Bh]) {
     if (String(solid.status()) !== "NoError") {
       const st = solid.status();
-      Ah.delete();
-      Bh.delete();
-      A.delete();
-      B.delete();
+      del(Ah);
+      del(Bh);
+      del(A);
+      del(B);
       dowels.forEach((d) => d.delete());
       pegs.forEach((x3) => x3.delete());
       throw new Error("\u5E03\u5C14\u8FD0\u7B97\u5931\u8D25\uFF08" + st + "\uFF09\uFF1A\u8FD9\u4E2A\u4F4D\u7F6E\u8868\u9762\u5171\u9762\u6216\u592A\u8584\uFF0C\u6362\u4F4D\u7F6E\u6216\u628A\u76F4\u5F84\u6539\u5C0F\u4E00\u70B9\u3002");
@@ -56075,10 +57807,10 @@ function generate(meshA, meshB, info, params) {
   const geoA = colored ? transferColors(manifoldToGeometry(Ah), meshA) : manifoldToGeometry(Ah);
   const geoB = colored ? transferColors(manifoldToGeometry(Bh), meshB) : manifoldToGeometry(Bh);
   const dowelGeos = dowels.map(manifoldToGeometry);
-  A.delete();
-  B.delete();
-  Ah.delete();
-  Bh.delete();
+  del(A);
+  del(B);
+  del(Ah);
+  del(Bh);
   dowels.forEach((d) => d.delete());
   pegs.forEach((x3) => x3.delete());
   const stats = kept.map(({ p, plan, pegLen }) => ({
@@ -56157,7 +57889,8 @@ function cutterSolid(point, n, R, half, shape = "disc") {
     c.delete();
     return out;
   }
-  return cylinder(R, half * 2, 48, point.clone().addScaledVector(axis, -half), axis);
+  const seg = shape === "hex" ? 6 : 48;
+  return cylinder(R, half * 2, seg, point.clone().addScaledVector(axis, -half), axis);
 }
 function fallbackRest(man, point, n, R, half, shape) {
   const d = point.dot(n);
@@ -56172,7 +57905,7 @@ function fallbackRest(man, point, n, R, half, shape) {
       longCyl = c.transform(m.elements);
       c.delete();
     } else {
-      longCyl = cylinder(R, BIG, 48, point.clone().addScaledVector(n, -BIG / 2), n);
+      longCyl = cylinder(R, BIG, shape === "hex" ? 6 : 48, point.clone().addScaledVector(n, -BIG / 2), n);
     }
     const outside = man.subtract(longCyl);
     parts.push(outside);
@@ -56323,7 +58056,7 @@ function runCut(mesh, cutter) {
   const n = cutter.normal.clone().normalize();
   const R = Math.max(0.5, cutter.radius);
   const half = Math.max(KERF_MIN, cutter.kerf ?? 0.2) / 2;
-  const shape = cutter.shape === "square" ? "square" : "disc";
+  const shape = cutter.shape === "square" || cutter.shape === "hex" ? cutter.shape : "disc";
   const man = manifoldOf(mesh.geometry);
   const cut = cutterSolid(point, n, R, half, shape);
   const stats = { fallback: false, groupMode: null, debris: 0, compCount: 0, solidCount: 0, cavityCount: 0 };
@@ -56370,6 +58103,22 @@ function runCut(mesh, cutter) {
     throw e;
   }
 }
+function hasCutCap(geo, point, n, half, R, shape = "disc") {
+  if (!geo) return false;
+  const pos = geo.attributes.position;
+  const lim = half + Math.max(0.05, half * 0.5);
+  const latMax = shape === "square" ? R * Math.SQRT2 : R;
+  const R2 = (latMax + 0.6) * (latMax + 0.6);
+  let hit = 0;
+  for (let i3 = 0; i3 < pos.count; i3++) {
+    const x3 = pos.getX(i3) - point.x, y = pos.getY(i3) - point.y, z = pos.getZ(i3) - point.z;
+    const d = x3 * n.x + y * n.y + z * n.z;
+    if (d > lim || d < -lim) continue;
+    if (x3 * x3 + y * y + z * z - d * d > R2) continue;
+    if (++hit >= 3) return true;
+  }
+  return false;
+}
 function splitLocal(mesh, cutter) {
   const r = runCut(mesh, cutter);
   try {
@@ -56384,6 +58133,16 @@ function splitLocal(mesh, cutter) {
     }
     let geoA = groupGeometry(r.part.gA);
     let geoB = groupGeometry(r.part.gB);
+    const capA = hasCutCap(geoA, r.point, r.n, r.half, r.R, r.shape);
+    const capB = hasCutCap(geoB, r.point, r.n, r.half, r.R, r.shape);
+    if (!capA || !capB) {
+      r.stats.fakeSeparation = true;
+      let geoRest = manifoldToGeometry(r.rest);
+      if (colored) geoRest = transferColors(geoRest, mesh);
+      if (geoA) geoA.dispose();
+      if (geoB) geoB.dispose();
+      return { separated: false, fake: true, geoRest, kerfVolume: r.hitVol, stats: r.stats };
+    }
     if (colored) {
       geoA = transferColors(geoA, mesh);
       geoB = transferColors(geoB, mesh);
@@ -56416,7 +58175,9 @@ function previewSplit(mesh, cutter, opts = {}) {
     volA: null,
     volB: null,
     groupMode: null,
-    stats: null
+    stats: null,
+    sideSmall: null,
+    geoSmall: null
   };
   let r = null;
   try {
@@ -56437,6 +58198,23 @@ function previewSplit(mesh, cutter, opts = {}) {
       debris: c.debris,
       center: c.cen.toArray()
     }));
+    if (opts.wantSideGeo && r.separated && r.part.hasA && r.part.hasB) {
+      const smallIsA = r.part.volA <= r.part.volB;
+      const gSmall = groupGeometry(smallIsA ? r.part.gA : r.part.gB);
+      const gBig = groupGeometry(smallIsA ? r.part.gB : r.part.gA);
+      const real = hasCutCap(gSmall, r.point, r.n, r.half, r.R) && hasCutCap(gBig, r.point, r.n, r.half, r.R);
+      if (real) {
+        out.sideSmall = smallIsA ? "A" : "B";
+        out.geoSmall = gSmall;
+        if (gBig) gBig.dispose();
+      } else {
+        out.separated = false;
+        out.fake = true;
+        r.stats.fakeSeparation = true;
+        if (gSmall) gSmall.dispose();
+        if (gBig) gBig.dispose();
+      }
+    }
     return out;
   } catch (e) {
     out.error = e.message || String(e);
@@ -56453,6 +58231,7 @@ function previewSplit(mesh, cutter, opts = {}) {
 function cutOutline(mesh, cutter) {
   const n = cutter.normal.clone().normalize();
   const R = Math.max(0.5, cutter.radius);
+  const shape = cutter.shape === "square" || cutter.shape === "hex" ? cutter.shape : "disc";
   const q = new Quaternion().setFromUnitVectors(n, new Vector3(0, 0, 1));
   const m = new Matrix4().compose(cutter.point, q, new Vector3(1, 1, 1));
   const inv = m.clone().invert();
@@ -56468,7 +58247,7 @@ function cutOutline(mesh, cutter) {
     for (const poly of polys) {
       for (let i3 = 0; i3 < poly.length; i3++) {
         const a = poly[i3], b = poly[(i3 + 1) % poly.length];
-        const clip = clipSegToCircle(a, b, R);
+        const clip = clipSegToShape(a, b, R, shape);
         if (!clip) continue;
         p1.set(clip[0][0], clip[0][1], 0).applyMatrix4(m);
         p2.set(clip[1][0], clip[1][1], 0).applyMatrix4(m);
@@ -56487,6 +58266,37 @@ function cutOutline(mesh, cutter) {
       }
     }
   }
+}
+function clipSegToShape(a, b, R, shape) {
+  if (shape !== "square" && shape !== "hex") return clipSegToCircle(a, b, R);
+  let planes;
+  if (shape === "square") {
+    planes = [[1, 0, R], [-1, 0, R], [0, 1, R], [0, -1, R]];
+  } else {
+    planes = [];
+    const ap = R * Math.cos(Math.PI / 6);
+    for (let k = 0; k < 6; k++) {
+      const th = Math.PI / 6 + k * Math.PI / 3;
+      planes.push([Math.cos(th), Math.sin(th), ap]);
+    }
+  }
+  const ax = a[0], ay = a[1];
+  const dx = b[0] - ax, dy = b[1] - ay;
+  let lo = 0, hi = 1;
+  for (const [nx, ny, dd] of planes) {
+    const s0 = nx * ax + ny * ay - dd;
+    const s1 = nx * (ax + dx) + ny * (ay + dy) - dd;
+    if (Math.abs(s1 - s0) < 1e-12) {
+      if (s0 > 0) return null;
+      continue;
+    }
+    const t = -s0 / (s1 - s0);
+    if (s1 > s0) hi = Math.min(hi, t);
+    else lo = Math.max(lo, t);
+    if (hi - lo < 1e-9) return null;
+  }
+  if (hi - lo < 1e-9) return null;
+  return [[ax + dx * lo, ay + dy * lo], [ax + dx * hi, ay + dy * hi]];
 }
 function clipSegToCircle(a, b, R) {
   const ax = a[0], ay = a[1], bx = b[0], by = b[1];
@@ -56535,6 +58345,246 @@ function refineCutterBySection(mesh, cutter, opts = {}) {
     };
   }
   return cur;
+}
+function planeSegments(mesh, point, normal, half) {
+  const geo = mesh && mesh.geometry;
+  if (!geo || !geo.attributes || !geo.attributes.position) return new Float32Array(0);
+  const n = normal.clone().normalize();
+  const M = mesh.matrixWorld || new Matrix4();
+  const inv = new Matrix4().copy(M).invert();
+  const lp = point.clone().applyMatrix4(inv);
+  const ln2 = n.clone().transformDirection(inv).normalize();
+  const box = new Box3(
+    new Vector3(lp.x - half, lp.y - half, lp.z - half),
+    new Vector3(lp.x + half, lp.y + half, lp.z + half)
+  );
+  const bvh = bvhOf(mesh);
+  const segs = [];
+  const w0 = new Vector3(), w1 = new Vector3();
+  const eps = 1e-6;
+  const pushEdge = (pts, a, b, da, db) => {
+    if (da > eps && db > eps || da < -eps && db < -eps) return;
+    const dd = da - db;
+    if (Math.abs(dd) < 1e-14) return;
+    const t = da / dd;
+    if (t < -1e-6 || t > 1 + 1e-6) return;
+    pts.push(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+  };
+  bvh.shapecast({
+    intersectsBounds: (b) => b.intersectsBox(box) ? INTERSECTED : NOT_INTERSECTED,
+    intersectsTriangle: (tri) => {
+      const d0 = (tri.a.x - lp.x) * ln2.x + (tri.a.y - lp.y) * ln2.y + (tri.a.z - lp.z) * ln2.z;
+      const d1 = (tri.b.x - lp.x) * ln2.x + (tri.b.y - lp.y) * ln2.y + (tri.b.z - lp.z) * ln2.z;
+      const d2 = (tri.c.x - lp.x) * ln2.x + (tri.c.y - lp.y) * ln2.y + (tri.c.z - lp.z) * ln2.z;
+      if (d0 > eps && d1 > eps && d2 > eps || d0 < -eps && d1 < -eps && d2 < -eps) return;
+      const pts = [];
+      pushEdge(pts, tri.a, tri.b, d0, d1);
+      pushEdge(pts, tri.b, tri.c, d1, d2);
+      pushEdge(pts, tri.c, tri.a, d2, d0);
+      if (pts.length < 6) return;
+      w0.set(pts[0], pts[1], pts[2]).applyMatrix4(M);
+      w1.set(pts[3], pts[4], pts[5]).applyMatrix4(M);
+      segs.push(w0.x, w0.y, w0.z, w1.x, w1.y, w1.z);
+    }
+  });
+  return new Float32Array(segs);
+}
+function sectionContours(segs, tol) {
+  const n = segs ? segs.length / 6 : 0;
+  if (!n) return [];
+  const t = Math.max(1e-6, tol || 1e-4);
+  const parent = new Int32Array(n);
+  for (let i3 = 0; i3 < n; i3++) parent[i3] = i3;
+  const find = (x3) => {
+    while (parent[x3] !== x3) {
+      parent[x3] = parent[parent[x3]];
+      x3 = parent[x3];
+    }
+    return x3;
+  };
+  const union = (a, b) => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+  const grid2 = /* @__PURE__ */ new Map();
+  const cellCount = /* @__PURE__ */ new Map();
+  const keyOf = (x3, y, z) => `${Math.round(x3 / t)},${Math.round(y / t)},${Math.round(z / t)}`;
+  for (let i3 = 0; i3 < n; i3++) {
+    const o = i3 * 6;
+    for (let k = 0; k < 2; k++) {
+      const kk = keyOf(segs[o + k * 3], segs[o + k * 3 + 1], segs[o + k * 3 + 2]);
+      const prev2 = grid2.get(kk);
+      if (prev2 !== void 0) union(i3, prev2);
+      else grid2.set(kk, i3);
+      cellCount.set(kk, (cellCount.get(kk) || 0) + 1);
+    }
+  }
+  const groups = /* @__PURE__ */ new Map();
+  for (let i3 = 0; i3 < n; i3++) {
+    const r = find(i3);
+    let g = groups.get(r);
+    if (!g) {
+      g = { pts: [], segs: 0, cells: /* @__PURE__ */ new Map() };
+      groups.set(r, g);
+    }
+    g.segs++;
+    const o = i3 * 6;
+    g.pts.push([segs[o], segs[o + 1], segs[o + 2]], [segs[o + 3], segs[o + 4], segs[o + 5]]);
+    for (let k = 0; k < 2; k++) {
+      const kk = keyOf(segs[o + k * 3], segs[o + k * 3 + 1], segs[o + k * 3 + 2]);
+      g.cells.set(kk, (g.cells.get(kk) || 0) + 1);
+    }
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    const c = new Vector3();
+    for (const p of g.pts) c.x += p[0], c.y += p[1], c.z += p[2];
+    c.multiplyScalar(1 / g.pts.length);
+    let maxR = 0;
+    for (const p of g.pts) maxR = Math.max(maxR, Math.hypot(p[0] - c.x, p[1] - c.y, p[2] - c.z));
+    let open = 0;
+    for (const k of g.cells.values()) if (k !== 2) open++;
+    let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+    for (const p of g.pts) {
+      const dx = p[0] - c.x, dy = p[1] - c.y, dz = p[2] - c.z;
+      xx += dx * dx;
+      xy += dx * dy;
+      xz += dx * dz;
+      yy += dy * dy;
+      yz += dy * dz;
+      zz += dz * dz;
+    }
+    const k2 = 1 / g.pts.length;
+    const eig = jacobiEigen3([[xx * k2, xy * k2, xz * k2], [xy * k2, yy * k2, yz * k2], [xz * k2, yz * k2, zz * k2]]);
+    const ord = [0, 1, 2].sort((i3, j) => eig.values[j] - eig.values[i3]);
+    const v1 = Math.max(0, eig.values[ord[0]]), v2 = Math.max(0, eig.values[ord[1]]);
+    const e1 = eig.vectors[ord[0]].clone().normalize();
+    const e2 = eig.vectors[ord[1]].clone().normalize();
+    const ang = [];
+    for (const p of g.pts) {
+      const dx = p[0] - c.x, dy = p[1] - c.y, dz = p[2] - c.z;
+      ang.push(Math.atan2(dx * e2.x + dy * e2.y + dz * e2.z, dx * e1.x + dy * e1.y + dz * e1.z));
+    }
+    const cover = angularCoverage(ang, 8);
+    out.push({
+      center: c,
+      maxR,
+      segs: g.segs,
+      closed: g.segs >= 4 && cover >= 330,
+      cover: +cover.toFixed(1),
+      pts: g.pts,
+      majorDir: e1,
+      aspect: v2 > 1e-9 ? Math.sqrt(v1 / v2) : Infinity
+    });
+  }
+  out.sort((a, b) => b.maxR - a.maxR);
+  return out;
+}
+function pickSection(mesh, point, normal, half, seed, cap, log2) {
+  let h = Math.max(2, half);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const segs = planeSegments(mesh, point, normal, h);
+    if (!segs.length) {
+      if (log2) log2({ half: +h.toFixed(1), contours: 0 });
+      return null;
+    }
+    const groups = sectionContours(segs, h * 1e-4);
+    if (!groups.length) {
+      if (log2) log2({ half: +h.toFixed(1), contours: 0 });
+      return null;
+    }
+    let best = null;
+    for (const g of groups) {
+      const d = g.center.distanceTo(seed);
+      const cover = d <= g.maxR * 1.08;
+      const score = (cover ? 0 : 1e6) + d * 1e3 + g.maxR;
+      if (!best || score < best.score) best = { g, d, cover, score };
+    }
+    let maxD = 0;
+    for (const p of best.g.pts) {
+      maxD = Math.max(maxD, Math.hypot(p[0] - point.x, p[1] - point.y, p[2] - point.z));
+    }
+    if (log2) log2({ half: +h.toFixed(1), contours: groups.length, pickR: +best.g.maxR.toFixed(2), pickD: +best.d.toFixed(2), closed: best.g.closed, aspect: +best.g.aspect.toFixed(2) });
+    const clipped = maxD > h * 0.9 || !best.g.closed;
+    if (clipped && h < cap * 0.98) {
+      h = Math.min(cap, h * 1.8);
+      continue;
+    }
+    return { g: best.g, d: best.d, cover: best.cover, contours: groups.length, half: h };
+  }
+  return null;
+}
+function refineCutterFromSection(mesh, cutter, opts = {}) {
+  const { grow = 1.06, pad = 0.4, minR = 1.2, anchor = null, startHalf = 0, snapAxis = true, search = false, ringRadius = 0, avgNormal = null } = opts;
+  const n0 = cutter.normal.clone().normalize();
+  const geo = mesh.geometry;
+  if (geo && geo.computeBoundingBox) geo.computeBoundingBox();
+  const bb = geo && geo.boundingBox;
+  const diag = bb ? bb.getSize(new Vector3()).length() : 0;
+  const cap = diag > 0 ? diag * 0.5 : Math.max(60, cutter.radius * 8);
+  const half0 = startHalf || Math.max(8, Math.min(cap, Math.max(1, cutter.radius) * 4));
+  const seed = anchor && anchor.isVector3 ? anchor.clone() : cutter.point.clone();
+  const tried = [];
+  const base = pickSection(mesh, cutter.point, n0, half0, seed, cap, (o) => tried.push(o));
+  if (!base) return null;
+  let best = base, bestN = n0.clone(), aspect2 = base.g.aspect;
+  if (snapAxis && base.g.closed && isFinite(base.g.aspect)) {
+    for (let it = 0; it < 3 && aspect2 > 1.02 && best.g.closed; it++) {
+      const phi = Math.min(MathUtils.degToRad(30), Math.acos(Math.min(1, 1 / aspect2)) * 0.9);
+      if (!isFinite(phi) || phi < MathUtils.degToRad(1.5)) break;
+      const dir = best.g.majorDir.clone();
+      let improved = false;
+      for (const sgn of [1, -1]) {
+        const nn = bestN.clone().multiplyScalar(Math.cos(phi)).addScaledVector(dir, sgn * Math.sin(phi)).normalize();
+        const cand = pickSection(mesh, best.g.center.clone(), nn, best.half, seed, cap, null);
+        if (cand && cand.g.aspect < aspect2 - 0.01) {
+          aspect2 = cand.g.aspect;
+          best = cand;
+          bestN = nn;
+          improved = true;
+        }
+      }
+      if (!improved) break;
+    }
+    tried.push({ snap: true, aspect: +aspect2.toFixed(2) });
+  }
+  if (search && (!best.g.closed || aspect2 > 1.15)) {
+    const R = Math.max(1, ringRadius || cutter.radius);
+    const scoreOf = (s, offK, tiltDeg) => (s.g.closed ? 0 : 1e3) + Math.max(0, s.g.aspect - 1) * 300 + Math.abs(offK) * 60 + Math.abs(tiltDeg) * 2.5 + Math.max(0, s.g.maxR / R - 2.2) * 400;
+    let bestScore = scoreOf(best, 0, 0);
+    const rockAxis = avgNormal && Math.abs(avgNormal.dot(bestN)) < 0.95 ? avgNormal.clone().normalize() : perpOf(bestN);
+    const cands = [[0, -10], [0, 10], [0.5, 0], [-0.5, 0], [1.2, 0], [-1.2, 0]];
+    for (const [offK, tiltDeg] of cands) {
+      const nn = tiltDeg === 0 ? bestN.clone() : bestN.clone().applyAxisAngle(rockAxis, MathUtils.degToRad(tiltDeg)).normalize();
+      const pt = offK === 0 ? best.g.center.clone() : best.g.center.clone().addScaledVector(bestN, offK * R);
+      const s = pickSection(mesh, pt, nn, best.half, seed, cap, null);
+      if (!s) continue;
+      const sc = scoreOf(s, offK, tiltDeg);
+      if (sc < bestScore - 1) {
+        bestScore = sc;
+        best = s;
+        bestN = nn;
+        aspect2 = s.g.aspect;
+      }
+    }
+    tried.push({ search: true, score: +bestScore.toFixed(1) });
+  }
+  const g = best.g;
+  if (!g.closed && best.d > Math.max(g.maxR * 1.6, 3)) return null;
+  const normal = bestN.clone();
+  if (normal.dot(n0) < 0) normal.negate();
+  return {
+    point: g.center.clone(),
+    normal,
+    radius: Math.max(minR, g.maxR * grow + pad),
+    sectionR: g.maxR,
+    offset: best.d,
+    contours: best.contours,
+    closed: g.closed,
+    aspect: +Number(aspect2).toFixed(3),
+    half: best.half,
+    tried
+  };
 }
 function shapeAxes(pts) {
   if (!pts || pts.length < 3) return null;
@@ -56591,6 +58641,332 @@ function fitCutterToPoints(pts, normal, anchor, opts = {}) {
     radius: Math.max(minR, r * grow + pad)
   };
 }
+function signToward(v, camDir) {
+  const u = v.clone().normalize();
+  return camDir && u.dot(camDir) > 0 ? u.negate() : u;
+}
+function fitRingPlane(points, normals) {
+  const n = points ? points.length : 0;
+  const out = {
+    n,
+    centroid: new Vector3(),
+    basis: null,
+    normal: null,
+    method: null,
+    // 'points' | 'normals' | 'line' | null
+    confidence: "low",
+    // 'high' | 'medium' | 'low'
+    planarity: Infinity,
+    spread: Infinity,
+    planeOk: false,
+    axisOk: false,
+    axisNormal: null,
+    normalsFlat: false,
+    angleDeg: null,
+    strokeDir: null,
+    avgNormal: null
+  };
+  if (n < 3) return out;
+  const c = new Vector3();
+  for (const p of points) c.add(p);
+  c.multiplyScalar(1 / n);
+  out.centroid = c;
+  let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+  for (const p of points) {
+    const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
+    xx += dx * dx;
+    xy += dx * dy;
+    xz += dx * dz;
+    yy += dy * dy;
+    yz += dy * dz;
+    zz += dz * dz;
+  }
+  const k = 1 / n;
+  const eig = jacobiEigen3([
+    [xx * k, xy * k, xz * k],
+    [xy * k, yy * k, yz * k],
+    [xz * k, yz * k, zz * k]
+  ]);
+  const order = [0, 1, 2].sort((i3, j) => eig.values[j] - eig.values[i3]);
+  const vals = order.map((i3) => Math.max(0, eig.values[i3]));
+  const axes = order.map((i3) => eig.vectors[i3].clone().normalize());
+  const s1 = Math.sqrt(vals[0]), s2 = Math.sqrt(vals[1]), s3 = Math.sqrt(vals[2]);
+  out.strokeDir = axes[0].clone();
+  out.planarity = s1 > 1e-9 ? s3 / s1 : 0;
+  out.spread = s2 > 1e-9 ? s1 / s2 : Infinity;
+  const planeN = axes[2].clone();
+  out.planeOk = n >= 12 && out.spread <= 3.5 && out.planarity <= 0.35;
+  if (normals && normals.length === n) {
+    let mxx = 0, mxy = 0, mxz = 0, myy = 0, myz = 0, mzz = 0;
+    const avg = new Vector3();
+    for (const nn of normals) {
+      mxx += nn.x * nn.x;
+      mxy += nn.x * nn.y;
+      mxz += nn.x * nn.z;
+      myy += nn.y * nn.y;
+      myz += nn.y * nn.z;
+      mzz += nn.z * nn.z;
+      avg.add(nn);
+    }
+    avg.multiplyScalar(1 / n);
+    out.avgNormal = avg.lengthSq() > 1e-12 ? avg.clone().normalize() : null;
+    const e2 = jacobiEigen3([
+      [mxx * k, mxy * k, mxz * k],
+      [mxy * k, myy * k, myz * k],
+      [mxz * k, myz * k, mzz * k]
+    ]);
+    const o2 = [0, 1, 2].sort((i3, j) => e2.values[j] - e2.values[i3]);
+    const mu = o2.map((i3) => Math.max(0, e2.values[i3]));
+    out.axisNormal = e2.vectors[o2[2]].clone().normalize();
+    out.normalsFlat = mu[1] < 0.02;
+    out.axisOk = mu[2] < 0.15 && !out.normalsFlat;
+  }
+  let normal = null;
+  if (out.planeOk && out.axisOk) {
+    const dot = Math.min(1, Math.abs(planeN.dot(out.axisNormal)));
+    out.angleDeg = MathUtils.radToDeg(Math.acos(dot));
+    if (out.angleDeg < 25) {
+      out.method = "points";
+      out.confidence = "high";
+      normal = planeN;
+    } else if (out.angleDeg < 60) {
+      out.method = "points";
+      out.confidence = "medium";
+      normal = planeN;
+    } else {
+      out.method = "normals";
+      out.confidence = "low";
+      normal = out.axisNormal;
+    }
+  } else if (out.planeOk) {
+    out.method = "points";
+    out.confidence = n >= 24 ? "high" : "medium";
+    normal = planeN;
+  } else if (out.axisOk) {
+    out.method = "normals";
+    out.confidence = "medium";
+    normal = out.axisNormal;
+  } else if (out.avgNormal) {
+    const nn = new Vector3().crossVectors(out.strokeDir, out.avgNormal);
+    if (nn.lengthSq() > 1e-10) {
+      out.method = "line";
+      out.confidence = "low";
+      normal = nn.normalize();
+    }
+  }
+  if (!normal) return out;
+  out.normal = normal;
+  const u = perpOf(normal);
+  const v = new Vector3().crossVectors(normal, u).normalize();
+  out.basis = [u, v];
+  return out;
+}
+function fitCircle2D(xy) {
+  const out = { cx: 0, cy: 0, r: 0, rms: 0, degenerate: false };
+  const n = xy ? xy.length : 0;
+  if (n < 3) {
+    out.degenerate = true;
+    return out;
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x3, y] of xy) {
+    if (x3 < minX) minX = x3;
+    if (x3 > maxX) maxX = x3;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const mx = (minX + maxX) / 2, my = (minY + maxY) / 2;
+  const scale = Math.max(maxX - minX, maxY - minY, 1e-9);
+  let sxx = 0, syy = 0, sxy = 0, sx = 0, sy = 0, sxz = 0, syz = 0, sz = 0;
+  for (const [x3, y] of xy) {
+    const px = (x3 - mx) / scale, py = (y - my) / scale;
+    const z = px * px + py * py;
+    sxx += px * px;
+    syy += py * py;
+    sxy += px * py;
+    sx += px;
+    sy += py;
+    sxz += px * z;
+    syz += py * z;
+    sz += z;
+  }
+  const A = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]];
+  const b = [-sxz, -syz, -sz];
+  const det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
+  let cx = 0, cy = 0, r = 0, ok = false;
+  if (Math.abs(det) > 1e-12) {
+    const solve = (col) => {
+      const M = A.map((row, i3) => row.map((v, j) => j === col ? b[i3] : v));
+      return M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+    };
+    const D = solve(0) / det, E = solve(1) / det, F = solve(2) / det;
+    cx = -D / 2;
+    cy = -E / 2;
+    const r2 = cx * cx + cy * cy - F;
+    if (r2 > 0) {
+      r = Math.sqrt(r2);
+      ok = r <= 4;
+    }
+  }
+  if (ok) {
+    out.cx = mx + cx * scale;
+    out.cy = my + cy * scale;
+    out.r = r * scale;
+  } else {
+    out.degenerate = true;
+    out.cx = mx;
+    out.cy = my;
+    let far = 0;
+    for (const [x3, y] of xy) far = Math.max(far, Math.hypot(x3 - mx, y - my));
+    out.r = far;
+  }
+  let sum = 0;
+  for (const [x3, y] of xy) {
+    const d = Math.hypot(x3 - out.cx, y - out.cy) - out.r;
+    sum += d * d;
+  }
+  out.rms = Math.sqrt(sum / n);
+  return out;
+}
+function angularCoverage(angles, mergeDeg = 15) {
+  if (!angles || !angles.length) return 0;
+  const a = angles.slice().sort((x3, y) => x3 - y);
+  const merge = MathUtils.degToRad(mergeDeg);
+  let open = 0;
+  for (let i3 = 0; i3 < a.length; i3++) {
+    const next = i3 + 1 < a.length ? a[i3 + 1] : a[0] + Math.PI * 2;
+    const gap = next - a[i3];
+    if (gap >= merge) open += gap;
+  }
+  const cov = Math.PI * 2 - open;
+  return MathUtils.radToDeg(Math.max(0, Math.min(Math.PI * 2, cov)));
+}
+function cutterFromRing(points, normals, opts = {}) {
+  const { camDir = null, grow = 1.12, pad = 0.6, minR = 2, first = null, last = null } = opts;
+  const out = {
+    ok: false,
+    reason: null,
+    point: null,
+    normal: null,
+    radius: 0,
+    ringRadius: 0,
+    coverage: 0,
+    roundness: 0,
+    method: null,
+    confidence: "low",
+    closed: false,
+    warnings: [],
+    n: points ? points.length : 0,
+    centroid: null,
+    plane: null
+  };
+  const plane = fitRingPlane(points, normals);
+  out.plane = plane;
+  out.centroid = plane.centroid.clone();
+  if (points.length < 8) {
+    out.reason = "too-few-points";
+    return out;
+  }
+  if (!plane.normal) {
+    out.reason = "no-direction";
+    return out;
+  }
+  const [u, v] = plane.basis;
+  const c = plane.centroid;
+  const xy = [];
+  const angles = [];
+  for (const p of points) {
+    const d = p.clone().sub(c);
+    xy.push([d.dot(u), d.dot(v)]);
+  }
+  const circ = fitCircle2D(xy);
+  for (const [x3, y] of xy) angles.push(Math.atan2(y - circ.cy, x3 - circ.cx));
+  out.coverage = angularCoverage(angles);
+  out.ringRadius = circ.r;
+  out.roundness = circ.r > 1e-9 ? circ.rms / circ.r : 0;
+  if (circ.degenerate) out.warnings.push("circle-degenerate");
+  if (out.roundness > 0.35) out.warnings.push("not-round");
+  out.point = c.clone().addScaledVector(u, circ.cx).addScaledVector(v, circ.cy);
+  out.normal = signToward(plane.normal, camDir);
+  out.radius = Math.max(minR, circ.r * grow + pad);
+  out.method = plane.method;
+  out.confidence = plane.confidence;
+  out.warnings.push("method-" + plane.method);
+  if (first && last) {
+    const th = Math.max(0.15 * circ.r, 1.5);
+    out.closed = first.distanceTo(last) <= th;
+  }
+  out.ok = true;
+  return out;
+}
+function ringCirclePoints(point, normal, radius, n = 96) {
+  const ax = normal.clone().normalize();
+  const u = perpOf(ax);
+  const v = new Vector3().crossVectors(ax, u).normalize();
+  const out = [];
+  for (let i3 = 0; i3 <= n; i3++) {
+    const a = i3 / n * Math.PI * 2;
+    out.push(point.clone().addScaledVector(u, Math.cos(a) * radius).addScaledVector(v, Math.sin(a) * radius));
+  }
+  return out;
+}
+function outlineStats(segs, point, normal) {
+  const out = { maxR: 0, length: 0, count: segs ? segs.length / 6 : 0 };
+  if (!segs || !segs.length) return out;
+  const n = normal.clone().normalize();
+  const d = new Vector3();
+  for (let i3 = 0; i3 < segs.length; i3 += 6) {
+    d.set(segs[i3] - point.x, segs[i3 + 1] - point.y, segs[i3 + 2] - point.z);
+    d.addScaledVector(n, -d.dot(n));
+    out.maxR = Math.max(out.maxR, d.length());
+    d.set(segs[i3 + 3] - point.x, segs[i3 + 4] - point.y, segs[i3 + 5] - point.z);
+    d.addScaledVector(n, -d.dot(n));
+    out.maxR = Math.max(out.maxR, d.length());
+    out.length += Math.hypot(segs[i3 + 3] - segs[i3], segs[i3 + 4] - segs[i3 + 1], segs[i3 + 5] - segs[i3 + 2]);
+  }
+  return out;
+}
+function sectionContourCount(segs, opts = {}) {
+  const { tol = 1e-4, minLen = 0 } = opts;
+  const n = segs ? segs.length / 6 : 0;
+  if (!n) return 0;
+  const parent = new Int32Array(n * 2);
+  for (let i3 = 0; i3 < parent.length; i3++) parent[i3] = i3;
+  const find = (x3) => {
+    while (parent[x3] !== x3) {
+      parent[x3] = parent[parent[x3]];
+      x3 = parent[x3];
+    }
+    return x3;
+  };
+  const union = (a, b) => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+  const grid2 = /* @__PURE__ */ new Map();
+  const keyOf = (x3, y, z) => `${Math.round(x3 / tol)},${Math.round(y / tol)},${Math.round(z / tol)}`;
+  const len = new Float64Array(n);
+  for (let i3 = 0; i3 < n; i3++) {
+    const o = i3 * 6;
+    len[i3] = Math.hypot(segs[o + 3] - segs[o], segs[o + 4] - segs[o + 1], segs[o + 5] - segs[o + 2]);
+    union(i3 * 2, i3 * 2 + 1);
+    for (let k = 0; k < 2; k++) {
+      const idx = i3 * 2 + k;
+      const key2 = keyOf(segs[o + k * 3], segs[o + k * 3 + 1], segs[o + k * 3 + 2]);
+      const prev2 = grid2.get(key2);
+      if (prev2 !== void 0) union(prev2, idx);
+      else grid2.set(key2, idx);
+    }
+  }
+  const total = /* @__PURE__ */ new Map();
+  for (let i3 = 0; i3 < n; i3++) {
+    const root = find(i3 * 2);
+    total.set(root, (total.get(root) || 0) + len[i3]);
+  }
+  let count = 0;
+  for (const L of total.values()) if (L >= minLen) count++;
+  return count;
+}
 
 // src/main.js
 var $ = (s) => document.querySelector(s);
@@ -56600,6 +58976,8 @@ var esc = (s) => String(s == null ? "" : s).replace(
 );
 var state = {
   parts: [],
+  srcName: "",
+  // 导入的文件名（导出时拼「原名+销钉版」）
   dowels: [],
   a: null,
   b: null,
@@ -56634,9 +59012,13 @@ var state = {
     kerf: 0.2,
     // 锯缝厚度
     shape: "disc",
-    // 'disc' 圆盘 | 'square' 方片
+    // 'disc' 圆 | 'square' 正方形 | 'hex' 六边形
+    flow: null,
+    // null 还没选 | 'custom' 自定义切刀 | 'ring' 画圈切刀
     mode: "local",
     // 'local' 局部切刀 | 'whole' 整件两半
+    cutterShown: false,
+    // 切刀（切盘/圆环/手柄）是否已摆出来；进切割时先不显示，避免挡视线
     orient: "auto",
     // 圈选朝向：auto / screen / vertical / horizontal / limb
     basePos: new Vector3(),
@@ -56663,11 +59045,30 @@ var state = {
   cutPreviewToken: 0,
   analyzeToken: 0
 };
+var PREF_KEY = "dowel.ui.prefs";
+var prefs = Object.assign(
+  { guideClosed: false, advOpen: false, exportScope: "all", xray: true },
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(PREF_KEY) || "{}");
+    } catch (e) {
+      return {};
+    }
+  })()
+);
+function savePrefs() {
+  try {
+    localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+  } catch (e) {
+  }
+}
+state.xrayPref = true;
 var canvas = $("#c");
 var renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+var dprCap = Math.min(window.devicePixelRatio || 1, 1.5);
+renderer.setPixelRatio(dprCap);
 renderer.toneMapping = ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1;
+renderer.toneMappingExposure = 0.95;
 renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
 renderer.localClippingEnabled = true;
 var scene = new Scene();
@@ -56679,22 +59080,25 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.rotateSpeed = 0.75;
 controls.zoomSpeed = 0.9;
-scene.add(new HemisphereLight(14674431, 1712688, 1.15));
-var key = new DirectionalLight(16777215, 1.5);
+scene.add(new HemisphereLight(16777215, 12174029, 0.95));
+var key = new DirectionalLight(16777215, 1.15);
 key.position.set(1, -1.2, 1.6);
 scene.add(key);
-var fill = new DirectionalLight(8956671, 0.55);
+var fill = new DirectionalLight(16777215, 0.35);
 fill.position.set(-1, 0.8, -0.6);
 scene.add(fill);
-var baseMat = new MeshStandardMaterial({ color: 9279912, roughness: 0.82, metalness: 0.06 });
-var matA = new MeshStandardMaterial({ color: 5020415, roughness: 0.55, metalness: 0.1, emissive: 730176 });
-var matB = new MeshStandardMaterial({ color: 16098851, roughness: 0.55, metalness: 0.1, emissive: 3810568 });
+var baseMat = new MeshStandardMaterial({ color: 10134706, roughness: 0.82, metalness: 0.06 });
+var COL_A = 15026253;
+var COL_A_EM = 3803660;
+var COL_B = 3900150;
+var COL_B_EM = 663354;
+var COL_CUT = 16098851;
 var matDowel = new MeshStandardMaterial({ color: 15909198, roughness: 0.5, metalness: 0.2 });
 var grid = null;
 var clipPlane = new Plane(new Vector3(1, 0, 0), 0);
 var ghost = new Mesh(
   new CylinderGeometry(1, 1, 1, 24),
-  new MeshBasicMaterial({ color: 4176208, transparent: true, opacity: 0.45, depthTest: false, flatShading: true })
+  new MeshBasicMaterial({ color: 15909198, transparent: true, opacity: 0.85, depthTest: false, flatShading: true })
 );
 ghost.visible = false;
 ghost.renderOrder = 1500;
@@ -56713,7 +59117,7 @@ function previewGeo(shape, style) {
 }
 var splitDisc = new Mesh(
   new CircleGeometry(1, 72),
-  new MeshBasicMaterial({ color: 5556479, transparent: true, opacity: 0.16, side: DoubleSide, depthTest: false })
+  new MeshBasicMaterial({ color: COL_CUT, transparent: true, opacity: 0.16, side: DoubleSide, depthTest: false })
 );
 splitDisc.visible = false;
 splitDisc.renderOrder = 994;
@@ -56725,7 +59129,7 @@ for (let i3 = 0; i3 < 72; i3++) {
 }
 var splitRing = new LineLoop(
   new BufferGeometry().setFromPoints(circlePts),
-  new LineBasicMaterial({ color: 16777215, transparent: true, opacity: 0.95, depthTest: false })
+  new LineBasicMaterial({ color: COL_CUT, transparent: true, opacity: 0.95, depthTest: false })
 );
 splitRing.visible = false;
 splitRing.renderOrder = 996;
@@ -56734,20 +59138,70 @@ var zoneGeo = new CylinderGeometry(1, 1, 2, 16, 1, true);
 zoneGeo.rotateX(Math.PI / 2);
 var splitZone = new LineSegments(
   new EdgesGeometry(zoneGeo),
-  new LineBasicMaterial({ color: 16753981, transparent: true, opacity: 0.55, depthTest: false })
+  new LineBasicMaterial({ color: 10134447, transparent: true, opacity: 0.7, depthTest: false })
 );
 splitZone.visible = false;
 splitZone.renderOrder = 993;
 scene.add(splitZone);
+function shapePolygon(shape) {
+  const pts = [];
+  if (shape === "square") {
+    const k = 1;
+    pts.push([k, k], [-k, k], [-k, -k], [k, -k]);
+  } else if (shape === "hex") {
+    for (let i3 = 0; i3 < 6; i3++) {
+      const a = Math.PI / 6 + i3 * Math.PI / 3;
+      pts.push([Math.cos(a), Math.sin(a)]);
+    }
+  } else {
+    for (let i3 = 0; i3 < 72; i3++) {
+      const a = i3 / 72 * Math.PI * 2;
+      pts.push([Math.cos(a), Math.sin(a)]);
+    }
+  }
+  return pts;
+}
+function shapeDiscGeometry(shape) {
+  const pts = shapePolygon(shape);
+  const pos = [0, 0, 0];
+  const idx = [];
+  for (const p of pts) pos.push(p[0], p[1], 0);
+  for (let i3 = 0; i3 < pts.length; i3++) idx.push(0, 1 + i3, 1 + (i3 + 1) % pts.length);
+  const g = new BufferGeometry();
+  g.setAttribute("position", new BufferAttribute(new Float32Array(pos), 3));
+  g.setIndex(idx);
+  return g;
+}
+function shapeZoneGeometry(shape) {
+  let g;
+  if (shape === "square") g = new BoxGeometry(2, 2, 2);
+  else if (shape === "hex") g = new CylinderGeometry(1, 1, 2, 6, 1, true);
+  else g = new CylinderGeometry(1, 1, 2, 16, 1, true);
+  g.rotateX(Math.PI / 2);
+  const e = new EdgesGeometry(g);
+  g.dispose();
+  return e;
+}
+function updateCutShapeVisuals() {
+  const shape = state.split.shape || "disc";
+  if (splitDisc.geometry) splitDisc.geometry.dispose();
+  splitDisc.geometry = shapeDiscGeometry(shape);
+  const pts = shapePolygon(shape).map((p) => new Vector3(p[0], p[1], 0));
+  if (splitRing.geometry) splitRing.geometry.dispose();
+  splitRing.geometry = new BufferGeometry().setFromPoints(pts);
+  if (splitZone.geometry) splitZone.geometry.dispose();
+  splitZone.geometry = shapeZoneGeometry(shape);
+  invalidate();
+}
 var splitOutline = new LineSegments(
   new BufferGeometry(),
-  new LineBasicMaterial({ color: 16769126, transparent: true, opacity: 1, depthTest: false })
+  new LineBasicMaterial({ color: COL_CUT, transparent: true, opacity: 1, depthTest: false })
 );
 splitOutline.visible = false;
 splitOutline.renderOrder = 998;
 scene.add(splitOutline);
 var kerfMat = new MeshBasicMaterial({
-  color: 16731469,
+  color: COL_CUT,
   transparent: true,
   opacity: 0.95,
   depthTest: false,
@@ -56758,20 +59212,27 @@ transform.setSize(1.15);
 transform.setSpace("local");
 transform.addEventListener("dragging-changed", (e) => {
   controls.enabled = !e.value;
+  invalidate();
 });
-transform.addEventListener("objectChange", () => syncSplit());
+transform.addEventListener("objectChange", () => {
+  touchCutter();
+  if (transform.mode === "scale") adoptScaleRadius();
+  syncSplit();
+  invalidate();
+});
 transform.addEventListener("mouseUp", () => rebaseSplit());
+controls.addEventListener("change", invalidate);
 scene.add(transform.getHelper());
 var cutQuad = new Mesh(
   new PlaneGeometry(1, 1),
-  new MeshBasicMaterial({ color: 5556479, transparent: true, opacity: 0.22, side: DoubleSide, depthTest: false })
+  new MeshBasicMaterial({ color: COL_CUT, transparent: true, opacity: 0.18, side: DoubleSide, depthTest: false })
 );
 cutQuad.visible = false;
 cutQuad.renderOrder = 995;
 scene.add(cutQuad);
 var cutEdge = new LineSegments(
   new EdgesGeometry(new PlaneGeometry(1, 1)),
-  new LineBasicMaterial({ color: 8379647, transparent: true, opacity: 0.9, depthTest: false })
+  new LineBasicMaterial({ color: COL_CUT, transparent: true, opacity: 0.9, depthTest: false })
 );
 cutEdge.visible = false;
 cutEdge.renderOrder = 996;
@@ -56784,18 +59245,56 @@ var markerMat = new MeshBasicMaterial({
   flatShading: true
 });
 var ringGeo = new RingGeometry(0.92, 1.12, 40);
+var needsRender = true;
+var frameCounter = 0;
+var perfSamples = 0;
+var perfTime = 0;
+var dprCooldown = 0;
+var lastFrameAt = 0;
+function invalidate() {
+  needsRender = true;
+}
+["pointerdown", "pointermove", "wheel", "keydown"].forEach((t) => window.addEventListener(t, invalidate, { passive: true }));
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (w === 0 || h === 0) return;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  invalidate();
 }
 window.addEventListener("resize", resize);
 function animate() {
   requestAnimationFrame(animate);
-  controls.update();
+  const moved = controls.update();
+  if (!moved && !needsRender) return;
+  needsRender = false;
+  const t0 = performance.now();
   renderer.render(scene, camera);
+  frameCounter++;
+  const dt = performance.now() - t0;
+  lastFrameAt = t0;
+  if (dt > 0.01) {
+    perfTime += dt;
+    perfSamples++;
+    if (perfSamples >= 45) {
+      const avg = perfTime / perfSamples;
+      perfSamples = 0;
+      perfTime = 0;
+      if (dprCooldown > 0) dprCooldown--;
+      else if (avg > 24 && dprCap > 1) {
+        dprCap = 1;
+        renderer.setPixelRatio(dprCap);
+        resize();
+        dprCooldown = 6;
+      } else if (avg < 12 && dprCap < Math.min(window.devicePixelRatio || 1, 1.5)) {
+        dprCap = Math.min(dprCap + 0.25, Math.min(window.devicePixelRatio || 1, 1.5));
+        renderer.setPixelRatio(dprCap);
+        resize();
+        dprCooldown = 6;
+      }
+    }
+  }
 }
 animate();
 var toastTimer = null;
@@ -56806,9 +59305,19 @@ function toast(msg, type = "") {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add("hidden"), type === "err" ? 6e3 : 3200);
 }
-function setLoading(on, text = "\u5904\u7406\u4E2D\u2026") {
+function setLoading(on, text = "\u5904\u7406\u4E2D\u2026", progress = null) {
   $("#loading").classList.toggle("hidden", !on);
   $("#loadingText").textContent = text;
+  const bar = $("#loadBar");
+  if (bar) {
+    if (progress == null) {
+      bar.classList.add("indeterminate");
+      bar.style.width = "";
+    } else {
+      bar.classList.remove("indeterminate");
+      bar.style.width = Math.round(Math.max(0, Math.min(1, progress)) * 100) + "%";
+    }
+  }
 }
 function fmtTris(n) {
   return n >= 1e4 ? (n / 1e4).toFixed(1) + " \u4E07" : n.toLocaleString();
@@ -56892,17 +59401,29 @@ function clearModel() {
   const mc = $("#manualCount");
   if (mc) mc.textContent = "0";
   const ii = $("#interfaceInfo");
-  if (ii) ii.textContent = "\u5728 3D \u89C6\u56FE\u91CC\u70B9\u4E00\u4E2A\u96F6\u4EF6\uFF0C\u518D Shift \u70B9\u4E0E\u5B83\u76F8\u8FDE\u7684\u90A3\u4E2A\u3002";
+  if (ii) {
+    ii.className = "fit-note";
+    ii.textContent = "\u5728 3D \u89C6\u56FE\u91CC\u70B9\u4E00\u4E2A\u96F6\u4EF6\uFF0C\u518D Shift \u70B9\u4E0E\u5B83\u76F8\u8FDE\u7684\u90A3\u4E2A\u3002";
+  }
   const bs = $("#btnSection");
   if (bs) bs.classList.remove("on");
   const be = $("#btnExplode");
-  if (be) {
-    be.textContent = "\u5206\u79BB\u67E5\u770B";
-    be.classList.remove("on");
-  }
+  if (be) be.classList.remove("on");
   const bx = $("#btnXray");
   if (bx) bx.classList.remove("on");
+  const bi = $("#btnIsolate");
+  if (bi) bi.classList.remove("on");
+  setFoot("step1");
+  renderSlots();
+  $("#welcomeCard")?.classList.remove("hidden");
+  $("#tipsCard")?.classList.remove("hidden");
+  $("#dropCard")?.classList.remove("hidden");
+  $("#modelSummary")?.classList.add("hidden");
+  const et3 = $("#btnExportTop");
+  if (et3) et3.disabled = true;
+  closeDrawer();
   updateHistoryUI();
+  invalidate();
   if (grid) {
     scene.remove(grid);
     grid.geometry.dispose();
@@ -56913,10 +59434,11 @@ function clearModel() {
 async function loadFiles(files) {
   if (!files || !files.length || state.busy) return;
   state.busy = true;
-  setLoading(true, "\u8BFB\u53D6\u6A21\u578B\u2026");
+  setLoading(true, "\u8BFB\u53D6\u6A21\u578B\u2026", 0);
   try {
-    const parts = await parseFiles(files, (msg) => {
+    const parts = await parseFiles(files, (msg, p) => {
       $("#loadingText").textContent = msg;
+      setLoading(true, msg, typeof p === "number" ? p : null);
     });
     if (!parts.length) throw new Error("\u6CA1\u6709\u8BFB\u5230\u53EF\u7528\u7684\u7F51\u683C");
     clearModel();
@@ -56924,14 +59446,20 @@ async function loadFiles(files) {
     for (const p of parts) addPart(p);
     frameModel();
     const scaleNote = parts.scaleFactor && parts.scaleFactor !== 1 ? ` \xB7 \u5355\u4F4D\xD7${parts.scaleFactor}` : "";
-    $("#fileInfo").textContent = `${parts.length} \u4E2A\u96F6\u4EF6 \xB7 ${fmtTris(totalTris())}\u9762${scaleNote}`;
+    const fname = files.length > 1 ? `${files[0].name} \u7B49 ${files.length} \u4E2A\u6587\u4EF6` : files[0].name;
+    state.srcName = files[0].name;
+    $("#fileInfo").textContent = `${fname} \xB7 ${parts.length} \u4EF6 \xB7 ${fmtTris(totalTris())}\u9762${scaleNote}`;
     $("#partCount").textContent = String(parts.length);
     renderParts();
     updateStats();
+    updateModelSummary(files, parts, scaleNote);
     $("#viewTools").classList.remove("hidden");
+    $("#welcomeCard")?.classList.add("hidden");
+    $("#tipsCard")?.classList.add("hidden");
     setXray(state.xrayPref);
     unlockStep(2);
     setStep(2);
+    invalidate();
     toast(`\u5DF2\u52A0\u8F7D ${parts.length} \u4E2A\u96F6\u4EF6 \xB7 \u73B0\u5728\u70B9\u4E24\u4E2A\u76F8\u8FDE\u7684\u96F6\u4EF6`, "ok");
   } catch (e) {
     console.error(e);
@@ -56941,8 +59469,29 @@ async function loadFiles(files) {
     setLoading(false);
   }
 }
+function updateModelSummary(files, parts, scaleNote = "") {
+  const box = new Box3();
+  for (const p of parts) {
+    if (!p.geometry.boundingBox) p.geometry.computeBoundingBox();
+    box.union(p.geometry.boundingBox);
+  }
+  const size = box.isEmpty() ? new Vector3() : box.getSize(new Vector3());
+  const set = (id, v) => {
+    const el = $("#" + id);
+    if (el) el.textContent = v;
+  };
+  set("modelName", files.length > 1 ? `${files[0].name} \u7B49 ${files.length} \u4E2A` : files[0].name);
+  set("modelParts", `${parts.length} \u4E2A`);
+  set("modelTris", `${fmtTris(totalTris())} \u9762${scaleNote}`);
+  set("modelBox", `${size.x.toFixed(1)} \xD7 ${size.y.toFixed(1)} \xD7 ${size.z.toFixed(1)} mm`);
+  $("#dropCard")?.classList.add("hidden");
+  $("#modelSummary")?.classList.remove("hidden");
+}
 function totalTris() {
-  return state.parts.reduce((s, p) => s + (p.geometry.index ? p.geometry.index.count / 3 : 0), 0);
+  return state.parts.reduce((s, p) => {
+    const g = p.geometry;
+    return s + (g.index ? g.index.count : g.attributes.position.count) / 3;
+  }, 0);
 }
 function addPart({ name, geometry }) {
   const mat = baseMat.clone();
@@ -56974,60 +59523,124 @@ function frameModel() {
   controls.update();
   if (grid) scene.remove(grid);
   const s = Math.max(radius * 3, 20);
-  grid = new GridHelper(s, 20, 2766406, 1778737);
+  grid = new GridHelper(s, 20, 14015201, 14936044);
   grid.rotation.x = Math.PI / 2;
   grid.material.transparent = true;
-  grid.material.opacity = 0.45;
+  grid.material.opacity = 0.6;
   grid.position.set(center.x, center.y, box.min.z - radius * 0.02);
   scene.add(grid);
+  invalidate();
+}
+var PART_ROW_H = 32;
+var partListWired = false;
+function partRowHTML(p, i3) {
+  const tag = p === state.a ? "A" : p === state.b ? "B" : String(i3 + 1);
+  const tris = p.geometry.index ? p.geometry.index.count / 3 : 0;
+  const cls = "part-row" + (p === state.a ? " a" : p === state.b ? " b" : "");
+  return `<div class="${cls}" data-index="${i3}">
+    <span class="part-tag">${tag}</span>
+    <span class="part-name" title="${esc(p.name)}">${esc(p.name)}</span>
+    <span class="part-tris">${fmtTris(tris)}</span>
+  </div>`;
+}
+function wirePartList() {
+  if (partListWired) return;
+  partListWired = true;
+  const list = $("#partList");
+  if (!list) return;
+  list.addEventListener("click", (ev) => {
+    const row = ev.target.closest(".part-row");
+    if (!row) return;
+    if (state.step !== 2) {
+      toast("\u5148\u56DE\u5230\u7B2C 2 \u6B65\u518D\u6362\u5173\u8282", "err");
+      return;
+    }
+    const p = state.parts[+row.dataset.index];
+    if (!p) return;
+    if (ev.shiftKey) selectB(p);
+    else selectA(p);
+  });
+  list.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  list.addEventListener("scroll", () => {
+    if (state.parts.length > 60) renderVirtualRows();
+  }, { passive: true });
 }
 function renderParts() {
   const list = $("#partList");
+  if (!list) return;
+  wirePartList();
+  list.classList.toggle("short", state.parts.length <= 12);
   if (!state.parts.length) {
+    list.classList.remove("virtual");
     list.innerHTML = '<div class="empty">\u8FD8\u6CA1\u6709\u96F6\u4EF6</div>';
+    renderSlots();
     return;
   }
-  list.innerHTML = "";
-  for (const p of state.parts) {
-    const row = document.createElement("div");
-    row.className = "part-row";
-    if (p === state.a) row.classList.add("a");
-    if (p === state.b) row.classList.add("b");
-    const tag = p === state.a ? "A" : p === state.b ? "B" : "";
-    const tris = p.geometry.index ? p.geometry.index.count / 3 : 0;
-    row.innerHTML = `<span class="part-tag">${tag}</span>
-      <span class="part-name" title="${esc(p.name)}">${esc(p.name)}</span>
-      <span class="part-tris">${fmtTris(tris)}</span>`;
-    row.addEventListener("click", (ev) => {
-      if (state.step !== 2) {
-        toast("\u5148\u56DE\u5230\u7B2C 2 \u6B65\u518D\u6362\u5173\u8282", "err");
-        return;
-      }
-      if (ev.shiftKey) selectB(p);
-      else selectA(p);
-    });
-    row.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-    });
-    list.appendChild(row);
+  if (state.parts.length > 60) {
+    list.classList.add("virtual");
+    list.innerHTML = '<div class="part-vinner"></div>';
+    renderVirtualRows();
+  } else {
+    list.classList.remove("virtual");
+    list.innerHTML = state.parts.map((p, i3) => partRowHTML(p, i3)).join("");
   }
+  renderSlots();
+}
+function renderVirtualRows() {
+  const list = $("#partList");
+  const inner = list && list.querySelector(".part-vinner");
+  if (!inner) return;
+  const n = state.parts.length;
+  inner.style.height = n * PART_ROW_H + "px";
+  const viewH = list.clientHeight || 300;
+  const start = Math.max(0, Math.floor(list.scrollTop / PART_ROW_H) - 8);
+  const end = Math.min(n, Math.ceil((list.scrollTop + viewH) / PART_ROW_H) + 8);
+  let html = "";
+  for (let i3 = start; i3 < end; i3++) {
+    html += partRowHTML(state.parts[i3], i3).replace('class="part-row', `style="position:absolute;left:0;right:0;top:${i3 * PART_ROW_H}px" class="part-row`);
+  }
+  inner.innerHTML = html;
+}
+function renderSlots() {
+  const fill2 = (slotId, btnId, part, label, meta) => {
+    const slot = $("#" + slotId);
+    if (!slot) return;
+    const nameEl = slot.querySelector(".slot-name");
+    const metaEl = slot.querySelector(".slot-meta");
+    const btn = $("#" + btnId);
+    const filled = !!part;
+    slot.classList.toggle("filled", filled);
+    slot.classList.toggle("a-filled", filled && slotId === "slotA");
+    slot.classList.toggle("b-filled", filled && slotId === "slotB");
+    if (nameEl) nameEl.textContent = filled ? part.name : label;
+    if (metaEl) {
+      const tris = part && part.geometry.index ? part.geometry.index.count / 3 : 0;
+      metaEl.textContent = filled ? `${fmtTris(tris)} \u9762` : meta;
+    }
+    if (btn) btn.classList.toggle("hidden", !filled);
+  };
+  fill2("slotA", "btnClearA", state.a, "\u70B9\u51FB\u6A21\u578B\u9009\u62E9 A", "\u6316\u5B54\u4EF6 \xB7 \u5DE6\u952E\u70B9\u51FB");
+  fill2("slotB", "btnClearB", state.b, "Shift + \u70B9\u51FB\u9009\u62E9 B", "\u914D\u5408\u4EF6 \xB7 \u4E0E A \u8D34\u5408");
 }
 function updateColors() {
   for (const p of state.parts) {
     const m = p.material;
     const vc = !!p.geometry.attributes.color;
-    if (p === state.a) {
-      if (!vc) m.color.set(5020415);
-      m.emissive.set(vc ? 399142 : 730176);
-    } else if (p === state.b) {
-      if (!vc) m.color.set(16098851);
-      m.emissive.set(vc ? 1708036 : 3810568);
+    const isA = p === state.a, isB = p === state.b;
+    m.vertexColors = vc && !(isA || isB);
+    if (isA) {
+      m.color.setHex(COL_A);
+      m.emissive.setHex(COL_A_EM);
+    } else if (isB) {
+      m.color.setHex(COL_B);
+      m.emissive.setHex(COL_B_EM);
     } else {
-      if (!vc) m.color.set(9279912);
-      m.emissive.set(0);
+      m.color.setHex(vc ? 16777215 : 10134706);
+      m.emissive.setHex(0);
     }
     m.needsUpdate = true;
   }
+  invalidate();
 }
 function selectA(p) {
   if (state.busy) return;
@@ -57071,6 +59684,13 @@ function afterSelection() {
 var down = { x: 0, y: 0, t: 0 };
 canvas.addEventListener("pointerdown", (e) => {
   down = { x: e.clientX, y: e.clientY, t: performance.now() };
+  if (ring.active) {
+    if (e.button === 0 && !ring.leftRotate) {
+      e.preventDefault();
+      ringBeginStroke(e);
+    }
+    return;
+  }
   if (lasso.active && e.button === 0) {
     lasso.drawing = true;
     const r = canvas.getBoundingClientRect();
@@ -57143,7 +59763,12 @@ function placeCylinder(mesh, plan, radius, n, p, params) {
   mesh.scale.set(radius, len, radius);
 }
 canvas.addEventListener("pointermove", (e) => {
-  if (state.step !== 3 || state.placeMode !== "manual" || !state.info || state.busy || state.exploded || e.buttons) {
+  if (ring.active) {
+    if (ring.drawing) ringAddPoint(e);
+    return;
+  }
+  if (state.placeMode !== "manual") return;
+  if (state.step !== 3 || !state.info || state.busy || state.exploded || e.buttons) {
     ghost.visible = false;
     state.hoverPoint = null;
     return;
@@ -57185,6 +59810,10 @@ canvas.addEventListener("pointermove", (e) => {
   drawLassoPath();
 });
 canvas.addEventListener("pointerup", (e) => {
+  if (ring.active) {
+    if (ring.drawing) ringEndStroke();
+    return;
+  }
   if (lasso.drawing) {
     finishLasso();
     return;
@@ -57211,6 +59840,10 @@ canvas.addEventListener("pointerup", (e) => {
   else selectA(hit.object);
 });
 canvas.addEventListener("contextmenu", (e) => {
+  if (ring.active) {
+    e.preventDefault();
+    return;
+  }
   if (lasso.active || lasso.drawing) {
     e.preventDefault();
     cancelLasso();
@@ -57260,21 +59893,21 @@ function addManualPeg(p) {
   m.renderOrder = 1001;
   scene.add(m);
   state.markers.push(m);
-  for (const [sp, col] of [[plan.probe.sA, 5020415], [plan.probe.sB, 16098851]]) {
-    const ring = new Mesh(ringGeo, new MeshBasicMaterial({
+  for (const [sp, col] of [[plan.probe.sA, COL_A], [plan.probe.sB, COL_B]]) {
+    const ring2 = new Mesh(ringGeo, new MeshBasicMaterial({
       color: col,
       transparent: true,
       opacity: 0.9,
       depthTest: false,
       side: DoubleSide
     }));
-    ring.position.copy(sp).addScaledVector(n, 0.08);
-    ring.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
-    ring.scale.setScalar(plan.hr);
-    ring.renderOrder = 1002;
-    const host = col === 5020415 ? state.a : state.b;
-    (host || scene).add(ring);
-    state.rings.push(ring);
+    ring2.position.copy(sp).addScaledVector(n, 0.08);
+    ring2.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
+    ring2.scale.setScalar(plan.hr);
+    ring2.renderOrder = 1002;
+    const host = col === COL_A ? state.a : state.b;
+    (host || scene).add(ring2);
+    state.rings.push(ring2);
   }
   state.manual.push(p.clone());
   state.plans.push(plan);
@@ -57357,6 +59990,21 @@ function focusOnInterface(margin = 1.25) {
   camera.updateProjectionMatrix();
   controls.update();
 }
+function viewFromInterface() {
+  if (!state.info) return;
+  const n = state.info.normal, u = state.info.u, v = state.info.v;
+  const box = new Box3();
+  for (const o of [state.a, state.b, ...state.dowels]) if (o && o.visible) box.expandByObject(o);
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new Vector3());
+  const r = Math.max(box.getBoundingSphere(new Sphere()).radius, 4);
+  const dist = r / Math.sin(MathUtils.degToRad(camera.fov / 2)) * 1.5;
+  const dir = n.clone().multiplyScalar(-0.72).addScaledVector(u, 0.62).addScaledVector(v, 0.22).normalize();
+  controls.target.copy(c);
+  camera.position.copy(c).addScaledVector(dir, dist);
+  camera.updateProjectionMatrix();
+  controls.update();
+}
 function resetView() {
   if (state.explodedObj) {
     state.explodedObj.position.set(0, 0, 0);
@@ -57374,12 +60022,10 @@ function resetView() {
   clearGenRings();
   if (state.parts.length) setXray(state.xrayPref);
   const be = $("#btnExplode");
-  if (be) {
-    be.textContent = "\u5206\u79BB\u67E5\u770B";
-    be.classList.remove("on");
-  }
+  if (be) be.classList.remove("on");
   const bx = $("#btnXray");
   if (bx) bx.classList.remove("on");
+  invalidate();
 }
 function setPartOpacity(p, on) {
   p.material.transparent = on;
@@ -57399,8 +60045,8 @@ function setExplode(on) {
   }
   if (!on) {
     state.exploded = false;
-    $("#btnExplode").textContent = "\u5206\u79BB\u67E5\u770B";
     $("#btnExplode").classList.remove("on");
+    invalidate();
     return;
   }
   const box = new Box3();
@@ -57411,8 +60057,8 @@ function setExplode(on) {
   state.explodedObj = state.a;
   state.exploded = true;
   ghost.visible = false;
-  $("#btnExplode").textContent = "\u5408\u62E2";
   $("#btnExplode").classList.add("on");
+  invalidate();
 }
 function setXray(on) {
   if (!state.parts.length) return;
@@ -57425,13 +60071,14 @@ function setXray(on) {
       d.renderOrder = 0;
     }
     $("#btnXray").classList.remove("on");
+    invalidate();
     return;
   }
   const hasSel = !!(state.a || state.b);
   for (const p of state.parts) {
     const sel = p === state.a || p === state.b;
     p.material.transparent = true;
-    p.material.opacity = sel ? 0.5 : hasSel ? 0.14 : 0.3;
+    p.material.opacity = sel ? 0.88 : hasSel ? 0.12 : 0.9;
     p.material.depthWrite = false;
     p.material.needsUpdate = true;
   }
@@ -57442,6 +60089,7 @@ function setXray(on) {
   state.xrayParts = [...state.parts];
   state.xray = true;
   $("#btnXray").classList.add("on");
+  invalidate();
 }
 function clearGenRings() {
   for (const r of state.genRings) {
@@ -57456,21 +60104,21 @@ function addGenRings(res) {
   const n = state.info.normal;
   for (const st of res.stats) {
     const p = new Vector3().fromArray(st.pos);
-    for (const [a, col] of [[st.aA, 5020415], [st.aB, 16098851]]) {
-      const ring = new Mesh(ringGeo, new MeshBasicMaterial({
+    for (const [a, col] of [[st.aA, COL_A], [st.aB, COL_B]]) {
+      const ring2 = new Mesh(ringGeo, new MeshBasicMaterial({
         color: col,
         transparent: true,
         opacity: 0.85,
         depthTest: false,
         side: DoubleSide
       }));
-      ring.position.copy(p).addScaledVector(n, a + 0.06);
-      ring.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
-      ring.scale.setScalar(st.hr);
-      ring.renderOrder = 1002;
-      const host = col === 5020415 ? state.a : state.b;
-      (host || scene).add(ring);
-      state.genRings.push(ring);
+      ring2.position.copy(p).addScaledVector(n, a + 0.06);
+      ring2.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
+      ring2.scale.setScalar(st.hr);
+      ring2.renderOrder = 1002;
+      const host = col === COL_A ? state.a : state.b;
+      (host || scene).add(ring2);
+      state.genRings.push(ring2);
     }
   }
 }
@@ -57525,30 +60173,31 @@ function updateAutoPreview() {
     }
     if (token !== state.autoPreviewToken) return;
     clearAutoPreview();
-    ghost.material.color.set(plan.ok ? 4176208 : 16273737);
+    ghost.material.color.set(plan.ok ? 15909198 : 16273737);
+    ghost.material.opacity = 0.85;
     if (plan.ok) {
       const bEnd = params.type === "plug" ? plan.probe.aB - 0.7 : plan.bEnd;
       const display = { aEnd: plan.aEnd, bEnd, len: Math.max(0.2, bEnd - plan.aEnd) };
       placeCylinder(ghost, display, params.size / 2, n, point, params);
       ghost.visible = true;
-      const ringPos = [[plan.probe.sA, 5020415]];
-      if (params.type !== "plug") ringPos.push([plan.probe.sB, 16098851]);
+      const ringPos = [[plan.probe.sA, COL_A]];
+      if (params.type !== "plug") ringPos.push([plan.probe.sB, COL_B]);
       for (const [pos, col] of ringPos) {
         if (!pos) continue;
-        const ring = new Mesh(ringGeo, new MeshBasicMaterial({
+        const ring2 = new Mesh(ringGeo, new MeshBasicMaterial({
           color: col,
           transparent: true,
           opacity: 0.8,
           depthTest: false,
           side: DoubleSide
         }));
-        ring.material.clippingPlanes = state.section ? [clipPlane] : null;
-        ring.position.copy(pos).addScaledVector(n, 0.06);
-        ring.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
-        ring.scale.setScalar(plan.hr);
-        ring.renderOrder = 1002;
-        scene.add(ring);
-        state.autoRings.push(ring);
+        ring2.material.clippingPlanes = state.section ? [clipPlane] : null;
+        ring2.position.copy(pos).addScaledVector(n, 0.06);
+        ring2.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
+        ring2.scale.setScalar(plan.hr);
+        ring2.renderOrder = 1002;
+        scene.add(ring2);
+        state.autoRings.push(ring2);
       }
       if (el) {
         el.className = "fit-note good";
@@ -57560,7 +60209,7 @@ function updateAutoPreview() {
       ghost.visible = true;
       if (el) {
         el.className = "fit-note warn";
-        el.innerHTML = `<span class="warn">\u81EA\u52A8\u4F4D\u7F6E\u4E0D\u53EF\u7528\uFF1A${plan.reason || "\u63A5\u89E6\u9762\u592A\u5C0F"}</span><br>\u628A\u76F4\u5F84 / \u6DF1\u5EA6\u6539\u5C0F\uFF0C\u6216\u5207\u5230\u300C\u624B\u52A8\u653E\u7F6E\u300D\u81EA\u5DF1\u70B9\u4E00\u4E2A\u4F4D\u7F6E\u3002`;
+        el.innerHTML = `<span class="warn">\u81EA\u52A8\u4F4D\u7F6E\u4E0D\u53EF\u7528\uFF1A${esc(plan.reason || "\u63A5\u89E6\u9762\u592A\u5C0F")}</span><br>\u628A\u76F4\u5F84 / \u6DF1\u5EA6\u6539\u5C0F\uFF0C\u6216\u5207\u5230\u300C\u624B\u52A8\u653E\u7F6E\u300D\u81EA\u5DF1\u70B9\u4E00\u4E2A\u4F4D\u7F6E\u3002`;
       }
     }
   } catch (e) {
@@ -57636,7 +60285,7 @@ function updateCutPreview3D() {
       return;
     }
     for (const it of res.items) {
-      const color = res.mode === "carve" ? 16273737 : it.kind === "A" ? 5020415 : 16098851;
+      const color = res.mode === "carve" ? res.side === "B" ? COL_B : COL_A : it.kind === "A" ? COL_B : COL_A;
       const m = new Mesh(it.geo, new MeshBasicMaterial({
         color,
         transparent: true,
@@ -57652,12 +60301,15 @@ function updateCutPreview3D() {
     }
     if (legend) {
       if (res.mode === "carve") {
-        const other = res.side === "A" ? "B" : "A";
-        legend.innerHTML = `<i class="cdot cut"></i>\u523B <b>${res.side}</b>\uFF1A<b>${res.volume.toFixed(1)} mm\xB3</b> \u4F1A\u88AB\u524A\u6389\uFF0C${other} \u4FDD\u6301\u539F\u5F62`;
+        const isB = res.side === "B";
+        const label = isB ? "\u84DD\u8272\u51CF\u53BB\u7EA2\u8272" : "\u7EA2\u8272\u51CF\u53BB\u84DD\u8272";
+        const cutPart = isB ? "\u7EA2\u8272\u4EF6" : "\u84DD\u8272\u4EF6";
+        const keepPart = isB ? "\u84DD\u8272\u4EF6" : "\u7EA2\u8272\u4EF6";
+        legend.innerHTML = `<i class="cdot ${isB ? "b" : "a"}"></i><b class="${isB ? "b" : "a"}">${label}</b>\uFF1A${cutPart}\u88AB\u524A <b>${res.volume.toFixed(1)} mm\xB3</b>\uFF0C${keepPart} \u4FDD\u6301\u539F\u5F62`;
       } else {
         const va = res.items.filter((it) => it.kind === "A").reduce((s, it) => s + it.volume, 0);
         const vb = res.items.filter((it) => it.kind === "B").reduce((s, it) => s + it.volume, 0);
-        legend.innerHTML = `<i class="cdot a"></i>A \u5207\u6389 <b>${va.toFixed(1)} mm\xB3</b>\u3000<i class="cdot b"></i>B \u5207\u6389 <b>${vb.toFixed(1)} mm\xB3</b>\u3000\u95F4\u9699 ${(getParams().clearance || 0).toFixed(2)} mm`;
+        legend.innerHTML = `<i class="cdot b"></i><b class="b">\u7EA2\u8272\u4EF6</b>\u88AB\u524A <b>${va.toFixed(1)} mm\xB3</b>\u3000<i class="cdot a"></i><b class="a">\u84DD\u8272\u4EF6</b>\u88AB\u524A <b>${vb.toFixed(1)} mm\xB3</b>\u3000\u95F4\u9699 ${(getParams().clearance || 0).toFixed(2)} mm`;
       }
     }
   }, 40);
@@ -57689,6 +60341,63 @@ function placeCutterVisuals() {
   splitZone.quaternion.copy(splitDisc.quaternion);
   splitZone.scale.set(s.radius, s.radius, Math.max(s.radius * 0.6, 6));
 }
+function setCutterVisible(on) {
+  const s = state.split;
+  if (!s.mesh) return;
+  const v = !!on;
+  s.cutterShown = v;
+  splitDisc.visible = v;
+  splitRing.visible = v;
+  splitZone.visible = v;
+  if (!v) {
+    splitOutline.visible = false;
+    clearSplitPreview();
+    transform.detach();
+    transform.enabled = false;
+  } else {
+    transform.attach(splitDisc);
+    transform.enabled = true;
+  }
+  updateFineVisibility();
+  invalidate();
+}
+function updateFineVisibility() {
+  const s = state.split;
+  const on = !!(s.mesh && s.cutterShown && !ring.active);
+  const fine = $("#splitFine");
+  if (fine) fine.classList.toggle("hidden", !on);
+  const res = $("#splitResult");
+  if (res) res.classList.toggle("hidden", !on || !!s.quiet);
+  const act = $("#splitActions");
+  if (act) act.classList.toggle("hidden", !on);
+}
+function touchCutter() {
+  const s = state.split;
+  if (!s.quiet) return;
+  s.quiet = false;
+  updateFineVisibility();
+}
+function adoptScaleRadius() {
+  const s = state.split;
+  if (!s.mesh) return;
+  touchCutter();
+  const cur = Math.max(splitDisc.scale.x, splitDisc.scale.y);
+  if (!isFinite(cur) || cur <= 0) return;
+  const v = Math.max(2, Math.min(120, cur));
+  if (Math.abs(v - s.radius) < 1e-4) return;
+  s.radius = v;
+  s.mode = "local";
+  const rEl = $("#splitRadius");
+  if (rEl) {
+    rEl.max = String(Math.max(20, Math.ceil(s.diag)));
+    rEl.value = String(v);
+  }
+  const rv = $("#splitRadiusVal");
+  if (rv) rv.textContent = v.toFixed(1) + " mm";
+  const chk = $("#chkWholeCut");
+  if (chk) chk.checked = false;
+  document.querySelectorAll("#splitMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "local"));
+}
 function syncSplit() {
   if (!state.split.mesh) return;
   const s = state.split;
@@ -57704,14 +60413,22 @@ function syncSplit() {
   const dist = s.point.clone().sub(c).dot(n);
   const info = $("#splitInfo");
   if (info) {
-    const where = Math.abs(dist) < 0.5 ? "\u6B63\u4E2D" : dist > 0 ? `\u504F B \u4FA7 ${dist.toFixed(1)} mm` : `\u504F A \u4FA7 ${(-dist).toFixed(1)} mm`;
-    info.innerHTML = `\u4F4D\u7F6E <b>${where}</b> \xB7 \u534A\u5F84 <b>${s.radius.toFixed(1)}</b> \xB7 \u952F\u7F1D <b>${s.kerf.toFixed(2)}</b> mm` + (Math.abs(dist) > half ? ' <span class="warn">\xB7 \u5DF2\u5728\u6A21\u578B\u5916</span>' : "");
+    if (!s.cutterShown) {
+      info.innerHTML = "<b>\u5207\u5200\u8FD8\u6CA1\u6446\u51FA\u6765</b> \xB7 \u5148\u5728\u4E0B\u9762\u9009\u4E00\u79CD\u5207\u6CD5";
+    } else {
+      const where = Math.abs(dist) < 0.5 ? "\u6B63\u4E2D" : dist > 0 ? `\u504F B \u4FA7 ${dist.toFixed(1)} mm` : `\u504F A \u4FA7 ${(-dist).toFixed(1)} mm`;
+      info.innerHTML = `\u4F4D\u7F6E <b>${where}</b> \xB7 \u5BBD\u5EA6 <b>${(s.radius * 2).toFixed(1)}</b> mm \xB7 \u952F\u7F1D <b>${s.kerf.toFixed(2)}</b>` + (Math.abs(dist) > half ? ' <span class="warn">\xB7 \u5DF2\u5728\u6A21\u578B\u5916</span>' : "");
+    }
   }
-  scheduleSplitPreview();
+  if (s.cutterShown) {
+    if (!s.quiet) scheduleSplitPreview();
+  } else clearSplitPreview();
 }
 function applyCutter(point, normal, radius, opts = {}) {
   const s = state.split;
   if (!s.mesh) return;
+  touchCutter();
+  if (!s.cutterShown) setCutterVisible(true);
   if (point) splitDisc.position.copy(point);
   if (normal) {
     splitDisc.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), normal.clone().normalize());
@@ -57785,6 +60502,14 @@ function clearSplitPreview() {
 }
 function scheduleSplitPreview() {
   if (!state.split.mesh) return;
+  if (ring.active) {
+    clearSplitPreview();
+    return;
+  }
+  if (!state.split.cutterShown) {
+    clearSplitPreview();
+    return;
+  }
   if (previewTriCount() > SPLIT_AUTO_PREVIEW_LIMIT) {
     clearTimeout(state.splitPreviewTimer);
     state.splitPreviewTimer = null;
@@ -57798,6 +60523,10 @@ function scheduleSplitPreview() {
 function runSplitPreview(force = false) {
   const s = state.split;
   if (!s.mesh) return;
+  if (!s.cutterShown) {
+    clearSplitPreview();
+    return;
+  }
   const token = ++state.splitPreviewToken;
   const mesh = s.mesh;
   const cutter = cutterOf();
@@ -57879,6 +60608,72 @@ function renderSplitStatus(pv) {
   }
   st.innerHTML = html;
 }
+function setNo(sel, t) {
+  const el = $(sel);
+  if (el) el.textContent = t;
+}
+function resetSplitFlowUI() {
+  state.split.flow = null;
+  $("#splitPick")?.classList.remove("hidden");
+  $("#splitCustom")?.classList.add("hidden");
+  $("#splitRingBox")?.classList.add("hidden");
+  updateFineVisibility();
+  updateRingStatus();
+}
+function setSplitFlow(flow) {
+  const s = state.split;
+  if (!s.mesh) return;
+  s.flow = flow === "ring" ? "ring" : "custom";
+  $("#splitPick")?.classList.add("hidden");
+  $("#splitCustom")?.classList.toggle("hidden", s.flow !== "custom");
+  $("#splitRingBox")?.classList.toggle("hidden", s.flow !== "ring");
+  if (s.flow === "custom") {
+    setNo("#noGizmo", "1");
+    setNo("#noFine", "2");
+    setNo("#noOk", "3");
+    if (ring.active) endRing(false);
+    if (lasso.active || lasso.drawing) cancelLasso(true);
+    clearCutOff();
+    s.quiet = previewTriCount() <= SPLIT_AUTO_PREVIEW_LIMIT;
+    setCutterVisible(true);
+    syncSplit();
+    rebaseSplit();
+    if (s.quiet) clearSplitPreview();
+    toast("\u62D6\u7BAD\u5934\u79FB\u52A8\u3001\u62D6\u5706\u73AF\u65CB\u8F6C\u3001\u62D6\u65B9\u5757\u7F29\u653E\uFF1B\u5F62\u72B6\u5728\u300C\u5FAE\u8C03\u300D\u91CC\u6362");
+  } else {
+    setNo("#noRing", "1");
+    setNo("#noDone", "2");
+    setNo("#noFine", "3");
+    setNo("#noOk", "4");
+    s.quiet = false;
+    setCutterVisible(false);
+    clearCutOff();
+    updateRingStatus();
+    toast("\u70B9\u300C\u5F00\u59CB\u753B\u5708\u300D\uFF0C\u56F4\u7740\u8981\u5207\u7684\u5730\u65B9\u753B\u4E00\u5708");
+  }
+  invalidate();
+}
+function backToPick() {
+  const s = state.split;
+  if (!s.mesh) return;
+  if (ring.active) endRing(false);
+  if (lasso.active || lasso.drawing) cancelLasso(true);
+  setCutterVisible(false);
+  resetSplitFlowUI();
+  invalidate();
+}
+function setCutShape(shape) {
+  const s = state.split;
+  if (!s.mesh) return;
+  touchCutter();
+  s.shape = shape === "square" || shape === "hex" ? shape : "disc";
+  document.querySelectorAll("#cutShape button").forEach((b) => b.classList.toggle("on", b.dataset.shape === s.shape));
+  const sq = $("#splitSquare");
+  if (sq) sq.checked = s.shape === "square";
+  updateCutShapeVisuals();
+  if (!s.cutterShown) setCutterVisible(true);
+  syncSplit();
+}
 function enterSplit(mesh) {
   if (!mesh) {
     toast("\u5148\u70B9\u4E00\u4E2A\u96F6\u4EF6", "err");
@@ -57899,9 +60694,6 @@ function enterSplit(mesh) {
   splitDisc.position.copy(c);
   splitDisc.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
   splitDisc.scale.set(s.radius, s.radius, 1);
-  splitDisc.visible = true;
-  splitRing.visible = true;
-  splitZone.visible = true;
   s.mesh = mesh;
   s.normal.copy(n);
   s.point.copy(c);
@@ -57919,6 +60711,12 @@ function enterSplit(mesh) {
   if (sq) sq.checked = s.shape === "square";
   const oEl = $("#splitOrient");
   if (oEl) oEl.value = s.orient;
+  updateCutShapeVisuals();
+  document.querySelectorAll("#cutShape button").forEach((b) => b.classList.toggle("on", b.dataset.shape === s.shape));
+  const rEl0 = $("#splitRadius");
+  if (rEl0) rEl0.max = String(Math.max(20, Math.ceil(s.diag)));
+  const wholeChk = $("#chkWholeCut");
+  if (wholeChk) wholeChk.checked = false;
   $("#splitPanel").classList.remove("hidden");
   setIsolate(false);
   setXray(true);
@@ -57933,16 +60731,24 @@ function enterSplit(mesh) {
   controls.update();
   placeCutterVisuals();
   rebaseSplit();
+  setCutterVisible(false);
   syncSplit();
   resizeLasso();
   updateSplitUndoButton();
-  toast("\u62D6\u84DD\u8272\u7BAD\u5934 = \u6CBF\u6CD5\u7EBF\u524D\u540E\u79FB\u52A8\uFF1B\u5706\u73AF = \u65CB\u8F6C\uFF1B\u4E5F\u53EF\u4EE5\u5728\u6A21\u578B\u4E0A\u753B\u4E00\u5708\u5B9A\u5207\u9762");
+  resetSplitFlowUI();
+  setFoot("split");
+  invalidate();
+  setTimeout(() => $("#splitPanel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  toast("\u5148\u9009\u4E00\u79CD\u5207\u6CD5\uFF1A\u81EA\u5DF1\u6446\u5207\u5200\uFF0C\u6216\u8005\u5728\u6A21\u578B\u4E0A\u753B\u4E00\u5708");
 }
 function exitSplit() {
+  if (ring.active) endRing(false);
   if (lasso.active || lasso.drawing) cancelLasso(true);
   clearSplitPreview();
+  clearCutOff();
   setSplitView(false);
   state.split.mesh = null;
+  state.split.cutterShown = false;
   splitDisc.visible = false;
   splitRing.visible = false;
   splitZone.visible = false;
@@ -57951,6 +60757,9 @@ function exitSplit() {
   transform.enabled = false;
   controls.enabled = true;
   $("#splitPanel").classList.add("hidden");
+  setFoot("step" + state.step);
+  renderParts();
+  invalidate();
 }
 function updateSplitUndoButton() {
   const b = $("#btnSplitUndo");
@@ -57959,6 +60768,7 @@ function updateSplitUndoButton() {
 function fitCutterToPart(force = false) {
   const s = state.split;
   if (!s.mesh) return;
+  ringYield();
   const n = s.normal.clone().normalize();
   const refined = refineCutterBySection(s.mesh, {
     point: s.point.clone(),
@@ -57992,15 +60802,24 @@ async function withHeavyLoading(label, fn) {
 function coverWholePart() {
   const s = state.split;
   if (!s.mesh) return;
+  touchCutter();
   s.mode = "whole";
   document.querySelectorAll("#splitMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "whole"));
+  const chk = $("#chkWholeCut");
+  if (chk) chk.checked = true;
+  setCutterVisible(true);
   applyCutter(null, null, s.diag);
-  toast("\u5DF2\u8986\u76D6\u6574\u4EF6\uFF1A\u6548\u679C\u4E0E\u300C\u6574\u4EF6\u4E24\u534A\u300D\u76F8\u540C");
+  toast("\u5DF2\u8986\u76D6\u6574\u4EF6\uFF1A\u4E00\u5200\u5207\u5230\u5E95");
 }
 async function confirmSplit() {
   const mesh = state.split.mesh;
   if (!mesh || state.busy) return;
+  ringYield();
   const s = state.split;
+  if (!s.cutterShown) {
+    toast("\u5148\u753B\u4E00\u5708\uFF0C\u6216\u70B9\u300C\u624B\u52A8\u6446\u5207\u5200\u300D\u5B9A\u597D\u5207\u9762\u518D\u786E\u8BA4", "err");
+    return;
+  }
   const cutter = cutterOf();
   state.busy = true;
   setLoading(true, "\u5207\u5272\u4E2D\u2026");
@@ -58019,10 +60838,9 @@ async function confirmSplit() {
     clearCutPreview();
     updateHistoryUI();
     const res = splitLocal(mesh, cutter);
-    const mat = mesh.material.clone();
     const parentName = mesh.name;
     const mk = (geo, name) => {
-      const m = new Mesh(geo, mat.clone());
+      const m = new Mesh(geo, mesh.material.clone());
       m.name = name;
       m.userData.isPart = true;
       scene.add(m);
@@ -58047,7 +60865,7 @@ async function confirmSplit() {
       renderParts();
       updateStats();
       setStep(2);
-      await analyze();
+      await analyze({ point: cutter.point, normal: cutter.normal, radius: cutter.radius, kerf: s.kerf });
       unlockStep(3);
       updateStepButtons();
       const big = res.volA >= res.volB ? nameA : nameB;
@@ -58067,7 +60885,11 @@ async function confirmSplit() {
       updateColors();
       renderParts();
       updateStats();
-      toast(`\u5DF2\u5728 ${parentName} \u4E0A\u5F00\u4E86\u4E00\u9053 ${s.kerf.toFixed(2)} mm \u7684\u69FD\uFF08\u6CA1\u6709\u5207\u65AD\uFF09`);
+      if (res.fake) {
+        toast(`\u8FD9\u4E00\u5200\u6CA1\u628A\u6A21\u578B\u5207\u65AD\uFF1A\u5207\u5200\u8303\u56F4\uFF08\u4F5C\u7528\u534A\u5F84 ${s.radius.toFixed(0)} mm\uFF09\u53EA\u76D6\u4F4F\u4E86\u4E00\u90E8\u5206\uFF0C\u53EA\u5F00\u4E86\u4E00\u9053 ${s.kerf.toFixed(2)} mm \u7684\u69FD\u3002\u70B9\u300C\u52A0\u5927\u8303\u56F4\u300D\u6216\u628A\u5708\u753B\u5728\u66F4\u7EC6\u7684\u4F4D\u7F6E\u518D\u8BD5`, "err");
+      } else {
+        toast(`\u5DF2\u5728 ${parentName} \u4E0A\u5F00\u4E86\u4E00\u9053 ${s.kerf.toFixed(2)} mm \u7684\u69FD\uFF08\u6CA1\u6709\u5207\u65AD\uFF09`);
+      }
     }
     updateSplitUndoButton();
   } catch (e) {
@@ -58118,7 +60940,7 @@ function undoSplit() {
 }
 var lassoCanvas = $("#lasso");
 var lctx = lassoCanvas.getContext("2d");
-var lasso = { active: false, drawing: false, pts: [], fadeToken: 0 };
+var lasso = { active: false, drawing: false, pts: [], fadeToken: 0, prevShown: false };
 function resizeLasso() {
   if (!lassoCanvas) return;
   const r = canvas.getBoundingClientRect();
@@ -58127,12 +60949,30 @@ function resizeLasso() {
 }
 window.addEventListener("resize", resizeLasso);
 window.addEventListener("blur", () => {
+  if (ring.active) {
+    if (ring.drawing) ringAbortStroke();
+    return;
+  }
   if (lasso.active || lasso.drawing) cancelLasso(true);
 });
 canvas.addEventListener("pointercancel", () => {
+  if (ring.active) {
+    if (ring.drawing) ringAbortStroke();
+    return;
+  }
   if (lasso.active || lasso.drawing) cancelLasso(true);
 });
 window.addEventListener("keydown", (e) => {
+  if (ring.active) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      endRing(false);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      ringUndo();
+    }
+    return;
+  }
   if (e.key === "Escape" && (lasso.active || lasso.drawing)) {
     e.preventDefault();
     cancelLasso();
@@ -58221,10 +61061,11 @@ function startLasso() {
   }
   lasso.active = true;
   lasso.pts = [];
+  lasso.prevShown = state.split.cutterShown;
+  setCutterVisible(false);
   ++lasso.fadeToken;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
   canvas.style.cursor = "crosshair";
-  transform.enabled = false;
   controls.enabled = false;
   toast("\u5728\u6A21\u578B\u4E0A\u753B\u4E00\u5708\uFF08\u56F4\u4F4F\u8981\u5207\u7684\u4F4D\u7F6E\uFF09\uFF0C\u677E\u624B\u751F\u6210\u5207\u9762\uFF1BEsc \u6216\u53F3\u952E\u53D6\u6D88");
 }
@@ -58236,8 +61077,10 @@ function cancelLasso(silent = false) {
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
   canvas.style.cursor = "default";
   controls.enabled = true;
-  transform.enabled = !!state.split.mesh;
-  if (!silent) toast("\u5DF2\u53D6\u6D88\u5708\u9009");
+  if (!silent) {
+    setCutterVisible(!!lasso.prevShown);
+    toast("\u5DF2\u53D6\u6D88\u5708\u9009");
+  }
 }
 function surfacePointAt(sx, sy, rect, mesh) {
   const ndc = new Vector2(sx / rect.width * 2 - 1, -(sy / rect.height) * 2 + 1);
@@ -58297,7 +61140,6 @@ function finishLasso() {
   lasso.drawing = false;
   lasso.active = false;
   canvas.style.cursor = "default";
-  transform.enabled = true;
   controls.enabled = true;
   const pts = lasso.pts.slice();
   if (pts.length < 6) {
@@ -58311,6 +61153,7 @@ function finishLasso() {
   const anchor = surfacePointAt(circ.x, circ.y, rect, mesh);
   if (!anchor) {
     lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+    setCutterVisible(!!lasso.prevShown);
     toast("\u5708\u6CA1\u6709\u843D\u5728\u6A21\u578B\u4E0A\uFF0C\u628A\u5708\u5F80\u6A21\u578B\u4E0A\u632A\u4E00\u70B9\u518D\u8BD5", "err");
     return;
   }
@@ -58327,12 +61170,14 @@ function finishLasso() {
     normal = new Vector3(0, 0, 1);
   } else if (s.orient === "limb") {
     if (!ax) {
+      setCutterVisible(!!lasso.prevShown);
       toast("\u5708\u592A\u5C0F\u6216\u6CA1\u76D6\u4F4F\u6A21\u578B\uFF0C\u5224\u65AD\u4E0D\u51FA\u8D70\u5411", "err");
       return;
     }
     normal = pickSign(ax.axes[0], camDir);
   } else if (s.orient === "face") {
     if (!ax) {
+      setCutterVisible(!!lasso.prevShown);
       toast("\u5708\u592A\u5C0F\u6216\u6CA1\u76D6\u4F4F\u6A21\u578B\uFF0C\u5224\u65AD\u4E0D\u51FA\u671D\u5411", "err");
       return;
     }
@@ -58373,6 +61218,635 @@ function finishLasso() {
   const tip = mode === "screen" && s.orient === "auto" ? "\uFF08\u6CA1\u80FD\u5224\u65AD\u8D70\u5411\uFF0C\u53EF\u5728\u4E0B\u62C9\u91CC\u6539\u6210\u300C\u6A2A\u5207\u80A2\u4F53\u300D\uFF09" : "";
   toast(`\u5DF2\u6309\u5708\u9009\u5B9A\u9762\uFF1A${label} \xB7 \u4F5C\u7528\u534A\u5F84 ${cutter.radius.toFixed(1)} mm${tip}`);
 }
+var RING_MIN_STEP_PX = 5;
+var RING_MAX_POINTS = 400;
+var RING_OFFSET = 0.15;
+var ring = {
+  active: false,
+  drawing: false,
+  strokes: [],
+  // 已完成的笔：[{ pts:[{sx,sy,p,n}] }]
+  cur: null,
+  // 正在画的一笔
+  fit: null,
+  // cutterFromRing 的结果
+  closed: false,
+  coverage: 0,
+  status: "empty",
+  diag: null,
+  // 校验 / 预览结果，供状态行与测试读取
+  cutOff: null,
+  // { side, volume }
+  token: 0,
+  timer: null,
+  prevShown: false,
+  // 进画圈前切刀是否显示（取消时恢复）
+  leftRotate: false,
+  // 「左键改为转模型」
+  hideCutOff: false,
+  // 「隐藏将被切下的部分」
+  savedMouseButtons: null
+};
+var ringMatSolid = new LineMaterial({ color: COL_A, linewidth: 3, depthTest: true, transparent: true, opacity: 1 });
+var ringMatInferred = new LineMaterial({
+  color: COL_CUT,
+  linewidth: 2,
+  dashed: true,
+  dashSize: 1.4,
+  gapSize: 1.1,
+  depthTest: false,
+  transparent: true,
+  opacity: 0.6
+});
+var ringLineSolid = new LineSegments2(new LineSegmentsGeometry(), ringMatSolid);
+var ringLineInferred = new LineSegments2(new LineSegmentsGeometry(), ringMatInferred);
+ringLineSolid.frustumCulled = ringLineInferred.frustumCulled = false;
+ringLineSolid.renderOrder = 997;
+ringLineInferred.renderOrder = 999;
+ringLineSolid.visible = ringLineInferred.visible = false;
+scene.add(ringLineSolid, ringLineInferred);
+function ringDotTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.beginPath();
+  g.arc(32, 32, 26, 0, Math.PI * 2);
+  g.fill();
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+var ringDotTex = ringDotTexture();
+var ringDotStart = new Sprite(new SpriteMaterial({ map: ringDotTex, color: COL_A, depthTest: false, transparent: true }));
+var ringDotEnd = new Sprite(new SpriteMaterial({ map: ringDotTex, color: COL_CUT, depthTest: false, transparent: true }));
+ringDotStart.renderOrder = 1e3;
+ringDotEnd.renderOrder = 1e3;
+ringDotStart.visible = ringDotEnd.visible = false;
+scene.add(ringDotStart, ringDotEnd);
+var cutOffMat = new MeshBasicMaterial({
+  color: COL_CUT,
+  transparent: true,
+  opacity: 0.35,
+  depthWrite: false,
+  side: DoubleSide
+});
+var cutOffMesh = new Mesh(new BufferGeometry(), cutOffMat);
+cutOffMesh.renderOrder = 901;
+cutOffMesh.visible = false;
+scene.add(cutOffMesh);
+function clearCutOff() {
+  if (cutOffMesh.geometry) cutOffMesh.geometry.dispose();
+  cutOffMesh.geometry = new BufferGeometry();
+  cutOffMesh.visible = false;
+  ring.cutOff = null;
+}
+function setCutOff(geo, side, volSmall) {
+  if (cutOffMesh.geometry) cutOffMesh.geometry.dispose();
+  if (!geo || ring.hideCutOff) {
+    cutOffMesh.geometry = new BufferGeometry();
+    cutOffMesh.visible = false;
+    ring.cutOff = null;
+    if (geo) geo.dispose();
+    return;
+  }
+  cutOffMesh.geometry = geo;
+  cutOffMesh.visible = true;
+  ring.cutOff = { side, volume: volSmall };
+}
+function surfaceHitAt(sx, sy, rect, mesh) {
+  const ndc = new Vector2(sx / rect.width * 2 - 1, -(sy / rect.height) * 2 + 1);
+  const ray = new Raycaster();
+  ray.setFromCamera(ndc, camera);
+  const inv = new Matrix4().copy(mesh.matrixWorld).invert();
+  const local = ray.ray.clone().applyMatrix4(inv);
+  const bvh = bvhOf(mesh);
+  const hit = bvh.raycastFirst(local, DoubleSide);
+  if (!hit) return null;
+  const p = hit.point.clone().applyMatrix4(mesh.matrixWorld);
+  const n = new Vector3(0, 0, 1);
+  if (hit.face && hit.face.normal) {
+    n.copy(hit.face.normal).applyMatrix3(new Matrix3().getNormalMatrix(mesh.matrixWorld)).normalize();
+  }
+  if (n.dot(ray.ray.direction) > 0) n.negate();
+  return { p, n };
+}
+function ringApplyMouseButtons() {
+  if (!ring.savedMouseButtons) ring.savedMouseButtons = { ...controls.mouseButtons };
+  if (ring.leftRotate) {
+    controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE };
+  } else {
+    controls.mouseButtons = { LEFT: null, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE };
+  }
+}
+function ringRestoreMouseButtons() {
+  if (ring.savedMouseButtons) controls.mouseButtons = ring.savedMouseButtons;
+  ring.savedMouseButtons = null;
+}
+function ringSetLine(line, positions, dashed = false) {
+  if (line.geometry) line.geometry.dispose();
+  line.geometry = new LineSegmentsGeometry();
+  if (positions.length >= 6) {
+    line.geometry.setPositions(positions);
+    line.visible = true;
+    if (dashed) line.computeLineDistances();
+  } else {
+    line.visible = false;
+  }
+}
+function ringFirstPoint() {
+  for (const st of ring.strokes) for (const q of st.pts) if (q.p) return q.p;
+  return null;
+}
+function ringLastPoint() {
+  for (let i3 = ring.strokes.length - 1; i3 >= 0; i3--) {
+    const pts = ring.strokes[i3].pts;
+    for (let j = pts.length - 1; j >= 0; j--) if (pts[j].p) return pts[j].p;
+  }
+  return null;
+}
+function ringRenderLines() {
+  const pos = [];
+  for (const st of ring.strokes) {
+    for (let i3 = 1; i3 < st.pts.length; i3++) {
+      const a = st.pts[i3 - 1], b = st.pts[i3];
+      if (!a.p || !b.p) continue;
+      pos.push(
+        a.p.x + a.n.x * RING_OFFSET,
+        a.p.y + a.n.y * RING_OFFSET,
+        a.p.z + a.n.z * RING_OFFSET,
+        b.p.x + b.n.x * RING_OFFSET,
+        b.p.y + b.n.y * RING_OFFSET,
+        b.p.z + b.n.z * RING_OFFSET
+      );
+    }
+  }
+  ringSetLine(ringLineSolid, pos, false);
+  const f = ring.fit;
+  const sec = ring.section;
+  if (f && f.ok && ring.coverage < 359) {
+    const cp = sec ? sec.point : f.point;
+    const cn = sec ? sec.normal : f.normal;
+    const cr = sec ? sec.radius : f.ringRadius;
+    const circ = ringCirclePoints(cp, cn, cr, 96);
+    const ip = [];
+    for (let i3 = 1; i3 < circ.length; i3++) ip.push(circ[i3 - 1].x, circ[i3 - 1].y, circ[i3 - 1].z, circ[i3].x, circ[i3].y, circ[i3].z);
+    const dash = Math.max(0.4, cr * 0.14);
+    ringMatInferred.dashSize = dash;
+    ringMatInferred.gapSize = dash * 0.8;
+    ringSetLine(ringLineInferred, ip, true);
+  } else {
+    ringSetLine(ringLineInferred, [], true);
+  }
+  const first = ringFirstPoint(), last = ringLastPoint();
+  const place = (sp, pt) => {
+    if (!pt) {
+      sp.visible = false;
+      return;
+    }
+    const d = camera.position.distanceTo(pt);
+    const wpp = 2 * d * Math.tan(MathUtils.degToRad(camera.fov / 2)) / Math.max(1, canvas.clientHeight);
+    sp.position.copy(pt);
+    sp.scale.set(wpp * 11, wpp * 11, 1);
+    sp.visible = true;
+  };
+  place(ringDotStart, first);
+  place(ringDotEnd, last && last !== first ? last : null);
+  invalidate();
+}
+function ringAllPoints() {
+  const pts = [], nrm = [];
+  for (const st of ring.strokes) for (const q of st.pts) if (q.p) {
+    pts.push(q.p);
+    nrm.push(q.n);
+  }
+  return { pts, nrm };
+}
+function ringThin() {
+  const all = [];
+  for (const st of ring.strokes) for (const q of st.pts) all.push(q);
+  if (all.length <= RING_MAX_POINTS) return;
+  const keep = /* @__PURE__ */ new Set([0, all.length - 1]);
+  const step = (all.length - 1) / (RING_MAX_POINTS - 1);
+  for (let i3 = 1; i3 < RING_MAX_POINTS - 1; i3++) keep.add(Math.round(i3 * step));
+  for (const st of ring.strokes) st.pts = st.pts.filter((q) => keep.has(all.indexOf(q)));
+}
+function ringBeginStroke(e) {
+  const r = canvas.getBoundingClientRect();
+  const sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const hit = surfaceHitAt(sx, sy, r, state.split.mesh);
+  ring.drawing = true;
+  ring.cur = { pts: [{ sx, sy, p: hit ? hit.p : null, n: hit ? hit.n : null }] };
+  controls.enabled = false;
+  try {
+    canvas.setPointerCapture(e.pointerId);
+  } catch (err2) {
+  }
+  lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+  invalidate();
+}
+function ringAddPoint(e) {
+  if (!ring.cur) return;
+  const r = canvas.getBoundingClientRect();
+  const sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const last = ring.cur.pts[ring.cur.pts.length - 1];
+  const ds = Math.hypot(sx - last.sx, sy - last.sy);
+  if (ds < RING_MIN_STEP_PX) return;
+  const hit = surfaceHitAt(sx, sy, r, state.split.mesh);
+  if (hit && last.p) {
+    const wpp = 2 * camera.position.distanceTo(last.p) * Math.tan(MathUtils.degToRad(camera.fov / 2)) / Math.max(1, r.height);
+    if (hit.p.distanceTo(last.p) > 3 * ds * wpp) {
+      ring.cur.pts.push({ sx, sy, p: null, n: null });
+      ringDrawCurrentStroke();
+      return;
+    }
+  }
+  ring.cur.pts.push({ sx, sy, p: hit ? hit.p : null, n: hit ? hit.n : null });
+  ringDrawCurrentStroke();
+}
+function ringDrawCurrentStroke() {
+  lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+  if (!ring.cur || ring.cur.pts.length < 2) return;
+  lctx.save();
+  lctx.lineWidth = 2.5;
+  lctx.lineJoin = "round";
+  lctx.strokeStyle = "rgba(229,72,77,.95)";
+  lctx.beginPath();
+  ring.cur.pts.forEach((q, i3) => {
+    if (i3 === 0) lctx.moveTo(q.sx, q.sy);
+    else lctx.lineTo(q.sx, q.sy);
+  });
+  lctx.stroke();
+  lctx.restore();
+}
+function ringEndStroke() {
+  if (!ring.drawing) return;
+  ring.drawing = false;
+  controls.enabled = true;
+  const cur = ring.cur;
+  ring.cur = null;
+  lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+  if (cur && cur.pts.length >= 2) {
+    ring.strokes.push(cur);
+    ringThin();
+  }
+  recomputeRing(true);
+}
+function ringAbortStroke() {
+  ring.drawing = false;
+  ring.cur = null;
+  controls.enabled = true;
+  lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+  invalidate();
+}
+function ringUndo() {
+  if (!ring.active) return;
+  if (ring.drawing) {
+    ringAbortStroke();
+    return;
+  }
+  if (!ring.strokes.length) return;
+  ring.strokes.pop();
+  recomputeRing(true);
+  toast("\u5DF2\u64A4\u9500\u4E0A\u4E00\u7B14");
+}
+function ringClear() {
+  if (!ring.active) return;
+  ringAbortStroke();
+  ring.strokes = [];
+  recomputeRing(true);
+  toast("\u5DF2\u6E05\u7A7A\uFF0C\u53EF\u4EE5\u91CD\u753B");
+}
+function ringApplyCutter(point, normal, radius) {
+  const s = state.split;
+  if (!s.mesh) return;
+  if (!s.cutterShown) setCutterVisible(true);
+  splitDisc.position.copy(point);
+  splitDisc.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), normal.clone().normalize());
+  s.radius = Math.max(1, radius);
+  splitDisc.scale.set(s.radius, s.radius, 1);
+  syncSplit();
+  rebaseSplit();
+  transform.detach();
+  transform.enabled = false;
+}
+function ringCheckSection(point, normal, radius) {
+  const s = state.split;
+  const out = { tier: 1 };
+  try {
+    const base = { point, normal, kerf: s.kerf, shape: s.shape };
+    const sec = cutOutline(s.mesh, { ...base, radius: radius * 1.02 });
+    if (!sec.length) {
+      out.outOfModel = true;
+      return out;
+    }
+    const st1 = outlineStats(sec, point, normal);
+    const sec2 = cutOutline(s.mesh, { ...base, radius: radius * 1.3 });
+    const st2 = outlineStats(sec2, point, normal);
+    out.maxR = st1.maxR;
+    out.length = st1.length;
+    out.maxR2 = st2.maxR;
+    out.sectionBigger = st2.maxR > radius || st2.length > st1.length * 1.08;
+    out.contours = sectionContourCount(sec, { minLen: Math.max(1, st1.length * 0.05) });
+    out.multiPart = !out.sectionBigger && out.contours > 1;
+  } catch (e) {
+    out.error = e.message || String(e);
+  }
+  return out;
+}
+function recomputeRing(withPreview) {
+  clearTimeout(ring.timer);
+  ring.timer = null;
+  const s = state.split;
+  ring.diag = null;
+  if (!s.mesh || !ring.strokes.length) {
+    ring.fit = null;
+    ring.closed = false;
+    ring.coverage = 0;
+    ring.status = "empty";
+    ring.section = null;
+    setCutterVisible(false);
+    clearCutOff();
+    ringRenderLines();
+    updateRingStatus();
+    updateRingCoach();
+    return;
+  }
+  const { pts, nrm } = ringAllPoints();
+  const camDir = new Vector3();
+  camera.getWorldDirection(camDir);
+  const fit = cutterFromRing(pts, nrm, { camDir, first: ringFirstPoint(), last: ringLastPoint() });
+  ring.fit = fit;
+  ring.coverage = fit.coverage;
+  ring.closed = fit.closed;
+  ringRenderLines();
+  if (!fit.ok) {
+    ring.status = pts.length < 8 ? "few" : "no-direction";
+    ring.section = null;
+    setCutterVisible(false);
+    clearCutOff();
+    updateRingStatus();
+    updateRingCoach();
+    return;
+  }
+  const tri = previewTriCount();
+  const big = tri > SPLIT_AUTO_PREVIEW_LIMIT;
+  let point = fit.point.clone(), normal = fit.normal.clone(), radius = fit.radius;
+  let chk = null, refineNote = null;
+  const anchor = fit.plane && fit.plane.centroid ? fit.plane.centroid : null;
+  const avgN = fit.plane && fit.plane.avgNormal ? fit.plane.avgNormal : null;
+  let sec = null;
+  try {
+    sec = refineCutterFromSection(
+      s.mesh,
+      { point, normal, radius, kerf: s.kerf },
+      { anchor, search: true, ringRadius: fit.ringRadius, avgNormal: avgN }
+    );
+  } catch (e) {
+    sec = null;
+  }
+  ring.section = sec;
+  if (sec && sec.radius >= 1 && sec.radius <= Math.max(radius * 8, 14)) {
+    point = sec.point.clone();
+    radius = sec.radius;
+    if (sec.normal && sec.normal.dot(normal) > 0) normal = sec.normal.clone();
+  } else if (sec) {
+    refineNote = "section-rejected";
+  }
+  if (big) {
+    if (sec) chk = { tier: 1, contours: sec.contours, multiPart: false, sectionBigger: false, maxR: sec.sectionR, fromSection: true };
+  } else {
+    try {
+      const ref = refineCutterBySection(
+        s.mesh,
+        { point, normal, radius, kerf: s.kerf, shape: s.shape },
+        { grow: 1.15, pad: 0.5, minR: 2, passes: 2 }
+      );
+      if (ref && ref.radius <= radius * 1.35 && ref.radius >= fit.ringRadius * 0.8) {
+        point = ref.point.clone();
+        normal = ref.normal.clone();
+        radius = ref.radius;
+      } else if (ref) {
+        refineNote = "refine-rejected";
+      }
+    } catch (e) {
+    }
+    chk = ringCheckSection(point, normal, radius);
+  }
+  ringApplyCutter(point, normal, radius);
+  ring.diag = { tier: chk ? 1 : 0, chk, big, tri, refineNote, section: sec };
+  ring.status = "partial";
+  ringRenderLines();
+  updateRingStatus();
+  updateRingCoach();
+  if (withPreview) scheduleRingPreview();
+}
+function scheduleRingPreview() {
+  clearTimeout(ring.timer);
+  ring.timer = setTimeout(() => runRingPreview(false), 300);
+}
+function runRingPreview(force = false) {
+  const s = state.split;
+  if (!s.mesh || !ring.active || !ring.fit || !ring.fit.ok) return;
+  const tri = previewTriCount();
+  if (tri > SPLIT_AUTO_PREVIEW_LIMIT && !force) {
+    ring.diag = { tier: 0, big: true, tri, section: ring.section || null };
+    clearCutOff();
+    updateRingStatus();
+    return;
+  }
+  const token = ++ring.token;
+  const mesh = s.mesh;
+  const withGeo = tri <= SPLIT_KERF_GEO_LIMIT;
+  let cutter = cutterOf();
+  let pv = null, outline = new Float32Array(0), grown = false;
+  const run = () => {
+    pv = previewSplit(mesh, cutter, { kerfGeo: withGeo, wantSideGeo: !ring.hideCutOff });
+    outline = withGeo ? cutOutline(mesh, cutter) : new Float32Array(0);
+  };
+  try {
+    run();
+    const chk = ring.diag && ring.diag.chk;
+    if (pv && pv.ok && !pv.separated && chk && chk.sectionBigger) {
+      const nr = Math.min((chk.maxR2 || 0) * 1.15, ring.fit.ringRadius * 2.2);
+      if (nr > cutter.radius * 1.05) {
+        if (pv.kerf && pv.kerf.geo) pv.kerf.geo.dispose();
+        if (pv.geoSmall) pv.geoSmall.dispose();
+        ringApplyCutter(ring.fit.point, ring.fit.normal, nr);
+        cutter = cutterOf();
+        grown = true;
+        run();
+      }
+    }
+  } catch (e) {
+    pv = { ok: false, error: e.message || String(e), stats: null };
+    outline = new Float32Array(0);
+  }
+  if (token !== ring.token || state.split.mesh !== mesh) {
+    if (pv && pv.kerf && pv.kerf.geo) pv.kerf.geo.dispose();
+    if (pv && pv.geoSmall) pv.geoSmall.dispose();
+    return;
+  }
+  applySplitPreview(pv, outline);
+  setCutOff(
+    pv.geoSmall || null,
+    pv.sideSmall || null,
+    pv.volA != null && pv.volB != null ? Math.min(pv.volA, pv.volB) : null
+  );
+  ring.diag = { tier: 2, chk: ring.diag && ring.diag.chk, big: false, tri, pv, grown };
+  updateRingStatus();
+  updateRingCoach();
+  invalidate();
+}
+function updateRingCoach() {
+  const el = $("#ringCoach");
+  if (!el) return;
+  el.classList.toggle("hidden", !ring.active);
+  const step = !ring.strokes.length ? 1 : ring.coverage < 300 && !ring.closed ? 2 : 3;
+  el.querySelectorAll("[data-ring-step]").forEach((n) => {
+    const k = +n.dataset.ringStep;
+    n.classList.toggle("on", k === step);
+    n.classList.toggle("done", k < step);
+  });
+  const hint = $("#ringHint");
+  if (hint) {
+    let t = "";
+    if (!ring.strokes.length) t = "\u5DE6\u952E\u5728\u6A21\u578B\u4E0A\u753B \xB7 \u53F3\u952E\u62D6\u52A8\u8F6C\u6A21\u578B \xB7 \u6EDA\u8F6E\u7F29\u653E \xB7 Esc \u53D6\u6D88";
+    else if (ring.closed) t = "\u5708\u5DF2\u95ED\u5408";
+    else if (ring.coverage < 120) t = "\u53EA\u753B\u4E00\u6BB5\u4E5F\u884C\uFF0C\u5DE5\u5177\u4F1A\u6309\u6A21\u578B\u622A\u9762\u8865\u5168\uFF1B\u4E5F\u53EF\u4EE5\u8F6C\u5230\u80CC\u9762\u518D\u8865\u51E0\u7B14";
+    else t = "\u5DF2\u6309\u6A21\u578B\u622A\u9762\u8865\u5168\uFF0C\u53EF\u4EE5\u76F4\u63A5\u7528\u8FD9\u4E00\u5708\uFF0C\u6216\u518D\u8865\u51E0\u7B14";
+    hint.textContent = t;
+  }
+}
+function updateRingStatus() {
+  const el = $("#ringStatus");
+  if (!el) return;
+  const f = ring.fit, d = ring.diag || {};
+  const chk = d.chk || {};
+  const pv = d.pv;
+  const fmtV = (v) => v == null ? "\u2014" : (v / 1e3).toFixed(1) + " cm\xB3";
+  let cls = "fit-note plain", html = "";
+  const cov = Math.round(ring.coverage);
+  if (!ring.strokes.length) {
+    html = "\u5728\u8981\u5207\u7684\u5730\u65B9\uFF0C<b>\u56F4\u7740\u6A21\u578B\u753B\u4E00\u5708</b>\uFF08\u5206\u51E0\u7B14\u753B\u4E5F\u884C\uFF0C<b>\u53EA\u753B\u524D\u9762\u4E00\u6BB5\u4E5F\u53EF\u4EE5</b>\uFF09\u3002\u753B\u4E0D\u5230\u80CC\u9762\u5C31<b>\u53F3\u952E\u62D6\u52A8\u8F6C\u6A21\u578B</b>\u518D\u8865\u51E0\u7B14";
+  } else if (!f || !f.ok) {
+    cls = "fit-note warn";
+    html = ring.status === "no-direction" ? "\u8FD9\u4E00\u7B14\u592A\u77ED\uFF0C\u5224\u65AD\u4E0D\u51FA\u300C\u4E00\u5708\u300D\u3002<b>\u56F4\u7740\u90E8\u4F4D\u753B\u4E00\u6574\u5708</b>\uFF0C\u6216\u70B9\u300C\u64A4\u9500\u4E0A\u4E00\u7B14\u300D\u91CD\u753B" : `\u624D\u753B\u4E86\u4E00\u5C0F\u6BB5\uFF08\u8986\u76D6 <b>${cov}\xB0</b>\uFF09\u3002<b>\u7EE7\u7EED\u8865\u51E0\u7B14</b>\uFF0C\u6216\u8F6C\u52A8\u6A21\u578B\u628A\u80CC\u9762\u8865\u4E0A`;
+  } else if (chk.outOfModel) {
+    cls = "fit-note warn";
+    html = "\u5207\u9762\u8DD1\u5230\u4E86<b>\u6A21\u578B\u5916\u9762</b>\u3002\u70B9\u300C\u64A4\u9500\u4E0A\u4E00\u7B14\u300D\u91CD\u753B\uFF0C\u6216\u70B9\u300C\u8D34\u5408\u5F53\u524D\u90E8\u4F4D\u300D";
+  } else if (chk.multiPart) {
+    cls = "fit-note warn";
+    html = `\u8FD9\u4E00\u5200\u540C\u65F6\u5207\u5230\u4E86<b>\u522B\u7684\u90E8\u4F4D</b>\uFF08\u5207\u9762\u7A7F\u8FC7\u4E86 ${chk.contours} \u5904\uFF09\u3002\u628A\u5708\u5F80\u624B\u81C2\u65B9\u5411\u632A\u4E00\u70B9\uFF0C\u6216\u70B9\u300C\u64A4\u9500\u4E0A\u4E00\u7B14\u300D`;
+  } else if (d.big) {
+    const sec = d.section;
+    const secOk = sec && sec.closed;
+    cls = secOk ? "fit-note good" : "fit-note warn";
+    html = (sec ? secOk ? `\u5DF2\u6309\u6A21\u578B\u622A\u9762\u5B9A\u597D\u5207\u53E3 \xB7 \u8303\u56F4\u7EA6 <b>${state.split.radius.toFixed(1)} mm</b>` : `\u8FD9\u4E2A\u4F4D\u7F6E\u50CF\u662F<b>\u63A5\u7F1D\u6216\u8FB9\u7F18</b>\uFF0C\u5207\u4E0B\u6765\u53EF\u80FD\u4E0D\u5B8C\u6574\uFF08\u8303\u56F4 ${state.split.radius.toFixed(1)} mm\uFF09\u3002\u628A\u5708\u5F80\u65C1\u8FB9\u632A\u4E00\u70B9\u66F4\u7A33` : "\u5DF2\u5148\u5B9A\u597D\u5207\u9762") + `<br>\u6A21\u578B\u8F83\u5927\uFF08<b>${fmtTris(previewTriCount())}</b> \u9762\uFF09\uFF0C\u70B9\u300C\u8BA1\u7B97\u9884\u89C8\u300D\u770B\u4F1A\u5207\u4E0B\u54EA\u4E00\u5757\uFF0C\u6216\u76F4\u63A5\u300C\u786E\u8BA4\u5207\u5272\u300D`;
+  } else if (pv && pv.ok && pv.separated) {
+    cls = "fit-note good";
+    html = `\u8FD9\u4E00\u5200\u4F1A\u5207\u4E0B\uFF1A\u8F83\u5C0F\u7684\u4E00\u4FA7 \u7EA6 <b>${fmtV(Math.min(pv.volA, pv.volB))}</b>\uFF1B\u53E6\u4E00\u4FA7 \u7EA6 <b>${fmtV(Math.max(pv.volA, pv.volB))}</b>` + (d.grown ? "<br>\uFF08\u5DF2\u81EA\u52A8\u52A0\u5927\u8303\u56F4\uFF09" : "");
+  } else if (pv && pv.ok && !pv.separated) {
+    cls = "fit-note warn";
+    html = pv.fake ? `\u8FD9\u4E00\u5200<b>\u6CA1\u5207\u65AD</b>\uFF1A\u5207\u5200\u8303\u56F4\uFF08\u4F5C\u7528\u534A\u5F84 ${state.split.radius.toFixed(0)} mm\uFF09\u53EA\u76D6\u4F4F\u4E86\u4E00\u90E8\u5206\u3002\u70B9\u300C\u52A0\u5927\u8303\u56F4\u300D\uFF0C\u6216\u628A\u5708\u753B\u5728<b>\u66F4\u7EC6</b>\u7684\u4F4D\u7F6E` : "\u8FD9\u4E00\u5200<b>\u6CA1\u5207\u65AD</b>\uFF0C\u53EA\u5F00\u4E86\u4E00\u6761\u69FD\u3002\u628A\u5708\u753B\u5728<b>\u66F4\u7EC6</b>\u7684\u4F4D\u7F6E\uFF0C\u6216\u70B9\u300C\u52A0\u5927\u8303\u56F4\u300D";
+  } else if (pv && !pv.ok) {
+    cls = "fit-note warn";
+    html = "\u8FD9\u4E00\u5200\u7B97\u4E0D\u51FA\u6765\uFF1A" + esc(pv.error || "\u672A\u77E5\u539F\u56E0") + "\u3002\u70B9\u300C\u64A4\u9500\u4E0A\u4E00\u7B14\u300D\u91CD\u753B";
+  } else if (f.warnings.includes("method-line")) {
+    cls = "fit-note warn";
+    html = "\u8FD9\u4E00\u7B14\u592A\u77ED\u3001\u5224\u65AD\u4E0D\u51FA\u300C\u4E00\u5708\u300D\uFF0C\u5DF2\u6309<b>\u300C\u6CBF\u753B\u7684\u7EBF\u5207\u4E00\u5200\u300D</b>\u5904\u7406\u3002\u60F3\u5207\u4E00\u5708\u8BF7\u56F4\u7740\u90E8\u4F4D\u753B\u4E00\u6574\u5708";
+  } else if (ring.closed || cov >= 300) {
+    cls = "fit-note good";
+    html = `\u5708\u5DF2\u95ED\u5408 \xB7 \u8FD9\u4E00\u5200\u7684\u8303\u56F4\u7EA6 <b>${state.split.radius.toFixed(1)} mm</b>`;
+  } else if (cov < 120) {
+    cls = "fit-note warn";
+    html = `\u624D\u753B\u4E86\u4E00\u5C0F\u6BB5\uFF08\u8986\u76D6 <b>${cov}\xB0</b>\uFF09\u3002<b>\u7EE7\u7EED\u8865\u51E0\u7B14</b>\uFF0C\u6216\u8F6C\u52A8\u6A21\u578B\u628A\u80CC\u9762\u8865\u4E0A`;
+  } else {
+    html = `\u5DF2\u6309\u6A21\u578B\u622A\u9762\u8865\u5168 \xB7 \u8FD9\u4E00\u5200\u7684\u8303\u56F4\u7EA6 <b>${state.split.radius.toFixed(1)} mm</b>` + (f.confidence === "low" ? "<br>\u5708\u753B\u5F97\u6BD4\u8F83\u77ED\uFF0C\u5224\u65AD\u53EF\u80FD\u4E0D\u51C6\uFF1B\u8865\u753B\u51E0\u7B14\u4F1A\u66F4\u51C6" : "");
+  }
+  el.className = cls;
+  el.innerHTML = html;
+  const show = (id, on) => {
+    const b = $("#" + id);
+    if (b) b.classList.toggle("hidden", !on);
+  };
+  show("btnRingUndo", ring.active && ring.strokes.length > 0);
+  show("btnRingClear", ring.active && ring.strokes.length > 0);
+  show("btnRingDone", ring.active && !!(f && f.ok));
+  show("btnRingCancel", ring.active);
+  show("btnRingCalc", ring.active && !!d.big);
+  show("ringBanner", ring.active);
+  show("ringDoneBox", ring.active);
+  show("btnRing", !ring.active);
+  const banner = $("#ringBanner");
+  if (banner && ring.active) {
+    banner.textContent = ring.strokes.length ? `\u6B63\u5728\u753B\u5708 \xB7 \u5DF2\u753B ${ring.strokes.length} \u7B14\uFF08\u8986\u76D6 ${Math.round(ring.coverage)}\xB0\uFF09` : "\u6B63\u5728\u753B\u5708 \xB7 \u5728\u6A21\u578B\u4E0A\u56F4\u7740\u8981\u5207\u7684\u5730\u65B9\u753B\u4E00\u5708";
+  }
+  const main = $("#btnRing");
+  if (main) main.classList.remove("on");
+}
+function ringYield() {
+  if (ring.active) endRing(true);
+}
+function startRing() {
+  const s = state.split;
+  if (!s.mesh) {
+    toast("\u5148\u70B9\u300C\u6574\u4EF6\u5207\u5272\u300D", "err");
+    return;
+  }
+  if (lasso.active || lasso.drawing) cancelLasso(true);
+  ring.active = true;
+  ring.drawing = false;
+  ring.strokes = [];
+  ring.cur = null;
+  ring.fit = null;
+  ring.closed = false;
+  ring.coverage = 0;
+  ring.status = "empty";
+  ring.diag = null;
+  ring.token++;
+  ring.prevShown = !!s.cutterShown;
+  ringApplyMouseButtons();
+  controls.enabled = true;
+  document.body.classList.add("ring-on");
+  setCutterVisible(false);
+  clearCutOff();
+  ringRenderLines();
+  updateRingCoach();
+  updateRingStatus();
+  const panel = $("#splitPanel");
+  if (panel) panel.scrollIntoView({ block: "nearest" });
+  invalidate();
+}
+function endRing(keep = true) {
+  if (!ring.active) return;
+  clearTimeout(ring.timer);
+  ring.timer = null;
+  ringAbortStroke();
+  ring.active = false;
+  ring.token++;
+  document.body.classList.remove("ring-on");
+  ringRestoreMouseButtons();
+  controls.enabled = true;
+  const has = keep && ring.fit && ring.fit.ok && ring.strokes.length > 0;
+  if (has) {
+    setCutterVisible(true);
+    syncSplit();
+    toast("\u5DF2\u6309\u753B\u7684\u4E00\u5708\u5B9A\u597D\u5207\u9762\uFF0C\u53EF\u4EE5\u300C\u786E\u8BA4\u5207\u5272\u300D\u6216\u7EE7\u7EED\u5FAE\u8C03");
+  } else {
+    clearCutOff();
+    setCutterVisible(ring.prevShown);
+    if (ring.prevShown) syncSplit();
+    if (!keep) toast("\u5DF2\u53D6\u6D88\u753B\u5708");
+  }
+  ringLineSolid.visible = false;
+  ringLineInferred.visible = false;
+  ringDotStart.visible = false;
+  ringDotEnd.visible = false;
+  updateRingCoach();
+  updateRingStatus();
+  invalidate();
+}
 function restoreCurrentPair() {
   if (!state.a || !state.b) return false;
   const idx = state.history.findIndex((h) => h.a === state.a && h.b === state.b);
@@ -58381,6 +61855,7 @@ function restoreCurrentPair() {
   while (state.history.length > idx) restoreGroup(state.history.pop());
   state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
   clearGenRings();
+  updateColors();
   if (extra > 0) toast(`\u4E3A\u4FDD\u8BC1\u4E00\u81F4\uFF0C\u5DF2\u8FDE\u540C\u540E\u9762\u7684 ${extra} \u7EC4\u4E00\u8D77\u56DE\u9000`);
   state.info = analyzeContact(state.a, state.b);
   state.overlap = state.info ? measureOverlap(state.a, state.b) : null;
@@ -58427,8 +61902,27 @@ function setStep(n) {
     clearCutPreview();
   }
   updateStepButtons();
-  const p = $("#panel");
+  setFoot("step" + n);
+  const p = $("#panelScroll");
   if (p) p.scrollTop = 0;
+  document.querySelectorAll("#hud .hud-step").forEach((el, i3) => {
+    el.classList.toggle("on", i3 === n - 1);
+    el.classList.toggle("done", i3 < n - 1);
+  });
+  const wc = $("#welcomeCard");
+  if (wc) wc.classList.toggle("hidden", n !== 1 || state.parts.length > 0);
+  const guide = $("#guide2");
+  if (guide) guide.classList.toggle("hidden", n !== 2 || prefs.guideClosed === true);
+  if (n === 2 && !prefs.guideClosed) {
+    const g = $("#guide2");
+    if (g) g.classList.remove("hidden");
+  }
+  invalidate();
+}
+function setFoot(kind) {
+  document.querySelectorAll("#panelFoot .foot-group").forEach((g) => {
+    g.classList.toggle("hidden", g.dataset.foot !== kind);
+  });
 }
 function unlockStep(n) {
   state.maxStep = Math.max(state.maxStep, n);
@@ -58440,19 +61934,28 @@ function renderInterfaceInfo() {
   const el = $("#interfaceInfo");
   if (!el) return;
   if (!(state.a && state.b && state.info)) {
+    el.className = "fit-note";
     el.innerHTML = "\u5728 3D \u89C6\u56FE\u91CC\u70B9\u4E00\u4E2A\u96F6\u4EF6\uFF0C\u518D Shift \u70B9\u4E0E\u5B83\u76F8\u8FDE\u7684\u90A3\u4E2A\u3002";
     return;
   }
   const ov = state.overlap;
-  el.innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 ${state.info.count} \xB7 RMS ${state.info.rms.toFixed(2)} mm \xB7 \u9762\u79EF ${state.info.area.toFixed(0)} mm\xB2` + (ov === null ? "" : ov > 0.5 ? `<br><span class="warn">\u4E24\u4EF6\u4E92\u5D4C ${ov.toFixed(1)} mm\xB3</span>\uFF1A\u76F4\u63A5\u6253\u5370\u4F1A\u88C5\u4E0D\u8FDB\u53BB\uFF0C\u7B2C 3 \u6B65\u4F1A\u81EA\u52A8\u76F8\u51CF\u4FEE\u6389\u3002` : `<br><span class="good">\u4E24\u4EF6\u65E0\u4E92\u5D4C\uFF08${(ov || 0).toFixed(1)} mm\xB3\uFF09</span>\uFF0C\u53EF\u76F4\u63A5\u52A0\u9500\u9489\u3002`);
+  const warn2 = ov !== null && ov > 0.5;
+  el.className = "fit-note " + (warn2 ? "warn" : "good");
+  el.innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b>` + (warn2 ? `<br><span class="warn">\u4E24\u4EF6\u4E92\u5D4C ${ov.toFixed(1)} mm\xB3</span>\uFF1A\u76F4\u63A5\u6253\u5370\u4F1A\u88C5\u4E0D\u8FDB\u53BB\uFF0C\u7B2C 3 \u6B65\u4F1A\u81EA\u52A8\u76F8\u51CF\u4FEE\u6389\u3002` : `<br><span class="good">\u4E24\u4EF6\u65E0\u4E92\u5D4C\uFF08${(ov || 0).toFixed(1)} mm\xB3\uFF09</span>\uFF0C\u53EF\u76F4\u63A5\u52A0\u9500\u9489\u3002`);
 }
 function updateStepButtons() {
   const ready = !!(state.a && state.b && state.info);
   const b3 = $("#btnStep3");
-  if (b3) b3.disabled = !ready;
+  if (b3) {
+    b3.disabled = !ready;
+    b3.title = ready ? "\u8FDB\u5165\u5E03\u70B9" : "\u5148\u9009\u4E24\u4E2A\u76F8\u8FDE\u7684\u96F6\u4EF6";
+  }
   const placed = state.placeMode === "manual" ? state.manual.length > 0 : true;
   const b4 = $("#btnStep4");
-  if (b4) b4.disabled = !(ready && placed);
+  if (b4) {
+    b4.disabled = !(ready && placed);
+    b4.title = ready && placed ? "\u8FDB\u5165\u52A0\u9500\u9489" : ready ? "\u5148\u653E\u7F6E\u81F3\u5C11\u4E00\u6839\u9500\u9489" : "\u5148\u9009\u4E24\u4E2A\u76F8\u8FDE\u7684\u96F6\u4EF6";
+  }
   const bg = $("#btnGenerate");
   if (bg) bg.disabled = !ready;
 }
@@ -58468,6 +61971,7 @@ function setIsolate(on) {
   if (cb) cb.checked = on;
   const btn = $("#btnIsolate");
   if (btn) btn.classList.toggle("on", on);
+  invalidate();
 }
 function sectionNormal() {
   const { u, v, normal } = state.info;
@@ -58520,21 +62024,25 @@ function setSection(on) {
   }
   const btn = $("#btnSection");
   if (btn) btn.classList.toggle("on", on);
+  invalidate();
 }
-async function analyze() {
+async function analyze(cutPlane = null) {
   if (!state.a || !state.b) return;
   const token = ++state.analyzeToken;
   const selA = state.a, selB = state.b;
   setLoading(true, "\u68C0\u6D4B\u63A5\u89E6\u9762\u2026");
   await new Promise((r) => setTimeout(r, 20));
   try {
-    const info = analyzeContact(selA, selB);
+    let info = analyzeContact(selA, selB);
+    if (!info && cutPlane) {
+      info = interfaceFromPlane(selA.geometry, selB.geometry, cutPlane.point, cutPlane.normal, cutPlane.radius, Math.max(0.8, cutPlane.kerf || 0.2));
+    }
     if (token !== state.analyzeToken || state.a !== selA || state.b !== selB) return;
     if (!info) throw new Error("\u4E24\u4EF6\u4E4B\u95F4\u6CA1\u6709\u63A5\u89E6\u9762\uFF1A\u8BF7\u786E\u8BA4\u5B83\u4EEC\u5728\u88C5\u914D\u4F4D\u7F6E\u3001\u8868\u9762\u8D34\u5408\uFF08\u7F1D\u9699 < 0.8 mm\uFF09");
     state.info = info;
     state.overlap = measureOverlap(selA, selB);
     $("#selectionHud").classList.remove("hidden");
-    $("#selectionHud").innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${info.area.toFixed(0)} mm\xB2</b>` + (info.rms > 0.25 ? " \xB7 \u66F2\u9762\u63A5\u53E3\uFF08\u5DF2\u6309\u5E73\u5747\u6CD5\u7EBF\u5904\u7406\uFF09" : "") + (state.overlap > 0.5 ? `<br><span style="color:#ffb4b0">\u4E24\u4EF6\u4E92\u5D4C ${state.overlap.toFixed(1)} mm\xB3\uFF0C\u9700\u5728\u7B2C 3 \u6B65\u52FE\u9009\u201C\u6D88\u9664\u4E92\u5D4C\u201D</span>` : "");
+    $("#selectionHud").innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b> \xB7 ${info.count} \u89E6\u70B9 \xB7 RMS ${info.rms.toFixed(2)} \xB7 ${info.area.toFixed(0)} mm\xB2` + (info.fromCut ? ' \xB7 <span class="ok">\u6309\u8FD9\u4E00\u5200\u7684\u5207\u9762</span>' : "") + (state.overlap > 0.5 ? ` \xB7 <span class="warn">\u4E92\u5D4C ${state.overlap.toFixed(1)} mm\xB3</span>` : "");
     renderInterfaceInfo();
     unlockStep(3);
     updateStepButtons();
@@ -58584,6 +62092,7 @@ async function doGenerate() {
   if (state.busy || !state.a || !state.b || !state.info) return;
   state.busy = true;
   $("#btnGenerate").disabled = true;
+  setGenDone(false);
   setLoading(true, "\u751F\u6210\u9500\u9489\u4E0E\u9500\u5B54\u2026");
   await new Promise((r) => setTimeout(r, 30));
   const t0 = performance.now();
@@ -58622,7 +62131,8 @@ async function doGenerate() {
       oldB,
       dowels: added,
       params,
-      positions: res.positions
+      positions: res.positions,
+      placeMode: state.placeMode
     });
     state.lastPegs = res.positions;
     addGenRings(res);
@@ -58633,6 +62143,7 @@ async function doGenerate() {
     $("#btnGenerate").disabled = true;
     $("#btnNextJoint").classList.remove("hidden");
     $("#viewTools").classList.remove("hidden");
+    setGenDone(true);
     setPlaceMode("auto");
     setIsolate(true);
     setXray(true);
@@ -58640,8 +62151,9 @@ async function doGenerate() {
     focusOnInterface(1.3);
     clearAutoPreview();
     clearCutPreview();
+    updateColors();
     updateHistoryUI();
-    $("#selectionHud").innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b><br>` + (res.cutApplied ? `<span style="color:#9fe0ff">\u5DF2\u5E73\u9762\u5207\u5272 ${res.cutArea} mm\xB2 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : res.overlapBefore > 0.5 ? `<span style="color:#8ee6a8">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : `<span style="color:#8ee6a8">\u63A5\u53E3\u8D34\u5408</span>`);
+    $("#selectionHud").innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b><br>` + (res.cutApplied ? `<span style="color:var(--info)">\u5DF2\u5E73\u9762\u5207\u5272 ${res.cutArea} mm\xB2 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : res.overlapBefore > 0.5 ? `<span style="color:var(--ok)">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : `<span style="color:var(--ok)">\u63A5\u53E3\u8D34\u5408</span>`);
     toast(`\u7B2C ${state.history.length} \u7EC4\u5B8C\u6210\uFF1A${res.count} \u6839\u9500\u9489`, "ok");
   } catch (e) {
     console.error(e);
@@ -58677,6 +62189,7 @@ async function doGenerate() {
         showResult(rres, rparams, 0);
         toast("\u8FD9\u6B21\u751F\u6210\u5931\u8D25\uFF0C\u5DF2\u6062\u590D\u5230\u4E0A\u4E00\u6B21\u7684\u7ED3\u679C", "err");
         $("#btnGenerate").disabled = false;
+        setGenDone(true);
         return;
       } catch (e2) {
         console.error("\u56DE\u9000\u4E0A\u4E00\u6B21\u7ED3\u679C\u4E5F\u5931\u8D25", e2);
@@ -58702,31 +62215,37 @@ function showResult(res, params, ms) {
   const typeName = { plug: "\u63D2\u9500", dowel: "\u9500\u9489" }[params.type] || "\u9500\u9489";
   const shapeName = { circle: "\u5706", square: "\u65B9", hex: "\u516D\u8FB9", triangle: "\u4E09\u89D2" }[params.shape];
   const styleName = { prism: "\u68F1\u67F1", frustum: "\u9525\u53F0" }[params.style];
+  const holeA = res.stats && res.stats.length ? res.stats.map((s2) => s2.holeA.toFixed(1)).join(" / ") : "\u2014";
+  const holeB = res.stats && res.stats.length ? res.stats.map((s2) => s2.holeB.toFixed(1)).join(" / ") : "\u2014";
+  const pegLen = res.stats && res.stats.length ? res.stats.map((s2) => s2.pegLen.toFixed(1)).join(" / ") : "\u2014";
   $("#resultBody").innerHTML = `
-    <div><span class="k">\u7ED3\u6784</span> <span class="v">${typeName} \xB7 ${styleName} \xB7 ${shapeName}</span></div>
-    <div><span class="k">\u9500\u9489</span> <span class="v">\xD8${params.size} \xD7 ${res.count} \u6839</span></div>
-    <div><span class="k">\u5B54\u5F84</span> <span class="v">\xD8${(params.size + params.sizeTol).toFixed(2)}\uFF08\u9500\u5F84 + ${params.sizeTol}\uFF09</span></div>
-    ${res.stats && res.stats.length ? `<div><span class="k">\u5B54\u6DF1</span> <span class="v">A ${res.stats.map((s2) => s2.holeA.toFixed(1)).join(" / ")} \xB7 B ${res.stats.map((s2) => s2.holeB.toFixed(1)).join(" / ")} mm</span></div>
-    <div><span class="k">\u9500\u957F</span> <span class="v">${res.stats.map((s2) => s2.pegLen.toFixed(1)).join(" / ")} mm</span></div>
-    <div><span class="k">\u63A5\u53E3</span> <span class="v">${res.stats.map((s2) => gapText(s2.gap)).join(" / ")}</span></div>` : ""}
-    <div><span class="k">A</span> <span class="v">${esc(state.a.name)} \xB7 ${fmtTris(trisA)}\u9762</span></div>
-    <div><span class="k">B</span> <span class="v">${esc(state.b.name)} \xB7 ${fmtTris(trisB)}\u9762</span></div>
-    ${res.dowelGeos.length ? `<div><span class="k">\u72EC\u7ACB\u9500\u9489</span> <span class="v">\u672C\u7EC4 ${res.dowelGeos.length} \u4E2A \xB7 \u7D2F\u8BA1 ${state.dowels.length} \u4E2A</span></div>` : ""}
+    <div class="result-grid">
+      <div class="metric"><div class="m-label">\u9500\u9489</div><div class="m-value">\xD8${Number(params.size).toFixed(2)} \xD7 ${res.count} \u6839</div></div>
+      <div class="metric"><div class="m-label">\u9500\u957F</div><div class="m-value">${pegLen} mm</div></div>
+    </div>
+    <div class="log-line"><span class="k">\u5B54\u5F84</span> \xD8${(params.size + params.sizeTol).toFixed(2)}\uFF08\u9500\u5F84 + ${params.sizeTol}\uFF09</div>
+    ${res.stats && res.stats.length ? `<div class="log-line"><span class="k">\u5B54\u6DF1</span> A ${holeA} \xB7 B ${holeB} mm</div>
+    <div class="log-line"><span class="k">\u63A5\u53E3</span> ${res.stats.map((s2) => gapText(s2.gap)).join(" / ")}</div>` : ""}
+    <div class="log-line"><span class="k">\u7ED3\u6784</span> ${typeName} \xB7 ${styleName} \xB7 ${shapeName}</div>
+    <div class="log-line"><span class="k">A</span> ${esc(state.a.name)} \xB7 ${fmtTris(trisA)}\u9762</div>
+    <div class="log-line"><span class="k">B</span> ${esc(state.b.name)} \xB7 ${fmtTris(trisB)}\u9762</div>
+    ${res.dowelGeos.length ? `<div class="log-line"><span class="k">\u72EC\u7ACB\u9500\u9489</span> \u672C\u7EC4 ${res.dowelGeos.length} \u4E2A \xB7 \u7D2F\u8BA1 ${state.dowels.length} \u4E2A</div>` : ""}
+    <div class="log-line"><span class="k">\u8FDB\u5EA6</span> \u5DF2\u5B8C\u6210 ${state.history.length} \u7EC4 / \u5171 ${state.history.reduce((s, h) => s + h.positions.length, 0)} \u6839</div>
+    <div class="log-line"><span class="k">\u8017\u65F6</span> ${(ms / 1e3).toFixed(2)} s</div>
 
-    ${res.stats && res.stats.some((s2) => s2.limited) ? `<div class="bad">\u90E8\u5206\u4F4D\u7F6E\u6750\u6599\u4E0D\u591F\u6DF1\uFF0C\u5B54\u6DF1\u5DF2\u81EA\u52A8\u6536\u5230\u6750\u6599\u5141\u8BB8\u503C\u3002</div>` : ""}
-    ${res.cutApplied ? `<div class="ok">\u5E73\u9762\u5207\u5272\uFF1A\u4E24\u8FB9\u5DF2\u5207\u6210\u5E73\u9762\uFF08\u7EA6 ${res.cutArea} mm\xB2\uFF09\uFF0C\u7559 ${res.clearance} mm \u95F4\u9699\u3002</div>` : ""}
-    ${!res.cutApplied && res.overlapBefore > 0.5 ? `<div class="ok">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3\uFF08${res.clearance} mm \u95F4\u9699\uFF09\uFF0C\u5207\u9762\u73B0\u5728\u80FD\u5BF9\u63D2\u3002</div>` : ""}
-    <div><span class="k">\u8FDB\u5EA6</span> <span class="v">\u5DF2\u5B8C\u6210 ${state.history.length} \u7EC4 / \u5171 ${state.history.reduce((s, h) => s + h.positions.length, 0)} \u6839</span></div>
-    <div><span class="k">\u8017\u65F6</span> <span class="v">${(ms / 1e3).toFixed(2)} s</span></div>
-    <div class="ok">\u7F51\u683C\u5DF2\u95ED\u5408\uFF1B\u89C6\u56FE\u5DF2\u5206\u79BB\u663E\u793A\uFF0C\u70B9\u53F3\u4E0A\u300C\u5408\u62E2\u300D\u6062\u590D\u3002</div>`;
+    ${res.stats && res.stats.some((s2) => s2.limited) ? `<div class="result-note bad">\u90E8\u5206\u4F4D\u7F6E\u6750\u6599\u4E0D\u591F\u6DF1\uFF0C\u5B54\u6DF1\u5DF2\u81EA\u52A8\u6536\u5230\u6750\u6599\u5141\u8BB8\u503C\u3002</div>` : ""}
+    ${res.cutApplied ? `<div class="result-note ok">\u5E73\u9762\u5207\u5272\uFF1A\u4E24\u8FB9\u5DF2\u5207\u6210\u5E73\u9762\uFF08\u7EA6 ${res.cutArea} mm\xB2\uFF09\uFF0C\u7559 ${res.clearance} mm \u95F4\u9699\u3002</div>` : ""}
+    ${!res.cutApplied && res.overlapBefore > 0.5 ? `<div class="result-note ok">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3\uFF08${res.clearance} mm \u95F4\u9699\uFF09\uFF0C\u914D\u5408\u9762\u73B0\u5728\u80FD\u5BF9\u63D2\u3002</div>` : ""}
+    <div class="result-note ok">\u7F51\u683C\u5DF2\u95ED\u5408\uFF1B\u89C6\u56FE\u5DF2\u5206\u79BB\u663E\u793A\uFF0C\u70B9\u53F3\u4FA7\u300C\u5206\u79BB\u300D\u6309\u94AE\u53EF\u5408\u62E2\u3002</div>`;
   setTimeout(() => {
-    const p = $("#panel");
+    const p = $("#panelScroll");
     if (p) p.scrollTop = p.scrollHeight;
   }, 80);
 }
 function restoreGroup(h) {
-  h.a.geometry.dispose();
-  h.b.geometry.dispose();
+  const curA = h.a.geometry, curB = h.b.geometry;
+  if (curA && curA !== h.oldA && curA !== curB) curA.dispose();
+  if (curB && curB !== h.oldB && curB !== curA) curB.dispose();
   h.a.geometry = h.oldA;
   h.b.geometry = h.oldB;
   h.dowels.forEach((d) => {
@@ -58736,19 +62255,29 @@ function restoreGroup(h) {
   });
   state.dowels = state.dowels.filter((d) => !h.dowels.includes(d));
 }
-$("#btnUndo").addEventListener("click", () => {
+function setGenDone(on) {
+  const gen = $("#btnGenerate");
+  const done = $("#genDoneActions");
+  if (gen) gen.classList.toggle("hidden", on);
+  if (done) done.classList.toggle("hidden", !on);
+}
+function undoLast() {
   const h = state.history.pop();
-  if (!h) return;
+  if (!h) return false;
   restoreGroup(h);
+  updateColors();
   state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
   resetView();
   $("#resultCard").classList.add("hidden");
   $("#btnNextJoint").classList.add("hidden");
   $("#btnGenerate").disabled = !(state.a && state.b && state.info);
+  setGenDone(false);
   updateHistoryUI();
   updateStats();
   toast(`\u5DF2\u64A4\u9500\u7B2C ${state.history.length + 1} \u7EC4`);
-});
+  return h;
+}
+$("#btnUndo").addEventListener("click", () => undoLast());
 function changedParts() {
   const set = /* @__PURE__ */ new Set();
   for (const h of state.history) {
@@ -58756,6 +62285,10 @@ function changedParts() {
     set.add(h.b);
   }
   return [...set];
+}
+function dowelsFor(exportParts) {
+  if (exportParts === state.parts) return state.dowels;
+  return state.dowels.filter((d) => d.userData && d.userData.pair && d.userData.pair.every((p) => exportParts.includes(p)));
 }
 function updateHistoryUI() {
   const card = $("#historyCard");
@@ -58771,8 +62304,33 @@ function updateHistoryUI() {
   $("#btnExportFbx").disabled = state.history.length === 0;
   const b3 = $("#btnExport3mf");
   if (b3) b3.disabled = state.history.length === 0;
+  const has = state.history.length > 0;
   const ec2 = $("#exportCard");
-  if (ec2) ec2.classList.toggle("hidden", state.history.length === 0);
+  if (ec2) ec2.classList.toggle("hidden", !has);
+  const ee = $("#exportEmpty");
+  if (ee) ee.classList.toggle("hidden", has);
+  const et3 = $("#btnExportTop");
+  if (et3) et3.disabled = !has;
+  if (!has) closeDrawer();
+}
+function openDrawer() {
+  const d = $("#exportDrawer");
+  const bd = $("#drawerBackdrop");
+  if (!d || !bd) return;
+  if (state.history.length === 0) {
+    toast("\u5148\u5728\u7B2C 4 \u6B65\u751F\u6210\u4E00\u7EC4\u9500\u9489\u518D\u5BFC\u51FA", "err");
+    return;
+  }
+  d.classList.add("open");
+  bd.classList.add("show");
+  invalidate();
+}
+function closeDrawer() {
+  const d = $("#exportDrawer");
+  const bd = $("#drawerBackdrop");
+  if (!d || !bd) return;
+  d.classList.remove("open");
+  bd.classList.remove("show");
 }
 async function buildFBX() {
   const scope = $("#exportScope") && $("#exportScope").value || "all";
@@ -58784,7 +62342,7 @@ async function buildFBX() {
     m.name = p.name;
     root.add(m);
   }
-  for (const d of state.dowels) {
+  for (const d of dowelsFor(exportParts)) {
     const m = new Mesh(d.geometry, d.material.clone());
     m.name = d.name.replace(/\s+/g, "_");
     root.add(m);
@@ -58793,6 +62351,9 @@ async function buildFBX() {
     axisUp: "Z",
     axisForward: "Y",
     unitScale: 100
+  });
+  root.traverse((o) => {
+    if (o.isMesh && o.material && o.material.isMaterial) o.material.dispose();
   });
   return new Blob([bytes], { type: "application/octet-stream" });
 }
@@ -58834,6 +62395,13 @@ function meshToSTL(mesh) {
 function safeName(s) {
   return s.replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60);
 }
+function exportStem(name) {
+  let n = String(name != null ? name : state.srcName || "model").replace(/^.*[\\/]/, "");
+  n = n.replace(/\.[^.]+$/, "").trim();
+  n = n.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80);
+  if (!n) n = "model";
+  return `${n}+\u9500\u9489\u7248`;
+}
 async function buildZip() {
   const zip = new import_jszip3.default();
   const folder = zip.folder("parts");
@@ -58845,7 +62413,7 @@ async function buildZip() {
     folder.file(name, meshToSTL(p));
     manifest.parts.push({ name: p.name, file: name, tris: p.geometry.index.count / 3 });
   }
-  state.dowels.forEach((d, i3) => {
+  dowelsFor(exportParts).forEach((d, i3) => {
     const name = `dowel_${i3 + 1}.stl`;
     folder.file(name, meshToSTL(d));
     manifest.dowels.push({ file: name });
@@ -58863,7 +62431,7 @@ $("#btnExportFbx").addEventListener("click", async () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "dowel_result.fbx";
+    a.download = exportStem() + ".fbx";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -58884,7 +62452,7 @@ $("#btnExport3mf").addEventListener("click", async () => {
     const scope = $("#exportScope") && $("#exportScope").value || "all";
     const list = scope === "changed" ? changedParts() : state.parts;
     const parts = list.map((p) => ({ name: p.name, geometry: p.geometry }));
-    state.dowels.forEach((d, i3) => parts.push({ name: `dowel_${i3 + 1}`, geometry: d.geometry }));
+    dowelsFor(list).forEach((d, i3) => parts.push({ name: `dowel_${i3 + 1}`, geometry: d.geometry }));
     const tris = parts.reduce((s2, p) => s2 + p.geometry.index.count / 3, 0);
     if (tris > 12e5) {
       toast(`\u8FD9\u6B21\u8981\u5199 ${(tris / 1e6).toFixed(1)}M \u9762\uFF0C\u6587\u4EF6\u4F1A\u5F88\u5927\uFF1B\u5207\u7247\u8F6F\u4EF6\u53EF\u80FD\u5403\u4E0D\u6D88\uFF0C\u5EFA\u8BAE\u5BFC\u51FA\u8303\u56F4\u9009\u300C\u4EC5\u4FEE\u6539\u7684\u96F6\u4EF6\u300D`, "err");
@@ -58896,7 +62464,7 @@ $("#btnExport3mf").addEventListener("click", async () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "dowel_result.3mf";
+    a.download = exportStem() + ".3mf";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -58917,7 +62485,7 @@ $("#btnExport").addEventListener("click", async () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "dowel_result.zip";
+    a.download = exportStem() + ".zip";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -59051,7 +62619,7 @@ function updateFitNote() {
 function updateParamNote(type) {
   const notes = {
     plug: "\u63D2\u9500\uFF1A\u9500\u957F\u5728 B \u4E0A\uFF0C\u53EA\u7ED9 A \u6316\u5B54\uFF1B\u9002\u5408\u53EA\u6539\u4E00\u4FA7\u7684\u573A\u5408\u3002",
-    dowel: "\u9500\u9489\uFF1A\u4E24\u4EF6\u5404\u6316\u4E00\u4E2A\u76F2\u5B54\uFF0C\u53E6\u751F\u6210\u72EC\u7ACB\u9500\u9489\uFF08\u63A8\u8350\uFF0C\u9500\u9489\u53EF\u5367\u6253\uFF09\u3002"
+    dowel: "\u9500\u9489\uFF1A\u4E24\u4EF6\u5404\u6316\u4E00\u4E2A\u76F2\u5B54\uFF0C\u53E6\u751F\u6210\u72EC\u7ACB\u9500\u9489\uFF08\u63A8\u8350\uFF09\u3002\u84DD\u8272\u51CF\u53BB\u7EA2\u8272 \u2192 \u7EA2\u8272\u4EF6\u88AB\u84DD\u8272\u524A\u6389\u4E00\u5C42\uFF1B\u7EA2\u8272\u51CF\u53BB\u84DD\u8272 \u2192 \u84DD\u8272\u4EF6\u88AB\u7EA2\u8272\u524A\u6389\u4E00\u5C42\u3002"
   };
   $("#paramNote").textContent = notes[type] || notes.dowel;
 }
@@ -59087,16 +62655,38 @@ function refreshMarkers() {
     placeCylinder(m, plan, params.size / 2, state.info.normal, state.manual[i3], params);
   });
 }
+$("#btnPickCustom")?.addEventListener("click", () => setSplitFlow("custom"));
+$("#btnPickRing")?.addEventListener("click", () => setSplitFlow("ring"));
+$("#btnBackPick")?.addEventListener("click", backToPick);
+$("#btnBackPick2")?.addEventListener("click", backToPick);
 document.querySelectorAll("#gizmoMode button").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (state.split.mesh && !state.split.cutterShown) {
+      setCutterVisible(true);
+      syncSplit();
+    }
     document.querySelectorAll("#gizmoMode button").forEach((b) => b.classList.remove("on"));
     btn.classList.add("on");
-    transform.setMode(btn.dataset.mode);
+    const mode = btn.dataset.mode || "translate";
+    transform.setMode(mode);
     transform.setSpace("local");
     transform.showX = true;
     transform.showY = true;
-    transform.showZ = true;
+    transform.showZ = mode !== "scale";
+    if (mode === "scale") toast("\u62D6\u767D\u8272\u5C0F\u65B9\u5757\uFF1A\u5F80\u5916\u62C9\u5200\u53D8\u5927\uFF0C\u5F80\u91CC\u6536\u5200\u53D8\u5C0F");
   });
+});
+document.querySelectorAll("#cutShape button").forEach((btn) => {
+  btn.addEventListener("click", () => setCutShape(btn.dataset.shape));
+});
+$("#chkWholeCut")?.addEventListener("change", (e) => {
+  if (!state.split.mesh) return;
+  if (e.target.checked) coverWholePart();
+  else {
+    state.split.mode = "local";
+    document.querySelectorAll("#splitMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "local"));
+    applyCutter(null, null, Math.max(4, Math.min(state.split.diag * 0.25, 30)));
+  }
 });
 document.querySelectorAll("#splitMode button").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -59113,8 +62703,7 @@ document.querySelectorAll("#splitMode button").forEach((btn) => {
 });
 $("#splitSquare").addEventListener("change", (e) => {
   if (!state.split.mesh) return;
-  state.split.shape = e.target.checked ? "square" : "disc";
-  syncSplit();
+  setCutShape(e.target.checked ? "square" : "disc");
 });
 $("#splitOrient").addEventListener("change", (e) => {
   state.split.orient = e.target.value;
@@ -59131,12 +62720,52 @@ $("#btnSplitStart").addEventListener("click", () => {
 });
 $("#btnSplitOk").addEventListener("click", confirmSplit);
 $("#btnSplitUndo").addEventListener("click", undoSplit);
-$("#btnLasso").addEventListener("click", startLasso);
+$("#btnLasso").addEventListener("click", () => {
+  ringYield();
+  startLasso();
+});
+$("#btnRing")?.addEventListener("click", () => {
+  if (ring.active) endRing(true);
+  else startRing();
+});
+$("#btnRingUndo")?.addEventListener("click", ringUndo);
+$("#btnRingClear")?.addEventListener("click", ringClear);
+$("#btnRingDone")?.addEventListener("click", () => endRing(true));
+$("#btnRingCancel")?.addEventListener("click", () => endRing(false));
+$("#btnRingCalc")?.addEventListener("click", () => withHeavyLoading("\u6B63\u5728\u8BA1\u7B97\u9884\u89C8\u2026", () => runRingPreview(true)));
+$("#chkRingRotate")?.addEventListener("change", (e) => {
+  ring.leftRotate = !!e.target.checked;
+  if (ring.active) ringApplyMouseButtons();
+});
+$("#chkRingHideCutOff")?.addEventListener("change", (e) => {
+  ring.hideCutOff = !!e.target.checked;
+  if (ring.active) {
+    clearCutOff();
+    scheduleRingPreview();
+  }
+});
+$("#btnShowCutter").addEventListener("click", () => {
+  if (!state.split.mesh) return;
+  ringYield();
+  if (state.split.flow !== "custom") {
+    setSplitFlow("custom");
+    return;
+  }
+  setCutterVisible(true);
+  syncSplit();
+  toast("\u5207\u5200\u5DF2\u6446\u51FA\uFF1A\u62D6\u7BAD\u5934\u79FB\u52A8\u3001\u62D6\u5706\u73AF\u65CB\u8F6C\u3001\u62D6\u65B9\u5757\u7F29\u653E");
+});
 $("#btnSplitFit").addEventListener("click", () => withHeavyLoading("\u6B63\u5728\u8BA1\u7B97\u622A\u9762\u2026", () => fitCutterToPart(true)));
 $("#btnSplitPreview").addEventListener("click", () => withHeavyLoading("\u6B63\u5728\u8BA1\u7B97\u5207\u9762\u9884\u89C8\u2026", () => runSplitPreview(true)));
-$("#btnSplitWhole").addEventListener("click", coverWholePart);
+$("#btnSplitWhole").addEventListener("click", () => {
+  ringYield();
+  coverWholePart();
+});
 $("#splitPos").addEventListener("input", (e) => {
   if (!state.split.mesh) return;
+  ringYield();
+  touchCutter();
+  if (!state.split.cutterShown) setCutterVisible(true);
   const d = parseFloat(e.target.value) || 0;
   $("#splitPosVal").textContent = d.toFixed(1) + " mm";
   splitDisc.position.copy(state.split.basePos).addScaledVector(state.split.baseNormal, d);
@@ -59144,6 +62773,9 @@ $("#splitPos").addEventListener("input", (e) => {
 });
 $("#splitRot").addEventListener("input", (e) => {
   if (!state.split.mesh) return;
+  ringYield();
+  touchCutter();
+  if (!state.split.cutterShown) setCutterVisible(true);
   const deg = parseFloat(e.target.value) || 0;
   $("#splitRotVal").textContent = deg + "\xB0";
   splitDisc.quaternion.copy(state.split.baseQuat);
@@ -59152,6 +62784,9 @@ $("#splitRot").addEventListener("input", (e) => {
 });
 $("#splitRadius").addEventListener("input", (e) => {
   if (!state.split.mesh) return;
+  ringYield();
+  touchCutter();
+  if (!state.split.cutterShown) setCutterVisible(true);
   const v = Math.max(1, parseFloat(e.target.value) || 10);
   state.split.radius = v;
   state.split.mode = "local";
@@ -59161,6 +62796,9 @@ $("#splitRadius").addEventListener("input", (e) => {
 });
 $("#splitKerf").addEventListener("input", (e) => {
   if (!state.split.mesh) return;
+  ringYield();
+  touchCutter();
+  if (!state.split.cutterShown) setCutterVisible(true);
   const v = Math.max(KERF_MIN, parseFloat(e.target.value) || 0.2);
   state.split.kerf = v;
   $("#splitKerfVal").textContent = v.toFixed(2) + " mm";
@@ -59168,6 +62806,7 @@ $("#splitKerf").addEventListener("input", (e) => {
 });
 $("#btnSplitGrow").addEventListener("click", () => {
   if (!state.split.mesh) return;
+  ringYield();
   const s = state.split;
   applyCutter(null, null, Math.min(s.diag, s.radius * 1.5 + 2));
   toast(`\u4F5C\u7528\u534A\u5F84\u52A0\u5927\u5230 ${s.radius.toFixed(1)} mm`);
@@ -59185,6 +62824,9 @@ $("#btnSplitCancel").addEventListener("click", () => {
 });
 $("#btnSplitFlip").addEventListener("click", () => {
   if (!state.split.mesh) return;
+  ringYield();
+  touchCutter();
+  if (!state.split.cutterShown) setCutterVisible(true);
   splitDisc.rotateY(Math.PI);
   syncSplit();
   rebaseSplit();
@@ -59210,6 +62852,7 @@ $("#btnNextJoint").addEventListener("click", () => {
   state.a = null;
   state.b = null;
   afterSelection();
+  setGenDone(false);
   setStep(2);
   frameModel();
   $("#btnNextJoint").classList.add("hidden");
@@ -59253,12 +62896,236 @@ $("#btnAnalyze").addEventListener("click", () => {
 $("#btnGenerate").addEventListener("click", doGenerate);
 function updateStats() {
   const tris = totalTris();
-  $("#stats").innerHTML = `${state.parts.length} \u4EF6 \xB7 ${fmtTris(tris)}\u9762` + (state.dowels.length ? ` \xB7 ${state.dowels.length} \u9500` : "");
+  const el = $("#stats");
+  if (!el) return;
+  el.textContent = `${state.parts.length} \u4EF6 \xB7 ${fmtTris(tris)}\u9762` + (state.dowels.length ? ` \xB7 ${state.dowels.length} \u9500` : "");
+  el.dataset.perf = state.perfSkipped && state.step >= 2 ? "\u9884\u89C8\u5DF2\u964D\u7EA7" : "";
+}
+function initUI() {
+  document.querySelectorAll("#stepper .step").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.disabled) return;
+      const n = +btn.dataset.step;
+      if (n === 2 && !state.parts.length) return;
+      if (n === 3 && !(state.a && state.b && state.info)) {
+        toast("\u5148\u9009\u4E24\u4E2A\u76F8\u8FDE\u7684\u96F6\u4EF6", "err");
+        return;
+      }
+      if (n === 4 && state.placeMode === "manual" && !state.manual.length) {
+        toast("\u5148\u653E\u7F6E\u81F3\u5C11\u4E00\u6839\u9500\u9489", "err");
+        return;
+      }
+      if (n !== 2 && state.split.mesh) exitSplit();
+      setStep(n);
+    });
+  });
+  const keys = $("#keysPanel");
+  const openKeys = () => keys.classList.remove("hidden");
+  const closeKeys = () => keys.classList.add("hidden");
+  $("#btnKeys")?.addEventListener("click", openKeys);
+  $("#btnKeysClose")?.addEventListener("click", closeKeys);
+  $("#btnKeysOk")?.addEventListener("click", closeKeys);
+  keys?.addEventListener("click", (e) => {
+    if (e.target === keys) closeKeys();
+  });
+  $("#btnExportTop")?.addEventListener("click", openDrawer);
+  $("#btnExportNow")?.addEventListener("click", openDrawer);
+  $("#btnDrawerClose")?.addEventListener("click", closeDrawer);
+  $("#drawerBackdrop")?.addEventListener("click", closeDrawer);
+  $("#btnBackStep3")?.addEventListener("click", () => {
+    const h = undoLast();
+    if (!h) return;
+    setStep(3);
+    const backManual = h.placeMode === "manual" && h.positions && h.positions.length;
+    clearManual();
+    setPlaceMode(backManual ? "manual" : "auto");
+    if (backManual) {
+      h.positions.forEach((p) => addManualPeg(p.clone()));
+    }
+    focusOnInterface(1.3);
+    toast(backManual ? `\u5DF2\u64A4\u9500\uFF0C\u56DE\u5230\u624B\u52A8\u5E03\u70B9\uFF08${state.manual.length} \u6839\u8FD8\u5728\uFF09\uFF1B\u8981\u6362\u5173\u8282\u70B9\u9876\u680F\u300C2 \u9009\u5173\u8282\u300D` : "\u5DF2\u64A4\u9500\u8FD9\u4E00\u7EC4\uFF0C\u56DE\u5230\u5E03\u70B9\uFF1B\u8981\u6362\u5173\u8282\u70B9\u9876\u680F\u300C2 \u9009\u5173\u8282\u300D");
+  });
+  $("#fileInfo")?.addEventListener("click", () => {
+    if (state.parts.length) {
+      if (state.split.mesh) exitSplit();
+      setStep(1);
+    }
+  });
+  $("#fileInfo")?.style.setProperty("cursor", "pointer");
+  $("#btnPickHero")?.addEventListener("click", () => $("#fileInput").click());
+  $("#btnPickAgain")?.addEventListener("click", () => $("#fileInput").click());
+  $("#btnClearA")?.addEventListener("click", () => {
+    state.a = null;
+    state.b = null;
+    afterSelection();
+    toast("\u5DF2\u6E05\u9664 A/B");
+  });
+  $("#btnClearB")?.addEventListener("click", () => {
+    state.b = null;
+    afterSelection();
+    toast("\u5DF2\u6E05\u9664 B");
+  });
+  $("#btnFocus")?.addEventListener("click", () => {
+    if (!(state.a && state.b && state.info)) {
+      toast("\u5148\u9009\u4E24\u4E2A\u76F8\u8FDE\u7684\u96F6\u4EF6", "err");
+      return;
+    }
+    viewFromInterface();
+    toast("\u5DF2\u805A\u7126\u63A5\u53E3");
+  });
+  $("#btnResetView")?.addEventListener("click", () => {
+    resetView();
+    if (state.parts.length) frameModel();
+    toast("\u89C6\u56FE\u5DF2\u91CD\u7F6E");
+  });
+  $("#btnGuideClose")?.addEventListener("click", () => {
+    prefs.guideClosed = true;
+    savePrefs();
+    $("#guide2")?.classList.add("hidden");
+  });
+  const syncGroup = (groupSel, selectId, key2, onChange) => {
+    const group = document.querySelector(groupSel);
+    const sel = $("#" + selectId);
+    if (!group || !sel) return;
+    group.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-" + key2 + "]");
+      if (!btn) return;
+      group.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === btn));
+      sel.value = btn.dataset[key2];
+      onChange && onChange(sel.value);
+    });
+  };
+  syncGroup("#shapeGroup", "shape", "shape", () => {
+    refreshMarkers();
+    updateCutPreview();
+    scheduleCutPreview();
+    scheduleAutoPreview();
+  });
+  syncGroup("#styleGroup", "style", "style", () => {
+    refreshMarkers();
+    updateCutPreview();
+    scheduleCutPreview();
+    scheduleAutoPreview();
+  });
+  const adv = $("#advBox");
+  if (adv) {
+    adv.open = !!prefs.advOpen;
+    adv.addEventListener("toggle", () => {
+      prefs.advOpen = adv.open;
+      savePrefs();
+    });
+  }
+  const scope = $("#exportScope");
+  if (scope) {
+    scope.value = prefs.exportScope || "all";
+    scope.addEventListener("change", () => {
+      prefs.exportScope = scope.value;
+      savePrefs();
+    });
+  }
+  $("#btnSplitClose")?.addEventListener("click", () => exitSplit());
+  document.querySelectorAll("[data-forward]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = $("#" + btn.dataset.forward);
+      if (target) target.click();
+    });
+  });
+  const typing = (el) => !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+  window.addEventListener("keydown", (e) => {
+    if (ring.active) return;
+    if (e.key === "Escape") {
+      if (keys && !keys.classList.contains("hidden")) {
+        closeKeys();
+        return;
+      }
+      if ($("#exportDrawer")?.classList.contains("open")) {
+        closeDrawer();
+        return;
+      }
+      return;
+    }
+    if (typing(e.target)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (!$("#btnUndo")?.disabled) $("#btnUndo")?.click();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k >= "1" && k <= "4") {
+      const b = document.querySelector(`#stepper .step[data-step="${k}"]`);
+      if (b && !b.disabled) {
+        e.preventDefault();
+        b.click();
+      }
+      return;
+    }
+    switch (k) {
+      case "?":
+        e.preventDefault();
+        openKeys();
+        break;
+      case "/":
+        if (e.shiftKey) {
+          e.preventDefault();
+          openKeys();
+        }
+        break;
+      case "f":
+        $("#btnFocus")?.click();
+        break;
+      case "0":
+      case "home":
+        e.preventDefault();
+        $("#btnResetView")?.click();
+        break;
+      case "e":
+        $("#btnExplode")?.click();
+        break;
+      case "x":
+        $("#btnXray")?.click();
+        break;
+      case "s":
+        $("#btnSection")?.click();
+        break;
+      case "i":
+        $("#btnIsolate")?.click();
+        break;
+      case "g":
+        if (state.split.mesh) document.querySelector('#gizmoMode button[data-mode="translate"]')?.click();
+        break;
+      case "r":
+        if (state.split.mesh) document.querySelector('#gizmoMode button[data-mode="rotate"]')?.click();
+        break;
+      case "l":
+        if (state.split.mesh) $("#btnLasso")?.click();
+        break;
+      case "enter":
+        if (state.split.mesh) $("#btnSplitOk")?.click();
+        else if (!$("#btnGenerate")?.disabled) $("#btnGenerate")?.click();
+        break;
+      case "delete":
+      case "backspace":
+        if (state.step === 3 && state.placeMode === "manual" && state.manual.length) {
+          e.preventDefault();
+          state.manual.pop();
+          refreshMarkers();
+          updateStepButtons();
+          scheduleAutoPreview();
+          toast("\u5DF2\u5220\u9664\u6700\u540E\u4E00\u6839\u624B\u52A8\u9500\u9489");
+        }
+        break;
+    }
+  });
+  setFoot("step1");
+  renderSlots();
+  if (!prefs.guideClosed) $("#guide2")?.classList.remove("hidden");
 }
 (async () => {
   try {
     await initManifold();
     $("#fileInfo").textContent = "\u5C31\u7EEA \xB7 \u62D6\u5165\u6A21\u578B\u5F00\u59CB";
+    initUI();
   } catch (e) {
     console.error(e);
     toast("\u51E0\u4F55\u5185\u6838\u52A0\u8F7D\u5931\u8D25\uFF1A" + e.message, "err");
@@ -59266,6 +63133,13 @@ function updateStats() {
 })();
 window.__dowel = {
   state,
+  renderer,
+  invalidate,
+  splitDisc,
+  COLORS: { a: COL_A, b: COL_B, cut: COL_CUT },
+  get frames() {
+    return frameCounter;
+  },
   addManualAtUV(du, dv) {
     if (!state.info) return false;
     const { center, u, v } = state.info;
@@ -59296,6 +63170,116 @@ window.__dowel = {
   startLasso,
   finishLasso,
   cancelLasso,
+  /* v2.4 表面画圈 */
+  startRing,
+  endRing,
+  ringUndo,
+  ringClear,
+  runRingPreview,
+  /** 测试 / 截图用：把相机绕当前目标点转到指定方位角（度）、仰角（度） */
+  orbitTo(azDeg, elDeg, dist) {
+    const t = controls.target;
+    const az = MathUtils.degToRad(azDeg), el = MathUtils.degToRad(elDeg);
+    const d = dist || camera.position.distanceTo(t);
+    camera.position.set(
+      t.x + d * Math.cos(el) * Math.cos(az),
+      t.y + d * Math.cos(el) * Math.sin(az),
+      t.z + d * Math.sin(el)
+    );
+    controls.update();
+    invalidate();
+  },
+  get orbitInfo() {
+    const off = camera.position.clone().sub(controls.target);
+    return {
+      target: controls.target.toArray(),
+      dist: +off.length().toFixed(3),
+      az: +MathUtils.radToDeg(Math.atan2(off.y, off.x)).toFixed(2),
+      el: +MathUtils.radToDeg(Math.asin(off.z / Math.max(1e-9, off.length()))).toFixed(2)
+    };
+  },
+  /** 注入一笔（[{x,y} 画布坐标]），走与真实笔完全相同的路径 */
+  ringStroke(screenPts) {
+    if (!ring.active || !state.split.mesh) return false;
+    const r = canvas.getBoundingClientRect();
+    ring.cur = { pts: [] };
+    for (const q of screenPts) {
+      const hit = surfaceHitAt(q.x, q.y, r, state.split.mesh);
+      ring.cur.pts.push({ sx: q.x, sy: q.y, p: hit ? hit.p : null, n: hit ? hit.n : null });
+    }
+    const cur = ring.cur;
+    ring.cur = null;
+    if (cur.pts.length >= 2) {
+      ring.strokes.push(cur);
+      ringThin();
+    }
+    recomputeRing(true);
+    return true;
+  },
+  get ringState() {
+    return {
+      active: ring.active,
+      drawing: ring.drawing,
+      strokes: ring.strokes.length,
+      points: ringAllPoints().pts.length,
+      coverage: +ring.coverage.toFixed(1),
+      closed: ring.closed,
+      status: ring.status,
+      cutterShown: state.split.cutterShown,
+      controlsEnabled: controls.enabled,
+      mouseButtons: { ...controls.mouseButtons },
+      solidVisible: ringLineSolid.visible,
+      inferredVisible: ringLineInferred.visible,
+      cutOffVisible: cutOffMesh.visible
+    };
+  },
+  get ringInfo() {
+    const f = ring.fit;
+    if (!f) return null;
+    return {
+      ok: f.ok,
+      method: f.method,
+      confidence: f.confidence,
+      point: f.point ? f.point.toArray() : null,
+      normal: f.normal ? f.normal.toArray() : null,
+      radius: +f.radius.toFixed(3),
+      ringRadius: +f.ringRadius.toFixed(3),
+      coverage: +f.coverage.toFixed(1),
+      roundness: +f.roundness.toFixed(4),
+      closed: f.closed,
+      warnings: f.warnings.slice(),
+      diag: ring.diag ? {
+        tier: ring.diag.tier,
+        big: !!ring.diag.big,
+        grown: !!ring.diag.grown,
+        chk: ring.diag.chk || null,
+        separated: ring.diag.pv ? !!ring.diag.pv.separated : null,
+        error: ring.diag.pv ? ring.diag.pv.error : null,
+        sideSmall: ring.diag.pv ? ring.diag.pv.sideSmall : null,
+        hasGeoSmall: !!(ring.diag.pv && ring.diag.pv.geoSmall),
+        volA: ring.diag.pv ? ring.diag.pv.volA : null,
+        volB: ring.diag.pv ? ring.diag.pv.volB : null
+      } : null,
+      cutOff: ring.cutOff,
+      section: ring.section ? {
+        radius: +ring.section.radius.toFixed(3),
+        sectionR: +ring.section.sectionR.toFixed(3),
+        offset: +ring.section.offset.toFixed(3),
+        contours: ring.section.contours,
+        closed: ring.section.closed,
+        point: ring.section.point.toArray().map((v) => +v.toFixed(3)),
+        tried: ring.section.tried
+      } : null
+    };
+  },
+  showCutter() {
+    setCutterVisible(true);
+    syncSplit();
+  },
+  hideCutter() {
+    setCutterVisible(false);
+    syncSplit();
+  },
   camera,
   findVisiblePoint(name) {
     const p = state.parts.find((x3) => x3.name === name);
@@ -59418,8 +63402,10 @@ window.__dowel = {
       radius: +state.split.radius.toFixed(2),
       kerf: +state.split.kerf.toFixed(3),
       shape: state.split.shape,
+      flow: state.split.flow,
       mode: state.split.mode,
       orient: state.split.orient,
+      shown: state.split.cutterShown,
       diag: +state.split.diag.toFixed(1)
     } : null;
   },
@@ -59460,9 +63446,46 @@ window.__dowel = {
     applyCutter(pt, nm, o.radius != null ? o.radius : null);
     return true;
   },
+  setSplitFlow: (f) => {
+    setSplitFlow(f);
+    return state.split.flow;
+  },
+  exportStem,
+  setCutShape: (s) => {
+    setCutShape(s);
+    return state.split.shape;
+  },
+  /* 只留切刀、把琥珀色锯缝预览收掉（截图 / 排查用） */
+  quietPreview: () => {
+    state.split.quiet = true;
+    clearSplitPreview();
+    updateFineVisibility();
+  },
+  get cutShapeDebug() {
+    const n = (g) => g && g.attributes && g.attributes.position ? g.attributes.position.count : -1;
+    return {
+      shape: state.split.shape,
+      discVerts: n(splitDisc.geometry),
+      ringVerts: n(splitRing.geometry),
+      zoneVerts: n(splitZone.geometry),
+      discScale: [+splitDisc.scale.x.toFixed(2), +splitDisc.scale.y.toFixed(2)],
+      shown: state.split.cutterShown,
+      fineVisible: !$("#splitFine")?.classList.contains("hidden"),
+      resultVisible: !$("#splitResult")?.classList.contains("hidden")
+    };
+  },
+  /* 模拟「拖缩放手柄」：直接把 splitDisc 的 scale 拉大，再走同一段回读逻辑 */
+  dragScale: (f) => {
+    if (!state.split.mesh) return null;
+    splitDisc.scale.set(state.split.radius * f, state.split.radius * f, 1);
+    adoptScaleRadius();
+    syncSplit();
+    return +state.split.radius.toFixed(2);
+  },
   undoSplit,
   moveSplitAlongNormal(d) {
     if (!state.split.mesh) return;
+    if (!state.split.cutterShown) setCutterVisible(true);
     splitDisc.position.addScaledVector(state.split.normal, d);
     syncSplit();
   },

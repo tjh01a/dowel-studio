@@ -53,6 +53,23 @@ check('U1 默认半径远小于包围盒对角线', s1.radius < s1.diag * 0.35, 
 check('U1 默认锯缝 0.2', Math.abs(s1.kerf - 0.2) < 1e-6, String(s1.kerf));
 check('U1 默认圆盘', s1.shape === 'disc', s1.shape);
 
+console.log('\n== U1b 进切割不摆切刀；圈选时自动收起 ==');
+check('U1b 进入时切刀未显示', s1.shown === false, String(s1.shown));
+check('U1b 提示还没摆刀', /切刀还没摆出来/.test(await ev(() => document.querySelector('#splitInfo').textContent)));
+await ev(() => window.__dowel.confirmSplit());
+await sleep(400);
+check('U1b 未定切面时确认切割无效', await ev(() => window.__dowel.splitUndoDepth === 0));
+await ev(() => document.querySelector('#btnPickCustom').click());
+await sleep(400);
+check('U1b 点「手动摆切刀」后显示', (await ev(() => window.__dowel.splitInfo)).shown === true);
+await ev(() => window.__dowel.startLasso());
+await sleep(250);
+check('U1b 圈选时切刀收起', (await ev(() => window.__dowel.splitInfo)).shown === false);
+await ev(() => window.__dowel.cancelLasso());
+await sleep(250);
+check('U1b 取消圈选后切刀回来', (await ev(() => window.__dowel.splitInfo)).shown === true);
+check('U1b 切刀显示时状态行有位置', /位置/.test(await ev(() => document.querySelector('#splitInfo').textContent)));
+
 console.log('\n== U2 圈选：自动判断朝向 ==');
 // 在画布中心附近画一个圈（模型应该就在那儿）
 const box = await ev(() => {
@@ -78,7 +95,7 @@ console.log('     圈选结果：', JSON.stringify(s2.lasso));
 
 console.log('\n== U3 预览：能看出切没切断 ==');
 check('U3 预览已生成', !!s2.pv && s2.pv.ok === true, JSON.stringify(s2.pv && s2.pv.error));
-check('U3 有红色锯缝网格', s2.pv.meshes >= 1, String(s2.pv.meshes));
+check('U3 有琥珀色锯缝网格', s2.pv.meshes >= 1, String(s2.pv.meshes));
 check('U3 有切面交线', s2.pv.outlineSegs > 0, String(s2.pv.outlineSegs));
 check('U3 状态行有内容', s2.pv.status.length > 0, s2.pv.status);
 check('U3 锯缝体积 > 0', s2.pv.kerfVolume > 0, String(s2.pv.kerfVolume));
@@ -229,13 +246,16 @@ await sleep(150);
 check('U11 切刀形状可切方片', (await ev(() => window.__dowel.splitInfo)).shape === 'square');
 
 console.log('\n== U12 圈选取消不改变切刀 ==');
+const geomOf = () => ev(() => { const { shown, ...rest } = window.__dowel.splitInfo; return JSON.stringify(rest); });
+const beforeCancel = await geomOf();
 await ev(() => window.__dowel.startLasso());
 await sleep(150);
-const beforeCancel = await ev(() => JSON.stringify(window.__dowel.splitInfo));
+check('U12 圈选中切刀收起', (await ev(() => window.__dowel.splitInfo)).shown === false);
 await ev(() => window.__dowel.cancelLasso && window.__dowel.cancelLasso());
 await sleep(150);
-const afterCancel = await ev(() => JSON.stringify(window.__dowel.splitInfo));
+const afterCancel = await geomOf();
 check('U12 取消后切刀不变', beforeCancel === afterCancel, beforeCancel + ' vs ' + afterCancel);
+check('U12 取消后切刀重新显示', (await ev(() => window.__dowel.splitInfo)).shown === true);
 
 console.log('\n== U13 离开切割模式会清干净 ==');
 await ev(() => window.__dowel.exitSplit());

@@ -10,6 +10,8 @@ function collectMeshes(root, baseName) {
   root.updateMatrixWorld(true);
   root.traverse((o) => {
     if (!o.isMesh || !o.geometry) return;
+    const src = o.geometry.attributes.position;
+    if (!src || src.count < 3) return;   // 先检查，避免给空网格白 clone 一份
     const geo = o.geometry.clone();
     geo.applyMatrix4(o.matrixWorld);
     if (!geo.attributes.position || geo.attributes.position.count < 3) return;
