@@ -37,11 +37,22 @@ AI 拆件、网上下载的手办模型，零件之间往往只是「摆在一�
 
 ![彩色 3MF](docs/images/color-3mf.png)
 
+## 文档导航
+
+| 文档 | 内容 |
+|---|---|
+| [deliverables/web/README_网页版.md](deliverables/web/README_网页版.md) | 面向使用者的完整说明：四步怎么走、整件切割两条路、导出什么、常见问题（带截图） |
+| [deliverables/web/技术文档_销钉工坊_功能与实现详解.md](deliverables/web/技术文档_销钉工坊_功能与实现详解.md) | 面向开发的实现细节：数据结构、几何算法、状态机、事件表、测试清单 |
+| [docs/DEVLOG.md](docs/DEVLOG.md) | 逐版开发日志，含每个 bug 的根因与实测数字 |
+| [deliverables/web/docs/v2.5_切割交互重写报告.md](deliverables/web/docs/v2.5_切割交互重写报告.md) | 最新一版（v2.5.0）的需求、改法、测试与实测 |
+| [deliverables/web/docs/](deliverables/web/docs/) | 历史各版报告（v2.0 ~ v2.4） |
+| [deliverables/web/](deliverables/web/) | 各版开工前的计划书（`计划书_v2.0` ~ `计划书_v2.4`） |
+
 ## 快速开始
 
 ### 方式一：下载便携包（推荐给普通用户）
 
-1. 到 [Releases](../../releases) 下载 `DowelStudio_v2.1.0_portable.zip`；
+1. 到 [Releases](https://github.com/tjh01a/dowel-studio/releases) 下载便携包 zip（已发布的最新便携包是 **v1.3.1**；v2.x 的功能请用下面的方式二从源码构建）；
 2. 解压到任意目录，双击 **`启动网页工具.bat`**（需要 Python 3）；
 3. 浏览器自动打开 `http://127.0.0.1:8123/`，把模型拖进去即可。
 
@@ -106,7 +117,7 @@ AI 拆件的两件在装配位置常常互相插进去（实测三个关节 29.9
 ```
 .
 ├─ deliverables/
-│  ├─ web/                    ← 主程序（v1.1.1）
+│  ├─ web/                    ← 主程序（v2.5.0）
 │  │  ├─ src/
 │  │  │  ├─ main.js           场景、四步向导、交互、切割、导出
 │  │  │  ├─ geom.js           接触检测 / 探孔 / 布点 / 布尔 / 切分 / 传色
@@ -115,8 +126,10 @@ AI 拆件的两件在装配位置常常互相插进去（实测三个关节 29.9
 │  │  │  └─ loaders.js        STL/OBJ/3MF/GLB/FBX + 单位归一化
 │  │  ├─ dist/                可直接部署的静态站点（已构建）
 │  │  ├─ index.html / style.css / build.mjs / serve.py
+│  │  ├─ test_*.mjs           测试脚本（常用 14 个入口见技术文档 §7，另有历史脚本）
 │  │  ├─ 启动网页工具.bat
-│  │  └─ README_网页版.md     面向使用者的详细说明
+│  │  ├─ README_网页版.md     面向使用者的详细说明
+│  │  └─ docs/                 各版报告 + shots/ 截图
 │  ├─ dowel/                  早期方案：v0.1 CLI + v0.2.1 Blender 插件（历史）
 │  ├─ assets/                 报告插图脚本
 │  └─ 已拆件手办加销钉_可行性调研与实施计划书.docx
