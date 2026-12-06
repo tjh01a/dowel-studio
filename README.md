@@ -52,7 +52,7 @@ AI 拆件、网上下载的手办模型，零件之间往往只是「摆在一�
 
 ### 方式一：下载便携包（推荐给普通用户）
 
-1. 到 [Releases](https://github.com/tjh01a/dowel-studio/releases) 下载便携包 zip（已发布的最新便携包是 **v1.3.1**；v2.x 的功能请用下面的方式二从源码构建）；
+1. 到 [Releases](https://github.com/tjh01a/dowel-studio/releases) 下载 `DowelStudio_v2.5.0_portable.zip`；
 2. 解压到任意目录，双击 **`启动网页工具.bat`**（需要 Python 3）；
 3. 浏览器自动打开 `http://127.0.0.1:8123/`，把模型拖进去即可。
 
