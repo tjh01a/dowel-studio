@@ -24,6 +24,10 @@
 
 **测试**：新增 `test_default_clearance.mjs`（10 项，静态守卫 index.html / state.js / main.js 的默认值、hudFit 文案、warn 提示），登记进 `unit-format`；`test_v22` 里颜色语义那段显式点回「贴形」再断言（它测的是贴形预览配色），另补 2 条按需通路的颜色断言。实测快测 **24 文件 / 1073 条 / 36.1 s**、全量 **40 文件 / 1712 条 / 318.7 s** 全绿；界面基准三场景仍在容差内；便携包 v2.27.1 重建并过了 11 项启动校验。
 
+**上线（同日晚）**：commit `ba4004e` + `3eb659a`，tag `v2.27.1`，GitHub Release <https://github.com/tjh01a/dowel-studio/releases/tag/v2.27.1> 挂 `_portable.zip`（953 KB）/ `_source.zip`（912 KB）/ `SHA256SUMS.txt`。本机没有 `gh` CLI，Release 是用本机 git 凭据直接调 GitHub API 建的（curl `--data-binary` 传资产）。
+
+**发布前抓到一个会白屏的坑**：`release/` 里那份 v2.27.1 便携包是在其他 AI 加 Worker 之前打的，包里只有 `dist/bundle.js / index.html / manifold.wasm / style.css`——**没有 `dist/joint-worker.js`**，而 `bundle.js` 里写着 `new Worker(new URL("./joint-worker.js", import.meta.url), {type:"module"})`。用户解压双击就是加载失败。处理：`node make_release.mjs` 重新构建 + 打包（会先跑 `build.mjs`，双入口产物一起进包），再 `node verify_portable.mjs` 11 项全过，最后才上传。**教训：只要动了构建入口或 `dist` 产物清单，`release/` 里的旧 zip 一律重新打，别复用。**
+
 ---
 
 ## 2026-12-09（v2.27.0：阶段 7 —— 测试与发布治理）
