@@ -995,6 +995,7 @@ details.adv .adv-body { padding: 12px; background: var(--surface-1); border-radi
 /* 画圈模式下画布上方有三步引导条，把提示条挪到引导条下面，避免互相遮挡 */
 body.ring-on .toast { top: 152px; }
 .toast.err { border-left-color: var(--danger); background: #fffbfb; }
+.toast.warn { border-left-color: var(--warn, #f5a623); background: #fffdf7; }
 .toast.ok { border-left-color: var(--ok); background: #fbfefc; }
 
 /* Loading */
@@ -1324,6 +1325,7 @@ body.ring-on .toast { top: 152px; }
 /* 响应式 */
 @media (max-width: 1180px) {
   #app { grid-template-columns: 320px 1fr; }
+  #app.panel-collapsed { grid-template-columns: 0 1fr; }
   .brand-text span { display: none; }
   .stepper .step { padding: 0 8px; }
   .stepper .step span { display: none; }
@@ -1333,6 +1335,193 @@ body.ring-on .toast { top: 152px; }
   .file-chip { display: none; }
   .welcome { width: calc(100% - 32px); padding: 22px; }
 }
+
+/* ---- v2.22 只给读屏看的内容：留在无障碍树里，但一个像素都不占。
+   别改成 display:none / visibility:hidden —— 那样读屏也就读不到了。 ---- */
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- v2.20 侧栏收起：列宽归零即可。
+   #panel 本身 overflow:hidden，不需要 display:none ——
+   后者会让焦点留在一个不可见的按钮上，键盘用户会「按 Tab 掉进空气里」。
+   注意：收起/展开后要在 main.js 里手动 resize()，画布不会自己跟着变。 ---- */
+#app.panel-collapsed { grid-template-columns: 0 1fr; }
+#app.panel-collapsed #panel { border-right: 0; }
+#app.panel-collapsed #panel * { visibility: hidden; }
+
+/* ---- v2.21 小视口：侧栏改成盖在画布上的抽屉。
+   桌面那条「列宽归零」在这里被 1fr 覆盖 —— 同一个 panel-collapsed 类，两种形态：
+     ≥1025px：侧栏让出 360px 列，收起来就是列宽 0；
+     ≤1024px：侧栏不占列，盖在画布上，收起来是滑出屏幕。
+   复用同一个类，是为了「桌面收起 → 缩窄窗口」这类边界不会出现两套状态互相打架。
+   visibility 延迟 220ms：否则滑出动画会变成「瞬间消失」，也会让滑走的按钮留在 Tab 序列里。
+   （这一块必须放在上面三条之后：同类名同特异度，后写的赢。） ---- */
+.panel-backdrop { display: none; }
+
+@media (max-width: 1024px) {
+  /* minmax(0,1fr) 而不是 1fr：1fr 的下限是 auto（= 内容最小宽度），
+     顶栏那排按钮在 390 宽的手机上会把网格撑到 479 px，画布跟着变宽被裁掉。 */
+  #app, #app.panel-collapsed { grid-template-columns: minmax(0, 1fr); }
+  #topbar { gap: var(--sp-2); padding: 0 10px; }
+  .stepper .step { padding: 0 7px; }
+  #panel {
+    position: fixed;
+    top: 56px;              /* 让出顶栏，这样顶栏的开关始终点得到 */
+    left: 0; bottom: 0;
+    width: min(360px, 86vw);
+    z-index: 56;
+    border-right: 1px solid var(--line);
+    box-shadow: 0 18px 48px rgba(16, 24, 40, .18);
+    transition: transform 220ms var(--ease), visibility 0s;
+  }
+  #app.panel-collapsed #panel {
+    transform: translateX(-100%);
+    visibility: hidden;
+    border-right: 0;
+    transition: transform 220ms var(--ease), visibility 0s linear 220ms;
+  }
+  #app.panel-collapsed #panel * { visibility: inherit; }   /* 滑出过程内容仍可见 */
+
+  .panel-backdrop {
+    display: block;
+    position: fixed;
+    inset: 56px 0 0 0;
+    z-index: 55;
+    background: rgba(16, 24, 40, .28);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms var(--ease);
+  }
+  #app:not(.panel-collapsed) .panel-backdrop { opacity: 1; pointer-events: auto; }
+}
+
+/* 手机竖屏（≤560）：顶栏那排东西实在挤不下 —— 去掉品牌副标题、导出只留图标。
+   不做这个的话，390 宽下顶栏的最小宽度会把整个网格撑出去（画布被裁）。 */
+@media (max-width: 560px) {
+  .brand-text { display: none; }
+  .top-actions { gap: 2px; }
+  #btnExportTop { padding: 0 9px; }
+  #btnExportTop span { display: none; }
+}
+
+/* ---- v2.20 进场动效（时长与缓动见 src/ui/motion.js 的 MOTION / EASING）
+   只动 opacity 与 transform；不动画高度，也不做退场（旧卡立即隐藏）。 ---- */
+@keyframes enterStep {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+.enter-step { animation: enterStep 180ms cubic-bezier(.2, .7, .3, 1) both; }
+.enter-result { animation: enterStep 180ms cubic-bezier(.2, .7, .3, 1) both; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+  /* 再写一遍是给读 CSS 的人看的：这类动效是纯装饰，减少动效时根本不启动 */
+  .enter-step, .enter-result { animation: none !important; }
 }
+
+/* ---- v2.6 一起让位（多件联合布尔） ---- */
+.multi-hint { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.6; margin: 2px 0 6px; }
+.multi-hint b { color: var(--text-1); font-weight: 600; }
+.multi-list {
+  max-height: 176px; overflow: auto; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface-1);
+}
+.multi-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 9px; cursor: pointer;
+  font-size: var(--fs-xs); color: var(--text-2); border-bottom: 1px solid var(--line-subtle);
+}
+.multi-row:last-child { border-bottom: 0; }
+.multi-row:hover { background: var(--surface-3); box-shadow: inset 3px 0 0 #F5A623; color: var(--text-1); }
+.multi-row:hover .n { color: var(--text-2); }
+.multi-row.on { background: var(--accent-soft); color: var(--text-1); }
+.multi-row input { margin: 0; accent-color: var(--accent); }
+.multi-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multi-row .n { color: var(--text-4); font-variant-numeric: tabular-nums; }
+.multi-empty { padding: 10px; font-size: var(--fs-xs); color: var(--text-4); text-align: center; }
+.multi-foot { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.multi-foot .hint { margin: 0 0 0 auto; justify-content: flex-end; }
+.multi-foot .hint.warn { color: var(--warn, #b45309); }
+.history-row .h-sub { font-style: normal; color: var(--text-4); margin-left: 6px; font-size: var(--fs-xs); }
+
+/* ---------------------------------------------------------------- v2.23 语义徽章
+ * A / B / 切削 三个角色从「一个小色点」升级成「颜色 + 字母 + 形状」三重编码：
+ *   A = 圆形 + 字母 A ；B = 圆角方 + 字母 B ；切削 = 扁条 + 剪刀
+ * 色弱用户看不清红蓝，字母和轮廓形状仍然分得开。颜色仍来自 --sem-a / --sem-b / --sem-cut。
+ */
+.cdot, .ab-legend .cdot, .cut-legend .cdot, .fit-note .cdot {
+  display: inline-grid; place-items: center;
+  width: 16px; height: 16px; flex: none;
+  margin-right: 5px; vertical-align: -4px;
+  font: 700 11px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #fff;
+  border-radius: 50%;
+}
+.ab-legend .cdot.a, .cut-legend .cdot.a, .fit-note .cdot.a { background: var(--sem-a); border-radius: 50%; }
+.ab-legend .cdot.b, .cut-legend .cdot.b, .fit-note .cdot.b { background: var(--sem-b); border-radius: 3px; }
+.cut-legend .cdot.cut, .fit-note .cdot.cut { background: var(--sem-cut); border-radius: 2px; color: #3d2a00; }
+
+/* 状态图标：文字旁边的符号（✔ / ⚠ / ✕ / ?），比纯色块更早被扫到 */
+.st { display: inline-block; margin-right: 4px; font-style: normal; }
+.st.ok { color: var(--ok, #067647); }
+.st.warn { color: var(--warn, #b45309); }
+.st.bad { color: var(--danger, #b42318); }
+
+/* 高对比 / 强制颜色模式下，颜色会被系统覆盖 —— 让字母和描边顶上去 */
+@media (forced-colors: active) {
+  .cdot, .ab-legend .cdot, .cut-legend .cdot, .fit-note .cdot {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+}
+/* ---------------------------------------------------- 关节清单（v2.24 阶段 6） */
+.joint-list { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); }
+.joint-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "id name pegs badge" "acts acts acts acts";
+  gap: 4px 8px; align-items: center;
+  background: var(--surface-3); border: 1px solid var(--line-subtle);
+  border-radius: var(--r-sm); padding: 7px 10px; color: var(--text-2);
+}
+.joint-row.off { opacity: .55; }
+.joint-row .j-id { grid-area: id; font-weight: 700; color: var(--text-1); font-variant-numeric: tabular-nums; }
+.joint-row .j-name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.joint-row .j-name b { color: var(--text-1); }
+.joint-row .j-pegs { grid-area: pegs; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.joint-row .j-badge { grid-area: badge; font-size: 11px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.joint-row .j-acts { grid-area: acts; display: flex; gap: 4px; justify-content: flex-end; }
+.joint-row .j-acts button {
+  font: inherit; font-size: 11px; line-height: 1; padding: 4px 7px; cursor: pointer;
+  color: var(--text-2); background: #fff; border: 1px solid var(--line-subtle); border-radius: 6px;
+}
+.joint-row .j-acts button:hover { color: var(--text-1); border-color: var(--line); }
+.joint-row .j-issues { grid-column: 1 / -1; color: var(--warn); font-size: 11px; }
+/* 状态不只靠颜色（v2.23 约定）：徽章带文字，颜色只是辅助 */
+.j-badge.ok { color: #0b6b3a; background: #e8f6ee; border: 1px solid #bfe3cd; }
+.j-badge.warn { color: #7a4a00; background: #fff6e5; border: 1px solid #f0d9a8; }
+.j-badge.blocked { color: #8c1d18; background: #fdecea; border: 1px solid #f3b7b3; }
+.j-badge.stale { color: #40485a; background: #eef1f6; border: 1px solid #cfd6e2; }
+.joint-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* 会话恢复出来的关节（v2.26）：虚线边框，提醒「参数在、几何还没跑」 */
+.joint-row.stale { border-style: dashed; }
+.joint-row.stale .j-id { color: var(--text-2); }
+
+/* 导出抽屉里的「导出前先看一眼」（v2.26） */
+.drawer-summary {
+  border: 1px solid var(--line-subtle); border-radius: var(--r-sm);
+  background: var(--surface-3); padding: 10px 12px; font-size: var(--fs-sm); color: var(--text-2);
+}
+.drawer-summary b { color: var(--text-1); }
+.drawer-summary .ds-sum { margin: 4px 0 6px; font-variant-numeric: tabular-nums; }
+.drawer-summary .ds-line { display: flex; gap: 6px; align-items: baseline; margin: 3px 0; }
+.drawer-summary .ds-more { color: var(--text-3); }
+.drawer-summary .ds-warn { color: var(--warn); margin-top: 6px; }
+.drawer-summary .ds-ok { color: var(--ok); margin-top: 6px; }

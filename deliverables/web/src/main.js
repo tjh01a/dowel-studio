@@ -8,78 +8,66 @@ import JSZip from 'jszip';
 import { FBXExporter } from '@comfyorg/fbx-exporter-three';
 import { build3MF } from './export3mf.js';
 import { parseFiles } from './loaders.js';
-import { initManifold, analyzeContact, interfaceFromPlane, generate, insidePoly, distToPoly, planPeg, placePegs, bvhOf, measureOverlap, cutNormal, previewCarve, splitLocal, previewSplit, cutOutline, shapeAxes, fitCutterToPoints, refineCutterBySection, refineCutterFromSection, planeSegments, sectionContours, clearManifoldCache, KERF_MIN, cutterFromRing, ringCirclePoints, outlineStats, sectionContourCount } from './geom.js';
+/* v2.14 阶段 4：纯函数层抽出（颜色 / 字符串 / 下载），模块内不得依赖 UI 状态 */
+import { COL_A, COL_A_EM, COL_B, COL_B_EM, COL_CUT } from './core/colors.js';
+import { badgeHtml, roleLabel, roleName } from './ui/semantic.js';
+import { exportStem as stemOf, safeName, fmtTris } from './core/text.js';
+import { saveBlob } from './io/download.js';
+import { createState, resetModelFields } from './workflow/state.js';
+import { createRefresher } from './workflow/refresh.js';
+/* v2.17 阶段 4 第三刀：布点模块 —— 决策与话术先搬出去，渲染留在 main.js */
+import { previewPlanOf } from './pins/propose.js';
+import { previewNote } from './pins/notes.js';
+/* v2.18 阶段 4 第三刀：切割模块 —— 手势几何与采纳阈值，渲染与相机留在 main.js */
+import { minEnclosingCircle, thinStrokes, verticalNormal, pickSign } from './cutting/gesture.js';
+import { acceptSectionRadius, acceptRefinedRadius, adoptSectionNormal, suggestGrowRadius } from './cutting/decide.js';
+/* v2.22 阶段 5 第三刀：键盘焦点与读屏播报 —— 浮层把 Tab 圈住，提示发一个声音 */
+import { trapFocus } from './ui/focus.js';
+import { announce } from './ui/live.js';
+/* v2.19 阶段 4 第三刀：历史模块 —— 撤销只做决策，释放仍在 main.js（见 workflow/joints.js 开头的 C3） */
+import { makeJoint, totalPegs, lastPositions, findPairIndex, rollbackPair,
+  recordsTouching, planRestore, snapshotGeometries, changedParts as jointChangedParts,
+  dowelsFor as jointDowelsFor, historyRowsHTML } from './workflow/joints.js';
+/* v2.24 阶段 6 第一刀：关节清单 —— history 翻译成「人看的一张表」，状态/汇总只在这里算 */
+import { nextJointId, statusFromResult, stampJoint, jointRows, jointSummary,
+  summaryLine, sortRows, toggleDisabled, plainParams, JOINT_STATUS_TEXT } from './workflow/joint_list.js';
+/* v2.25 阶段 6 第二刀：多位置自动布点 —— 贪心最远点，间距不够就说原因 */
+/* v2.26 阶段 6 第三刀：项目会话 —— 只存关节与参数，几何重放；恢复一律标待重算 */
+import { SESSION_KEY, MAX_CHARS, snapshotSession, parseSession, sessionFits,
+  restoreJoints } from './workflow/session.js';
+/* v2.20 阶段 5 第一刀：动效契约 —— 时长与缓动的唯一真源，reduced-motion 在这里判 */
+import { enter } from './ui/motion.js';
+import { runJoint } from './boolean/client.js';
+import { initManifold, analyzeContact, interfaceFromPlane, geoToManifold, NotSolidError, insidePoly, distToPoly, planPeg, planPegAt, planPegOnSurface, planPegOnCutPlane, placePegsOnCutPlane, probeCutPlane, straddleOk, localNormalAt, placePegs, bvhOf, measureOverlap, cutNormal, splitLocal, previewSplit, cutOutline, shapeAxes, fitCutterToPoints, refineCutterBySection, refineCutterFromSection, planeSegments, sectionContours, clearManifoldCache, KERF_MIN, cutterFromRing, ringCirclePoints, outlineStats, sectionContourCount, probeAxis, carveStraightWall, carveByNeed, assemblyCheck, autoCutSize, plugSilhouette } from './geom.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* 主状态：字段清单、初始值与换模型时的复位都在 workflow/state.js（v2.15 阶段 4 第二刀） */
+const state = createState();
 
-const state = {
-  parts: [],
-  srcName: '',        // 导入的文件名（导出时拼「原名+销钉版」）
-  dowels: [],
-  a: null,
-  b: null,
-  info: null,
-  history: [],
-  busy: false,
-  placeMode: 'auto',
-  manual: [],
-  markers: [],
-  hoverPoint: null,
-  exploded: false,
-  explodedObj: null,
-  xray: false,
-  xrayParts: [],
-  sceneRadius: 30,
-  lastPegs: [],
-  isolate: false,
-  section: false,
-  step: 1,
-  maxStep: 1,
-  xrayPref: true,
-  cutMode: 'none',
-  palette: [],
-  split: {
-    mesh: null,
-    normal: new THREE.Vector3(1, 0, 0),
-    point: new THREE.Vector3(),
-    size: 20,            // 直径（兼容旧字段，等于 radius * 2）
-    radius: 10,          // 作用半径：切刀只在半径内下刀
-    kerf: 0.2,           // 锯缝厚度
-    shape: 'disc',       // 'disc' 圆 | 'square' 正方形 | 'hex' 六边形
-    flow: null,          // null 还没选 | 'custom' 自定义切刀 | 'ring' 画圈切刀
-    mode: 'local',       // 'local' 局部切刀 | 'whole' 整件两半
-    cutterShown: false,  // 切刀（切盘/圆环/手柄）是否已摆出来；进切割时先不显示，避免挡视线
-    orient: 'auto',      // 圈选朝向：auto / screen / vertical / horizontal / limb
-    basePos: new THREE.Vector3(),
-    baseNormal: new THREE.Vector3(1, 0, 0),
-    baseQuat: new THREE.Quaternion(),
-    diag: 100,           // 零件包围盒对角线，「覆盖整件」用
-  },
-  splitViewAdjusted: false,
-  splitHistory: [],
-  splitPreviewTimer: null,
-  splitPreviewToken: 0,
-  splitPreview: null,
-  splitPreviewMeshes: [],
-  lassoNote: null,
-  plans: [],
-  rings: [],
-  genRings: [],
-  autoRings: [],
-  autoPreviewTimer: null,
-  autoPreviewToken: 0,
-  cutPreviewMeshes: [],
-  cutPreviewTimer: null,
-  cutPreviewToken: 0,
-  analyzeToken: 0,
-};
+/* 界面刷新契约（v2.16）：改完 state 不要直接挨个调 updateXxx()，标脏再统一 flush。
+ * 「标了谁、按什么顺序刷」在 workflow/refresh.js 里写死，顺序不再靠记。
+ * 这里只负责把刷新项接到真实函数上 —— 键名必须与 REFRESH_ORDER 一致，拼错立即报错。 */
+const refresh = createRefresher({
+  colors: updateColors,
+  markers: refreshMarkers,
+  parts: renderParts,
+  slots: renderSlots,
+  multiFit: renderMultiFit,
+  stats: updateStats,
+  interface: renderInterfaceInfo,
+  assembly: updateAssemblyNote,
+  manual: updateManualUI,
+  history: updateHistoryUI,
+  splitUndo: updateSplitUndoButton,
+  stepButtons: updateStepButtons,
+});
 
 /* ---------------------------------------------------------------- 本机偏好 */
 const PREF_KEY = 'dowel.ui.prefs';
 const prefs = Object.assign(
-  { guideClosed: false, advOpen: false, exportScope: 'all', xray: true },
+  { guideClosed: false, advOpen: false, exportScope: 'all', xray: true, panelCollapsed: false },
   (() => { try { return JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); } catch (e) { return {}; } })()
 );
 function savePrefs() {
@@ -118,10 +106,7 @@ fill.position.set(-1, 0.8, -0.6);
 scene.add(fill);
 
 const baseMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.82, metalness: 0.06 });
-/* A 红 / B 蓝：与 style.css 的 --sem-a / --sem-b 保持一致 */
-const COL_A = 0xE5484D, COL_A_EM = 0x3A0A0C;
-const COL_B = 0x3B82F6, COL_B_EM = 0x0A1F3A;
-const COL_CUT = 0xF5A623;   // 切割/锯切：琥珀，避免与 A 红撞色
+/* A 红 / B 蓝 / 切割琥珀：语义冻结，真源在 core/colors.js（v2.14 抽出） */
 const matDowel = new THREE.MeshStandardMaterial({ color: 0xf2c14e, roughness: 0.5, metalness: 0.2 });
 
 let grid = null;
@@ -138,14 +123,17 @@ scene.add(ghost);
 
 const SEGS = { circle: 32, square: 4, hex: 6, triangle: 3 };
 const prevGeoCache = new Map();
-function previewGeo(shape, style) {
-  const key = shape + '|' + style;
+function previewGeo(shape, style, plug = false) {
+  const key = shape + '|' + style + '|' + plug;
   let g = prevGeoCache.get(key);
   if (!g) {
     const seg = SEGS[shape] || 32;
-    g = style === 'frustum'
-      ? new THREE.CylinderGeometry(0.78, 1, 1, seg, 1, false)
-      : new THREE.CylinderGeometry(1, 1, 1, seg, 1, false);
+    const profile = plug
+      ? [[style === 'frustum' ? 0.72 : 1, -0.5], [1, 0.5]]
+      : style === 'frustum' ? [[0.78, -0.5], [1, 0], [0.78, 0.5]]
+        : [[0.72, -0.5], [1, -0.45], [1, 0.45], [0.72, 0.5]];
+    const points = [[0, -0.5], ...profile, [0, 0.5]].map(([r, z]) => new THREE.Vector2(r, z));
+    g = new THREE.LatheGeometry(points, seg, Math.PI / 2).rotateX(Math.PI / 2);
     prevGeoCache.set(key, g);
   }
   return g;
@@ -343,6 +331,8 @@ function toast(msg, type = '') {
   el.className = 'toast ' + type;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), type === 'err' ? 6000 : 3200);
+  /* v2.22：toast 只负责「看得见」，声音统一从常驻的播报区发（它在 display:none 时不进无障碍树） */
+  announce(msg, { urgent: type === 'err' });
 }
 
 /* progress: null = 不确定进度；0–1 = 百分比 */
@@ -361,10 +351,6 @@ function setLoading(on, text = '处理中…', progress = null) {
   }
 }
 
-function fmtTris(n) {
-  return n >= 10000 ? (n / 10000).toFixed(1) + ' 万' : n.toLocaleString();
-}
-
 /* ---------------------------------------------------------------- 载入 */
 function clearModel() {
   // 先退出切割/圈选，取消所有延时预览，避免旧网格被带进新模型
@@ -381,21 +367,15 @@ function clearModel() {
     if (r.parent) r.parent.remove(r);
     if (r.material) r.material.dispose();
   }
-  state.markers = [];
-  state.rings = [];
-  state.genRings = [];
-  state.manual = [];
-  state.plans = [];
-  for (const h of state.history) {
-    if (h.oldA) h.oldA.dispose();
-    if (h.oldB) h.oldB.dispose();
-  }
+  /* 换模型：先由 joints 算出「所有快照几何」（A/B 的旧几何 + 一起让位零件的旧几何，已去重），
+     再统一释放。v2.19 之前这里只放了 oldA/oldB，漏了 extras[].oldGeo —— 每做一次
+     「多件一起让位」就在显存里多留一份零件几何，换模型也不回收。 */
+  for (const g of snapshotGeometries(state.history)) g.dispose();
   // 切割撤销栈里保存着被替换掉的原零件几何，换模型时一起释放
   for (const rec of state.splitHistory) {
     if (rec.prev && rec.prev.geometry) rec.prev.geometry.dispose();
     if (rec.prev && rec.prev.material) rec.prev.material.dispose();
   }
-  state.splitHistory = [];
   updateSplitUndoButton();
   for (const p of state.parts) {
     scene.remove(p);
@@ -407,23 +387,9 @@ function clearModel() {
     d.geometry.dispose();
     if (d.material) d.material.dispose();
   }
-  state.parts = [];
-  state.dowels = [];
-  state.a = state.b = null;
-  state.info = null;
-  state.overlap = null;
-  state.history = [];
-  state.lastPegs = [];
-  state.exploded = false;
-  state.explodedObj = null;
-  state.xray = false;
-  state.xrayParts = [];
-  state.isolate = false;
-  state.section = false;
-  state.step = 1;
-  state.maxStep = 1;
-  state.cutMode = 'none';
-  state.splitViewAdjusted = false;
+  /* 上面已经把旧几何全部 dispose 干净，现在才清字段。
+     字段清单与初始值在 workflow/state.js，别再往这里散落字段赋值 */
+  resetModelFields(state);
   const cg = document.querySelectorAll('#cutGroup button');
   cg.forEach(b => b.classList.toggle('on', b.dataset.cut === 'none'));
   const cp = $('#cutPanel'); if (cp) cp.classList.add('hidden');
@@ -467,7 +433,11 @@ async function loadFiles(files) {
       $('#loadingText').textContent = msg;
       setLoading(true, msg, typeof p === 'number' ? p : null);
     });
-    if (!parts.length) throw new Error('没有读到可用的网格');
+    /* v2.13：解析结论要落到界面上。失败的文件不能只是「拖进去没反应」。 */
+    const diag = parts.diagnostics || [];
+    const failed = diag.filter(d => !d.ok);
+    const failText = failed.map(d => `${d.name}：${d.reason}`).slice(0, 3).join('；');
+    if (!parts.length) throw new Error(failed.length ? `没能读到模型 —— ${failText}` : '没有读到可用的网格');
     clearModel();
     state.palette = parts.palette || [];
     for (const p of parts) addPart(p);
@@ -476,10 +446,12 @@ async function loadFiles(files) {
       ? ` · 单位×${parts.scaleFactor}` : '';
     const fname = files.length > 1 ? `${files[0].name} 等 ${files.length} 个文件` : files[0].name;
     state.srcName = files[0].name;      // 导出时用「原名 + 销钉版」命名
-    $('#fileInfo').textContent = `${fname} · ${parts.length} 件 · ${fmtTris(totalTris())}面${scaleNote}`;
+    const skipNote = failed.length ? ` · 跳过 ${failed.length} 个` : '';
+    $('#fileInfo').textContent = `${fname} · ${parts.length} 件 · ${fmtTris(totalTris())}面${scaleNote}${skipNote}`;
+    $('#fileInfo').title = failed.length ? failed.map(d => `${d.name}：${d.reason}`).join('\n') : '';
     $('#partCount').textContent = String(parts.length);
-    renderParts();
-    updateStats();
+    refresh.mark(['parts', 'stats']);
+    refresh.flush();
     updateModelSummary(files, parts, scaleNote);
     $('#viewTools').classList.remove('hidden');
     $('#welcomeCard')?.classList.add('hidden');
@@ -488,7 +460,13 @@ async function loadFiles(files) {
     unlockStep(2);
     setStep(2);
     invalidate();
-    toast(`已加载 ${parts.length} 个零件 · 现在点两个相连的零件`, 'ok');
+    /* v2.26：本机存过同一个文件的会话，就把关节挂回清单（待重算，不假装算过） */
+    autoRestoreSession();
+    if (failed.length) {
+      toast(`已加载 ${parts.length} 个零件，跳过 ${failed.length} 个 —— ${failText}`, 'err');
+    } else {
+      toast(`已加载 ${parts.length} 个零件 · 现在点两个相连的零件`, 'ok');
+    }
   } catch (e) {
     console.error(e);
     toast(e.message || '加载失败', 'err');
@@ -679,7 +657,108 @@ function updateColors() {
     }
     m.needsUpdate = true;
   }
+  syncSelTags();               // v2.23：选中件的头顶挂 A / B 字母贴片（不只靠颜色区分）
   invalidate();
+}
+
+/* ---------------------------------------------------------------- v2.23 选中件的字母贴片
+ * 只靠红/蓝区分 A 和 B，对色弱用户等于没有信息。选中时在件头顶挂一张画着字母的贴片：
+ * 颜色 + 字母 + 位置三处都在说「这是哪一件」。贴片跟零件绑在一起（记 userData.part），
+ * 换选、清空、换模型时自然重算，不做额外清理路径。 */
+const selTags = { a: null, b: null };
+function makeLetterSprite(letter, hex) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#' + hex.toString(16).padStart(6, '0');
+  g.beginPath();
+  g.arc(64, 64, 60, 0, Math.PI * 2);
+  g.fill();
+  g.lineWidth = 8;
+  g.strokeStyle = 'rgba(255,255,255,.92)';
+  g.stroke();
+  g.fillStyle = '#fff';
+  g.font = 'bold 76px system-ui, -apple-system, "Segoe UI", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(letter, 64, 70);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex, transparent: true, depthTest: false, depthWrite: false,
+  }));
+  sp.renderOrder = 999;         // 永远压在最前面，被挡住也看得到
+  sp.userData.isSelTag = true;
+  sp.userData.letter = letter;
+  return sp;
+}
+function dropSelTag(role) {
+  const sp = selTags[role];
+  if (!sp) return;
+  if (sp.parent) sp.parent.remove(sp);
+  if (sp.material) {
+    if (sp.material.map) sp.material.map.dispose();
+    sp.material.dispose();
+  }
+  selTags[role] = null;
+}
+/* 一件的世界包围盒中心与「高」（最长边），算贴片位置用 */
+function partFrame(part) {
+  if (!part || !part.geometry) return null;
+  part.updateMatrixWorld(true);
+  if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+  const bb = part.geometry.boundingBox;
+  const c = bb.getCenter(new THREE.Vector3());
+  part.localToWorld(c);
+  const size = bb.getSize(new THREE.Vector3());
+  return { center: c, tall: Math.max(size.x, size.y, size.z) || 20 };
+}
+/* 找这件「朝相机那一面」的一个点当锚点。
+ * 为什么不是包围盒顶上：A/B 是嵌在一起的两件，扣件经常整个缩在另一件的壳里，
+ * 包围盒顶部落到屏幕上就是别人的表面（去年那次「A 的字母标在 B 的胸口」就是这么来的）。
+ * 取离相机最近的顶点，字母就落在这件自己露出来的那块表面附近。 */
+function visibleAnchor(part) {
+  const pos = part.geometry.attributes && part.geometry.attributes.position;
+  if (!pos || !pos.count) return null;
+  const step = Math.max(1, Math.floor(pos.count / 4000));   // 大网格抽稀，5 万面也只算 4000 个点
+  const v = new THREE.Vector3();
+  let best = null, bestD = Infinity;
+  for (let i = 0; i < pos.count; i += step) {
+    v.fromBufferAttribute(pos, i);
+    part.localToWorld(v);
+    const d = v.distanceToSquared(camera.position);
+    if (d < bestD) { bestD = d; best = v.clone(); }
+  }
+  return best;
+}
+function syncSelTags() {
+  const want = { a: state.a, b: state.b };
+  const frames = { a: partFrame(want.a), b: partFrame(want.b) };
+  const toCam = new THREE.Vector3();
+  for (const k of ['a', 'b']) {
+    const part = want[k];
+    const cur = selTags[k];
+    if (cur && cur.userData.part === part) continue;   // 没换件就不动，省一次贴图重建
+    dropSelTag(k);
+    const fr = frames[k];
+    if (!part || !fr) continue;
+    let sp;
+    try {
+      const anchor = visibleAnchor(part) || fr.center.clone().add(new THREE.Vector3(0, fr.tall * 0.62, 0));
+      sp = makeLetterSprite(k === 'a' ? 'A' : 'B', k === 'a' ? COL_A : COL_B);
+      /* 沿视线往相机方向轻轻抬一点，避免正好贴在面上被 z-fighting 闪 */
+      toCam.subVectors(camera.position, anchor).normalize();
+      sp.position.copy(anchor).addScaledVector(toCam, fr.tall * 0.08);
+      sp.scale.setScalar(Math.max(2.2, fr.tall * 0.14));
+      sp.userData.part = part;
+      scene.add(sp);
+    } catch (e) {
+      console.warn('字母贴片放置失败：' + e.message);
+      if (sp) { if (sp.material.map) sp.material.map.dispose(); sp.material.dispose(); }
+      continue;
+    }
+    selTags[k] = sp;
+  }
 }
 
 function selectA(p) {
@@ -708,9 +787,8 @@ function afterSelection() {
   clearAutoPreview();
   clearCutPreview();
   state.info = null;
-  updateColors();
-  renderParts();
-  updateStats();
+  refresh.mark(['colors', 'parts', 'multiFit', 'stats']);
+  refresh.flush();
   $('#resultCard').classList.add('hidden');
   if (state.a && state.b) {
     analyze();
@@ -772,11 +850,103 @@ function hullUV(p) {
   return { x: p.clone().sub(c).dot(u), y: p.clone().sub(c).dot(v) };
 }
 
+/* 把一个点吸附到真实配合面上。
+   拟合接触平面在弯接口（卡箍 / 套筒 / 球窝）上会穿过空腔，直接用平面上的点打销钉，
+   销钉就会落在离光标好几毫米的地方、或者干脆躺在配合面里。
+   这里先找 A、B 两侧最近的表面点：两点贴在一起（≤1.5 mm）就取中点当锚点；
+   否则退到最近的真实接触点；都没有就说明这里根本不在配合面上。 */
+function snapToInterface(p, maxDist = 2.5) {
+  if (!state.a || !state.b) return null;
+  const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
+  const ta = {}, tb = {};
+  const ha = bvhA.closestPointToPoint(p, ta), hb = bvhB.closestPointToPoint(p, tb);
+  if (ha && hb) {
+    const pa = ta.point.clone(), pb = tb.point.clone();
+    if (pa.distanceTo(pb) <= 1.5 && Math.min(ha.distance, hb.distance) <= maxDist) {
+      return { p: pa.add(pb).multiplyScalar(0.5), from: 'surface', gap: pa.distanceTo(pb) };
+    }
+  }
+  let best = null, bestD = maxDist;
+  for (const q of (state.info && state.info.pts) || []) {
+    const dd = q.distanceTo(p);
+    if (dd < bestD) { bestD = dd; best = q; }
+  }
+  if (best) return { p: best.clone(), from: 'contact', gap: 0 };
+  return null;
+}
+
+function nearestContactDist(p) {
+  let bestD = Infinity;
+  for (const q of (state.info && state.info.pts) || []) bestD = Math.min(bestD, q.distanceTo(p));
+  return bestD;
+}
+
 function planAt(p) {
   if (!state.info || !state.a || !state.b) return null;
   const params = getParams();
-  const n = cutNormal(state.info, params);
-  return planPeg(bvhOf(state.a), bvhOf(state.b), p, n, params);
+  const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
+  /* 平面切割模式：切完之后配合面就是切面，销钉必须沿切面法线。
+     手动的落点也投到切面上（生成时同样会投），预览就不会和结果打架。 */
+  if (state.cutMode === 'plane') {
+    const n = cutNormal(state.info, params);
+    const cp = state.info.center.clone().addScaledVector(state.info.normal, params.cutOffset || 0);
+    const dd = cp.dot(n);
+    const q = p.clone().addScaledVector(n, dd - p.dot(n));
+    const pl = planPegOnCutPlane(bvhA, bvhB, q, n, params);
+    if (!pl.ok) return { ok: false, anchor: q, reason: pl.reason || '这个切面上打不进去' };
+    pl.anchor = q;
+    pl.nudged = q.distanceTo(p);
+    return pl;
+  }
+  const fallback = cutNormal(state.info, params);
+  /* ① 先在光标处找真实配合面；光标正好落在空腔里（弯接口的中间）就退到最近的接触点。
+        8 mm 以内都算「点在这一片接口上」—— 用户点的是这一片，不是某一个坐标。 */
+  let snap = snapToInterface(p, 2.5);
+  if (!snap) {
+    const q = nearestContactWithin(p, 8);
+    if (!q) {
+      const d = nearestContactDist(p);
+      return {
+        ok: false, anchor: p.clone(),
+        reason: Number.isFinite(d)
+          ? `这里不在配合面上（最近的配合点还有 ${d.toFixed(1)} mm）`
+          : '这里不在配合面上',
+      };
+    }
+    snap = { p: q.clone(), from: 'contact' };
+  }
+  const here = planPegOnSurface(bvhA, bvhB, snap.p, params, { fallback });
+  if (here.ok && here.deep) { here.anchor = snap.p; here.nudged = snap.p.distanceTo(p); return here; }
+  /* ② 这一处打不深（B 件太薄 / 局部有洞）：在周围 4 mm 内找一根两侧都咬得住的。
+        弯接口上「点到的位置」和「好位置」常常差两三毫米，
+        用户要的是「我点的地方附近给我一根好销钉」，不是一句「放不下」或一根 0.6 mm 的浅孔。 */
+  const near = [];
+  for (const q of state.info.pts || []) {
+    const dd = q.distanceTo(snap.p);
+    if (dd <= 6) near.push({ q, dd });
+  }
+  near.sort((a, b) => a.dd - b.dd);
+  for (const { q } of near.slice(0, 120)) {
+    const pl = planPegOnSurface(bvhA, bvhB, q, params, { fallback, stage: 1 });
+    if (!pl.ok || !pl.deep) continue;
+    pl.anchor = q.clone();
+    pl.nudged = pl.anchor.distanceTo(p);
+    return pl;
+  }
+  /* ③ 附近也没有够深的：就地把那根浅的给出去，界面上会明说「咬得浅」 */
+  if (here.ok) { here.anchor = snap.p; here.nudged = snap.p.distanceTo(p); here.shallow = true; return here; }
+  here.anchor = snap.p;
+  here.reason = '这一片都放不下：' + (here.reason || '接触面太小');
+  return here;
+}
+
+function nearestContactWithin(p, maxDist) {
+  let best = null, bestD = maxDist;
+  for (const q of (state.info && state.info.pts) || []) {
+    const dd = q.distanceTo(p);
+    if (dd < bestD) { bestD = dd; best = q; }
+  }
+  return best;
 }
 
 /* 切面预览：位置 / 角度 / 大小 */
@@ -799,12 +969,13 @@ function updateCutPreview() {
 
 // 把销钉摆到 (aEnd..bEnd) 的真实区间
 function placeCylinder(mesh, plan, radius, n, p, params) {
-  const len = Math.max(0.2, plan.len);
   const pp = params || getParams();
-  mesh.geometry = previewGeo(pp.shape, pp.style);
-  mesh.position.copy(p).addScaledVector(n, (plan.aEnd + plan.bEnd) / 2);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
-  mesh.scale.set(radius, len, radius);
+  const plug = pp.type === 'plug';
+  const end = plug ? plan.probe.aB + Math.min(0.7, plan.probe.tB / 2) : plan.bEnd;
+  mesh.geometry = previewGeo(pp.shape, pp.style, plug);
+  mesh.position.copy(p).addScaledVector(n, (plan.aEnd + end) / 2);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  mesh.scale.set(radius, radius, end - plan.aEnd);
 }
 
 canvas.addEventListener('pointermove', (e) => {
@@ -820,26 +991,39 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
   const p = planePointAt(e);
-  if (!p) { ghost.visible = false; state.hoverPoint = null; return; }
+  if (!p) { ghost.visible = false; state.hoverPoint = null; state.hoverReason = '指针不在接口平面上'; return; }
   const uv = hullUV(p);
   const inside = insidePoly(uv.x, uv.y, state.info.hull);
   const near = distToPoly(uv.x, uv.y, state.info.hull);
-  if (!inside && near > 2.5) { ghost.visible = false; state.hoverPoint = null; return; }
+  if (!inside && near > 2.5) {
+    ghost.visible = false; state.hoverPoint = null;
+    state.hoverReason = '离接触面太远';
+    canvas.style.cursor = 'not-allowed';
+    return;
+  }
   const params = getParams();
-  const n = cutNormal(state.info, params);
   const plan = planAt(p);
   if (!plan || !plan.ok) {
     ghost.visible = false;
     state.hoverPoint = null;
+    state.hoverReason = (plan && plan.reason) || '这里放不下';
     canvas.style.cursor = 'not-allowed';
     return;
   }
-  placeCylinder(ghost, plan, params.size / 2, n, p, params);
-  ghost.material.color.set(inside ? 0x3fb950 : 0xf85149);
+  const anchor = plan.anchor || p;
+  placeCylinder(ghost, plan, params.size / 2, plan.axis, anchor, params);
+  /* 绿 = 两侧都咬得住；琥珀 = 能放但有一侧太薄（孔很浅）；红 = 贴着凸包边 */
+  ghost.material.color.set(plan.shallow ? 0xF2C14E : (inside ? 0x3fb950 : 0xf85149));
   ghost.visible = true;
-  state.hoverPoint = inside ? p : null;
+  /* 贴在凸包边外 2.5 mm 以内也认（红胶囊 = 靠边，但能放），
+     以前这种情况 hoverPoint 是空的，点下去毫无反应。
+     注意 hoverPoint 存的是**吸附后的真实配合点**，不是鼠标和拟合平面的交点 —— 
+     弯接口上这两者能差 5~12 mm，销钉就画到光标外面去了。 */
+  state.hoverPoint = anchor;
+  state.hoverReason = '';
+  plan._size = params.size; plan._depth = params.depth;
   state.hoverPlan = plan;
-  canvas.style.cursor = inside ? 'crosshair' : 'not-allowed';
+  canvas.style.cursor = 'crosshair';
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -856,6 +1040,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (e.button !== 0) return;   // 只有左键参与选零件 / 放置，右键不再改状态
   if (state.step === 3 && state.placeMode === 'manual') {
     if (state.hoverPoint) addManualPeg(state.hoverPoint);
+    else toast('这个位置放不下：' + (state.hoverReason || '把鼠标停稳在接触面上再点'), 'err');
     return;
   }
   if (state.step !== 2) return;
@@ -892,18 +1077,33 @@ function addManualPeg(p) {
   if (state.manual.some(q => q.distanceTo(p) < 2)) { toast('这里已经有一根了'); return; }
   if (state.info) {
     const uv = hullUV(p);
-    if (!insidePoly(uv.x, uv.y, state.info.hull)) {
-      toast('这个位置在接触面之外，往里挪一点', 'err');
+    const inside = insidePoly(uv.x, uv.y, state.info.hull);
+    const near = distToPoly(uv.x, uv.y, state.info.hull);
+    /* 允许贴着凸包边上放（和悬停预览的 2.5 mm 容差一致），
+       以前一点到边外就说「在接触面之外」，而绿色预览明明还亮着 */
+    if (!inside && near > 2.5) {
+      toast('这个位置离接触面太远，往里挪一点', 'err');
       return;
     }
   }
-  const plan = planAt(p);
-  if (!plan || !plan.ok) { toast('这个位置放不下：' + (plan ? plan.reason : '无法探测表面'), 'err'); return; }
   const params = getParams();
-  const n = cutNormal(state.info, params);
+  /* 预览就是落点：悬停时已经算好的那根方案直接拿来用，
+     不重新探测 —— 否则「点下去」和「看到的绿胶囊」可能不是同一根（位置差 1~2 mm、孔深也不一样）。 */
+  let plan = null;
+  const hp = state.hoverPlan;
+  if (hp && hp.ok && state.hoverPoint && state.hoverPoint.distanceTo(p) < 1e-6 &&
+      Math.abs((hp._size ?? -1) - params.size) < 1e-6 &&
+      Math.abs((hp._depth ?? -1) - params.depth) < 1e-6) {
+    plan = hp;
+  } else {
+    plan = planAt(p);
+  }
+  if (!plan || !plan.ok) { toast('这个位置放不下：' + (plan ? plan.reason : '无法探测表面'), 'err'); return; }
+  const anchor = plan.anchor || p;
+  const n = plan.axis || cutNormal(state.info, params);
 
   const m = new THREE.Mesh(previewGeo(params.shape, params.style), markerMat.clone());
-  placeCylinder(m, plan, params.size / 2, n, p, params);
+  placeCylinder(m, plan, params.size / 2, n, anchor, params);
   m.renderOrder = 1001;
   scene.add(m);
   state.markers.push(m);
@@ -921,11 +1121,15 @@ function addManualPeg(p) {
     state.rings.push(ring);
   }
 
-  state.manual.push(p.clone());
+  state.manual.push(anchor.clone());
   state.plans.push(plan);
   updateManualUI();
   updateStepButtons();
-  toast(`已放第 ${state.manual.length} 根 · 孔深 A ${plan.holeA.toFixed(1)} / B ${plan.holeB.toFixed(1)} · 销长 ${plan.len.toFixed(1)} mm`);
+  toast(`已放第 ${state.manual.length} 根 · 孔深 A ${plan.holeA.toFixed(1)} / B ${plan.holeB.toFixed(1)} · 销长 ${plan.len.toFixed(1)} mm` +
+    (plan.nudged > 0.05 ? `（已挪到最近的可用位置 ${plan.nudged.toFixed(1)} mm）` : '') +
+    (plan.shallow
+      ? ` · 这一处${plan.holeA < plan.holeB ? 'A' : 'B'}件太薄，销钉只咬 ${Math.min(plan.holeA, plan.holeB).toFixed(1)} mm，建议往旁边挪一点`
+      : ''));
 }
 
 function removeManualPeg(i) {
@@ -964,6 +1168,9 @@ function setPlaceMode(mode) {
   document.querySelectorAll('#placeGroup button').forEach(b => b.classList.toggle('on', b.dataset.place === mode));
   if (mode === 'auto') clearManual();
   ghost.visible = false;
+  /* v2.25：自动根数只对自动模式有意义，手动模式藏起来（手动是点几根算几根） */
+  const acr = $('#autoCountRow');
+  if (acr) acr.classList.toggle('hidden', mode !== 'auto');
   state.hoverPoint = null;
   canvas.style.cursor = mode === 'manual' ? 'crosshair' : 'default';
   updateManualUI();
@@ -1092,6 +1299,92 @@ function setXray(on) {
   invalidate();
 }
 
+/* 侧栏收起（v2.20 阶段 5）
+   360 px 的侧栏在 1280 宽的屏上占 28%，而这个工具的主体是 3D 模型 —— 收起以后画布拿回那一块。
+   收起用「列宽归零」而不是 display:none：#panel 自带 overflow:hidden，归零就干净地消失，
+   而 display:none 会把焦点留在一个看不见的按钮上，键盘用户按 Tab 会掉进空气里。
+   画布只在 window.resize 与 DPR 变化时自适应，侧栏一收一展不改窗口尺寸 ——
+   所以这里必须手动 resize 一次，否则会看到被拉伸的画面（这一刀最容易漏的一行）。 */
+/* v2.21：≤1024 px 时侧栏不占列，改成一盖在画布上的抽屉（形态见 style.css 的同一条媒体查询）。
+   判定只在这一个地方，别在别处再写一遍 1024 —— 两处阈值迟早会不一致。 */
+const mqNarrow = (typeof window.matchMedia === 'function') ? window.matchMedia('(max-width: 1024px)') : null;
+const isNarrow = () => !!(mqNarrow && mqNarrow.matches);
+
+/* 用户有没有真的存过「面板收起」这个偏好。存过就听他的，没存过窄屏默认收起（画布优先）。 */
+let panelPrefSet = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
+    return typeof raw.panelCollapsed === 'boolean';
+  } catch (e) { return false; }
+})();
+function startsCollapsed() {
+  if (panelPrefSet) return prefs.panelCollapsed === true;
+  return isNarrow();
+}
+
+/* 按钮的文案 / 图标跟着状态走。文案**不随断点变**：宽屏叫「侧栏」、窄屏叫「抽屉」听着聪明，
+   但跨断点时状态没变、形态变了，文案就会过期（还得挂 resize 去补救）。同一个东西就叫「面板」。 */
+function syncPanelButton() {
+  const btn = $('#btnPanelToggle');
+  if (!btn) return;
+  const on = !!state.panelCollapsed;
+  const label = on ? '展开面板' : '收起面板';
+  btn.setAttribute('aria-expanded', on ? 'false' : 'true');
+  btn.setAttribute('aria-label', label);
+  btn.dataset.tip = label + ' · Ctrl+B';
+  const use = $('#panelToggleIcon use');
+  if (use) use.setAttribute('href', on ? '#i-chevron-right' : '#i-chevron-left');
+}
+
+/* 跨断点：从窄屏回到宽屏时，若用户从没表过态，就把面板放回来。
+   窄屏默认收起是为了把画布让出来，宽屏没有这个必要 —— 否则「手机上打开、换到电脑上看」
+   会得到一个空荡荡的右半边，还得自己找那个箭头。 */
+if (mqNarrow) {
+  const onNarrowChange = (e) => {
+    if (!e.matches && !panelPrefSet) setPanelCollapsed(false, { silent: true });
+  };
+  if (typeof mqNarrow.addEventListener === 'function') mqNarrow.addEventListener('change', onNarrowChange);
+  else if (typeof mqNarrow.addListener === 'function') mqNarrow.addListener(onNarrowChange);
+}
+
+/* v2.22：浮层的焦点圈。同一时刻只允许一个 —— 抽屉叠抽屉的话，两个 keydown 监听会互相抢 Tab。
+   打开新浮层前先把别的收掉（见 openDrawer / openKeys / setPanelCollapsed）。 */
+let panelTrap = null, drawerTrap = null, keysTrap = null;
+function releaseTrap(which) {
+  if (which === 'panel' && panelTrap) { panelTrap(false); panelTrap = null; }
+  if (which === 'drawer' && drawerTrap) { drawerTrap(); drawerTrap = null; }
+  if (which === 'keys' && keysTrap) { keysTrap(); keysTrap = null; }
+}
+/** 窄屏抽屉打开时把 Tab 圈在面板里。跨断点重算时不抢焦点（moveFocus:false）。 */
+function syncPanelTrap(opts = {}) {
+  releaseTrap('panel');
+  if (!isNarrow() || state.panelCollapsed || opts.skip) return;
+  panelTrap = trapFocus($('#panel'), { moveFocus: opts.moveFocus !== false });
+}
+
+/** 收起（on=true）/ 展开侧栏。窄屏下同一次调用就是「关掉抽屉 / 打开抽屉」。 */
+function setPanelCollapsed(on, opts = {}) {
+  const app = $('#app');
+  if (!app) return;
+  /* 窄屏上打开面板时先关掉别的浮层：一层就够，两层会互相抢 Tab、也让 Esc 不知道先关谁 */
+  if (!on && isNarrow()) { releaseTrap('drawer'); releaseTrap('keys'); closeDrawer(); closeKeys(); }
+  state.panelCollapsed = !!on;
+  app.classList.toggle('panel-collapsed', !!on);
+  syncPanelButton();
+  const btn = $('#btnPanelToggle');
+  if (!opts.silent) { panelPrefSet = true; prefs.panelCollapsed = !!on; savePrefs(); }
+  /* 窄屏关掉抽屉时把焦点还给开关：否则焦点留在已经滑出屏幕的面板里，
+     键盘用户按 Tab 会「掉进空气」，读屏还在念看不见的按钮。 */
+  if (on && !opts.silent && isNarrow() && btn) {
+    try { btn.focus({ preventScroll: true }); } catch (e) { btn.focus(); }
+  }
+  /* 打开（窄屏）→ 圈住 Tab；收起 → 放开。恢复上次状态（silent）时不抢焦点。 */
+  syncPanelTrap({ skip: !!opts.silent, moveFocus: !opts.silent });
+  resize();
+  resizeLasso();
+  invalidate();
+}
+function togglePanel() { setPanelCollapsed(!state.panelCollapsed); }
 
 function clearGenRings() {
   for (const r of state.genRings) {
@@ -1104,8 +1397,8 @@ function clearGenRings() {
 function addGenRings(res) {
   clearGenRings();
   if (!res.stats || !state.info) return;
-  const n = state.info.normal;
   for (const st of res.stats) {
+    const n = st.axis ? new THREE.Vector3().fromArray(st.axis) : state.info.normal;
     const p = new THREE.Vector3().fromArray(st.pos);
     for (const [a, col] of [[st.aA, COL_A], [st.aB, COL_B]]) {
       const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
@@ -1124,27 +1417,172 @@ function addGenRings(res) {
 /* ---------------------------------------------------------------- 自动布点预览 */
 /* 自动模式不点生成也能看到：幽灵销钉 + 两侧孔口圆环 + 一行说明。
    与 generate() 走同一套 placePegs / planPeg，保证预览位置=生成位置。 */
+let pinPreviewJob = null;
 function clearAutoPreview() {
+  pinPreviewJob?.abort();
   ghost.visible = false;
+  state.autoPlan = null;
+  state.autoPlans = [];
   for (const r of state.autoRings) {
     if (r.parent) r.parent.remove(r);
     r.material.dispose();
   }
   state.autoRings = [];
+  for (const m of state.autoMeshes) {
+    if (m.parent) m.parent.remove(m);
+    m.material.dispose();
+  }
+  state.autoMeshes = [];
   const el = $('#autoPreviewNote');
   if (el) { el.textContent = ''; el.className = 'fit-note hidden'; }
 }
 
+/* ---------------- 多位置自动方案（v2.25） ----------------
+ * 单根方案（pins/propose.js）已经在照顾「中心正好落在空腔上」这类情况，
+ * 这里不重写那套判断，只是把候选点抽稀后各探一次，再把「打得了的点」交给
+ * 贪心最远点（pins/spread.js）挑位置 —— 预览与生成走同一个函数，不会各说一个位置。 */
+function autoCount() {
+  const el = $('#autoCount');
+  const n = el ? parseInt(el.value, 10) : 1;
+  return Number.isFinite(n) ? Math.max(1, Math.min(4, n)) : 1;
+}
+
+async function renderMultiAuto(params) {
+  clearAutoPreview();
+  const el = $('#autoPreviewNote');
+  const job = new AbortController();
+  pinPreviewJob = job;
+  if (el) { el.className = 'fit-note'; el.textContent = '正在修好的接口上试放销钉…'; }
+  let mp;
+  try {
+    mp = await runJoint('pins', state.a, state.b, state.info, { ...params, count: autoCount() }, job.signal);
+  } catch (e) {
+    if (!job.signal.aborted && el) { el.className = 'fit-note bad'; el.textContent = e.message; }
+    return;
+  }
+  if (job.signal.aborted || state.step !== 3 || state.busy || state.placeMode !== 'auto') return;
+  if (!mp.plans.length) {
+    if (el) { el.className = 'fit-note bad'; el.textContent = mp.reason; }
+    return;
+  }
+  state.autoPlans = mp.plans;
+  const ax0 = cutNormal(state.info, params);
+  for (const pl of mp.plans) {
+    const ax = pl.axis || ax0;
+    const m = new THREE.Mesh(previewGeo(params.shape, params.style), ghost.material.clone());
+    m.material.color.set(0xF2C14E);
+    m.material.opacity = 0.75;
+    m.material.clippingPlanes = state.section ? [clipPlane] : null;
+    placeCylinder(m, pl, params.size / 2, ax, pl.anchor, params);
+    m.renderOrder = 1001;
+    scene.add(m);
+    state.autoMeshes.push(m);
+    const ringPos = [[pl.probe.sA, COL_A]];
+    if (params.type !== 'plug') ringPos.push([pl.probe.sB, COL_B]);
+    for (const [pos, col] of ringPos) {
+      if (!pos) continue;
+      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
+        color: col, transparent: true, opacity: 0.8, depthTest: false, side: THREE.DoubleSide }));
+      ring.material.clippingPlanes = state.section ? [clipPlane] : null;
+      ring.position.copy(pos).addScaledVector(ax, 0.06);
+      ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), ax);
+      ring.scale.setScalar(pl.hr);
+      ring.renderOrder = 1002;
+      scene.add(ring);
+      state.autoRings.push(ring);
+    }
+  }
+  if (el) {
+    const short = mp.reason
+      ? `<span style="color:var(--warn)">${esc(mp.reason)}</span>` : '';
+    el.className = 'fit-note ok';
+    el.innerHTML = `自动方案 <b>${mp.plans.length} 根</b>` +
+      (mp.minDist ? ` · 最小间距 <b>${mp.minDist} mm</b>` : '') +
+      ` · 在 ${mp.candidates} 个可打点里挑的` +
+      (short ? `<br>${short}` : '') +
+      `<br><span style="opacity:.75">点「生成」就照这几根来；想挪位置切到手动。</span>`;
+  }
+}
+
 function scheduleAutoPreview() {
+  pinPreviewJob?.abort();
   clearTimeout(state.autoPreviewTimer);
   state.autoPreviewTimer = setTimeout(() => updateAutoPreview(), 120);
 }
 
-function updateAutoPreview() {
+/* v2.10：直壁让位的现场提示 —— 这对零件现在能不能「直线扣进去」
+   （只看直线：把插件的每个点沿抽出方向往外抽，路径上不能有被削那件的实体） */
+function updateAssemblyNote() {
+  const el = $('#assemblyNote');
+  if (!el) return;
+  if (state.carveMode !== 'wall' || !state.a || !state.b || !state.info) {
+    el.className = 'note';
+    el.textContent = '按需打通：先只削互插那层，真扣不进去才把入口拉直。';
+    refreshHudFit();
+    return;
+  }
+  try {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const side = $('#carveSide') && $('#carveSide').value === 'A' ? 'A' : 'B';
+    const d = (side === 'B' ? n.clone().negate() : n.clone());
+    if (state.wallFlip) d.negate();
+    const host = side === 'B' ? state.b : state.a;   // 被削的那件
+    const plug = side === 'B' ? state.a : state.b;   // 插进去的那件
+    const r = assemblyCheck(host, plug, d);
+    state.assemble = r;
+    const ov = state.overlap ? Math.abs(state.overlap) : 0;
+    const insideN = r.inside || 0;
+    const st = r.status || (r.ok === true ? 'pass' : (r.ok === false ? 'blocked' : 'unknown'));
+    if (st === 'unknown') {
+      el.className = 'fit-note warn';
+      el.innerHTML = `<b>这次没算准</b>（${esc(r.reason || '原因不明')}）—— 会只削掉互插那层，<b>不会</b>贸然把入口打通。`;
+    } else if (st === 'pass' && !insideN) {
+      el.className = 'fit-note good';
+      el.innerHTML = `这对零件<b>本来就能直线扣进去</b>（表面抽了 ${r.checked} 个点全通）—— 按需打通只会削掉互插那薄薄一层，不会把入口拉直。`;
+    } else if (st === 'pass') {
+      el.className = 'fit-note good';
+      el.innerHTML = `有 <b>${insideN} 个点</b>压在里面（互插 ${ov.toFixed(1)} mm³），但入口够宽 —— 贴形削掉这层就能装，<b>不用打通</b>。`;
+    } else {
+      el.className = 'fit-note warn';
+      const why = ov > 0.5
+        ? `两件互插 <b>${ov.toFixed(1)} mm³</b>（贴形会削掉），另外还有 ${r.blocked} 个点是真被挡住`
+        : `<b>${r.blocked} 处真被挡住</b>（最远只能走 ${r.reach.toFixed(1)} mm）—— 就是「里面大、口子小」的倒扣`;
+      el.innerHTML = `现在这样分开打印：${why}。点「生成」会先把互插削掉，只有这几处挡路的才拉直打通。` +
+        `<br><span style="opacity:.7">表面抽样 ${r.checked} 个点 · 只验直线插入</span>`;
+    }
+  } catch (e) {
+    el.className = 'note';
+    el.textContent = '这条方向检查失败：' + (e.message || e);
+  }
+  refreshHudFit();
+}
+
+/* v2.27.1：把「能不能扣进去」直接挂到画布顶部那条信息上。
+   以前这个结论只写在高级选项里，人在第 3 步不一定翻开；默认走按需打通之后，
+   这个结论应当在布点时就看得见。 */
+function refreshHudFit() {
+  const el = $('#hudFit');
+  if (!el) return;
+  const r = state.assemble;
+  if (state.carveMode !== 'wall' || !r || !state.a || !state.b) { el.innerHTML = ''; return; }
+  const st = r.status || (r.ok === true ? 'pass' : (r.ok === false ? 'blocked' : 'unknown'));
+  if (st === 'unknown') {
+    el.innerHTML = '<span class="warn">装配没算准</span>';
+  } else if (st === 'pass') {
+    el.innerHTML = '<span class="ok">能直线扣进去</span>';
+  } else {
+    const reach = typeof r.reach === 'number' ? r.reach.toFixed(1) : '?';
+    el.innerHTML = `<span class="warn">有倒扣：最远只进 ${reach} mm</span>`;
+  }
+}
+
+async function updateAutoPreview() {
   clearTimeout(state.autoPreviewTimer);
   state.autoPreviewTimer = null;
   const token = ++state.autoPreviewToken;
   const el = $('#autoPreviewNote');
+  updateAssemblyNote();
 
   if (state.step !== 3 || state.placeMode !== 'auto' || !state.a || !state.b ||
       !state.info || state.busy || state.split.mesh) {
@@ -1154,32 +1592,28 @@ function updateAutoPreview() {
 
   try {
     const params = getParams();
-    const n = cutNormal(state.info, params);
-    const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
-
-    let point = state.info.center.clone();
-    let plan = planPeg(bvhA, bvhB, point, n, params);
-    let moved = 0;
-    if (!plan.ok) {
-      const arr = placePegs(state.a, state.b, state.info, params.size, params.depth, 1,
-        { sizeTol: params.sizeTol, depthTol: params.depthTol });
-      if (arr.length) {
-        point = arr[0].p.clone();
-        moved = point.distanceTo(state.info.center);
-        plan = planPeg(bvhA, bvhB, point, n, params);
-      }
-    }
-    if (token !== state.autoPreviewToken) return;   // 参数又变了，丢弃这次结果
-
+    /* v2.25：要 2 根及以上走多位置方案；单根方案保持原样（它是调得最细的一条路） */
+    if (autoCount() > 1) { renderMultiAuto(params); return; }
     clearAutoPreview();
-    ghost.material.color.set(plan.ok ? 0xF2C14E : 0xF85149);
+    const job = new AbortController();
+    pinPreviewJob = job;
+    if (el) { el.className = 'fit-note'; el.textContent = '正在修好的接口上试放销钉…'; }
+    const result = await runJoint('pins', state.a, state.b, state.info, params, job.signal);
+    if (token !== state.autoPreviewToken || job.signal.aborted || state.step !== 3 || state.busy) return;
+    const plan = result.plans[0], point = plan.anchor, n = plan.axis;
+    const moved = point.distanceTo(state.info.center);
+    const off = false;
+    const dec = { n, plan, point, moved, off, planeMode: params.cutMode === 'plane',
+      edge: moved < 0.01 ? 'center' : 'contact' };
+    ghost.material.color.set(plan.ok ? (off ? 0xF85149 : 0xF2C14E) : 0xF85149);
     ghost.material.opacity = 0.85;
     if (plan.ok) {
       // 插销只在 B 上长销、A 挖孔；销钉是两孔 + 独立销
-      const bEnd = params.type === 'plug' ? plan.probe.aB - 0.7 : plan.bEnd;
-      const display = { aEnd: plan.aEnd, bEnd, len: Math.max(0.2, bEnd - plan.aEnd) };
-      placeCylinder(ghost, display, params.size / 2, n, point, params);
+      placeCylinder(ghost, plan, params.size / 2, plan.axis || n, point, params);
       ghost.visible = true;
+      const ax = plan.axis || n;
+      /* 记下预览的这一根，生成时直接照它来 —— 预览和生成必须是同一个位置、同一根轴向 */
+      state.autoPlan = previewPlanOf(dec, params);
       const ringPos = [[plan.probe.sA, COL_A]];
       if (params.type !== 'plug') ringPos.push([plan.probe.sB, COL_B]);
       for (const [pos, col] of ringPos) {
@@ -1187,43 +1621,30 @@ function updateAutoPreview() {
         const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
           color: col, transparent: true, opacity: 0.8, depthTest: false, side: THREE.DoubleSide }));
         ring.material.clippingPlanes = state.section ? [clipPlane] : null;
-        ring.position.copy(pos).addScaledVector(n, 0.06);
-        ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+        ring.position.copy(pos).addScaledVector(ax, 0.06);
+        ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), ax);
         ring.scale.setScalar(plan.hr);
         ring.renderOrder = 1002;
         scene.add(ring);
         state.autoRings.push(ring);
       }
-      if (el) {
-        el.className = 'fit-note good';
-        el.innerHTML =
-          `自动位置：<b>${moved < 0.05 ? '接触面中心' : `已外移 ${moved.toFixed(1)} mm`}</b>` +
-          ` · 孔 Ø${(params.size + params.sizeTol).toFixed(2)}` +
-          ` · 孔深 A ${plan.holeA.toFixed(1)} / B ${plan.holeB.toFixed(1)}` +
-          ` · 销长 ${plan.len.toFixed(1)} mm` +
-          (plan.limited ? '<br><span class="warn">部分孔深受材料壁厚限制，已自动收短</span>' : '') +
-          ($('#clearFit') && $('#clearFit').checked && state.cutMode !== 'plane'
-            ? '<br><span class="muted">生成时会按「消除互嵌」后的配合面再微调一次</span>' : '');
-      }
     } else {
-      const fake = { aEnd: -params.depth, bEnd: params.depth, len: params.depth * 2 };
-      placeCylinder(ghost, fake, params.size / 2, n, state.info.center, params);
-      ghost.visible = true;
-      if (el) {
-        el.className = 'fit-note warn';
-        el.innerHTML = `<span class="warn">自动位置不可用：${esc(plan.reason || '接触面太小')}</span><br>` +
-          `把直径 / 深度改小，或切到「手动放置」自己点一个位置。`;
-      }
+      /* 放不下就不画「假销钉」——以前这里会画一根红色圆柱，用户以为已经布上了 */
+      ghost.visible = false;
     }
+    const note = previewNote(dec, {
+      params,
+      clearFit: !!($('#clearFit') && $('#clearFit').checked),
+      cutMode: state.cutMode,
+    });
+    if (el) { el.className = note.cls; el.innerHTML = note.html; }
   } catch (e) {
+    if (e.name === 'AbortError' || token !== state.autoPreviewToken) return;
     console.error(e);
     if (el) { el.className = 'fit-note warn'; el.textContent = '预览失败：' + e.message; }
   }
 }
 
-/* ---------------------------------------------------------------- 切削高亮 */
-/* 把即将被布尔减掉的材料用半透明色显示：
-   红色 = 消除互嵌时被刻掉的部分；蓝/橙 = 平面切割时 A/B 各自被切掉的部分。 */
 function disposeCutPreviewMeshes() {
   for (const m of state.cutPreviewMeshes) {
     scene.remove(m);
@@ -1233,7 +1654,10 @@ function disposeCutPreviewMeshes() {
   state.cutPreviewMeshes = [];
 }
 
+let previewJob = null;
+
 function clearCutPreview() {
+  previewJob?.abort();
   clearTimeout(state.cutPreviewTimer);
   state.cutPreviewTimer = null;
   state.cutPreviewToken++;          // 让已经排队的异步计算作废
@@ -1243,11 +1667,14 @@ function clearCutPreview() {
 }
 
 function scheduleCutPreview(delay = 220) {
+  previewJob?.abort();
+  state.cutPreviewToken++;
   clearTimeout(state.cutPreviewTimer);
   state.cutPreviewTimer = setTimeout(updateCutPreview3D, delay);
 }
 
 function updateCutPreview3D() {
+  previewJob?.abort();
   clearTimeout(state.cutPreviewTimer);
   const token = ++state.cutPreviewToken;
   disposeCutPreviewMeshes();
@@ -1262,15 +1689,17 @@ function updateCutPreview3D() {
   if (legend) { legend.classList.remove('hidden'); legend.textContent = '计算切削范围…'; }
   const previewA = state.a, previewB = state.b, previewInfo = state.info;
 
-  state.cutPreviewTimer = setTimeout(() => {
+  state.cutPreviewTimer = setTimeout(async () => {
     if (token !== state.cutPreviewToken) return;
     const valid = state.step === 3 && state.a === previewA && state.b === previewB &&
       state.info === previewInfo && !state.split.mesh && !(box && !box.checked);
     if (!valid) { if (legend) { legend.classList.add('hidden'); legend.innerHTML = ''; } return; }
     let res;
     try {
-      res = previewCarve(previewA, previewB, previewInfo, getParams());
+      previewJob = new AbortController();
+      res = await runJoint('preview', previewA, previewB, previewInfo, getParams(), previewJob.signal);
     } catch (e) {
+      if (token !== state.cutPreviewToken || e.name === 'AbortError') return;
       console.error(e);
       if (legend) legend.textContent = '切削预览失败：' + e.message;
       return;
@@ -1282,10 +1711,12 @@ function updateCutPreview3D() {
     }
 
     for (const it of res.items) {
-      // 切削预览用「执行切削那一方」的颜色：蓝色削红→蓝，红色削蓝→红
+      /* 切削预览用「被削那一方」的颜色：蓝色减去红色 → 被削下来那层画成蓝色。
+         v2.27.1 修正：按需打通那条路原来写成反色（kind A 画蓝），与贴形预览、
+         与图例文字「B 件被削」都对不上，用户会以为削错了件。 */
       const color = res.mode === 'carve'
         ? (res.side === 'B' ? COL_B : COL_A)
-        : (it.kind === 'A' ? COL_B : COL_A);
+        : (it.kind === 'A' ? COL_A : COL_B);
       const m = new THREE.Mesh(it.geo, new THREE.MeshBasicMaterial({
         color, transparent: true, opacity: 0.48, depthWrite: false, side: THREE.DoubleSide }));
       m.material.clippingPlanes = state.section ? [clipPlane] : null;
@@ -1299,15 +1730,24 @@ function updateCutPreview3D() {
       if (res.mode === 'carve') {
         const isB = res.side === 'B';
         const label = isB ? '蓝色减去红色' : '红色减去蓝色';
-        const cutPart = isB ? '红色件' : '蓝色件';     // 被削掉的是对方
-        const keepPart = isB ? '蓝色件' : '红色件';
-        legend.innerHTML = `<i class="cdot ${isB ? 'b' : 'a'}"></i><b class="${isB ? 'b' : 'a'}">${label}</b>：` +
-          `${cutPart}被削 <b>${res.volume.toFixed(1)} mm³</b>，${keepPart} 保持原形`;
+        const rk = isB ? 'b' : 'a';              // 被削的那一方
+        const other = isB ? 'a' : 'b';
+        legend.innerHTML = `${badgeHtml(rk)}<b class="${rk}">${label}</b>：` +
+          `${roleLabel(rk)}被削 <b>${res.volume.toFixed(1)} mm³</b>，${roleLabel(other)}保持原形`;
+      } else if (res.mode === 'wall') {
+        const isB = res.side === 'B';
+        const rk = isB ? 'b' : 'a';
+        const pct = res.removedPct != null ? `（占这件 ${res.removedPct.toFixed(1)}%）` : '';
+        const tail = res.stage === 'shape'
+          ? '只削互插那层，入口没拉直'
+          : res.stage === 'unknown' ? '装配检查未完成，仅削互插层' : '入口已拉直打通';
+        legend.innerHTML = `${badgeHtml(rk)}<b class="${rk}">${roleName(rk)}</b>被削 ` +
+          `<b>${res.volume.toFixed(1)} mm³</b>${pct} · ${tail} · 间隙 ${(getParams().clearance || 0).toFixed(2)} mm`;
       } else {
         const va = res.items.filter(it => it.kind === 'A').reduce((s, it) => s + it.volume, 0);
         const vb = res.items.filter(it => it.kind === 'B').reduce((s, it) => s + it.volume, 0);
-        legend.innerHTML = `<i class="cdot b"></i><b class="b">红色件</b>被削 <b>${va.toFixed(1)} mm³</b>` +
-          `　<i class="cdot a"></i><b class="a">蓝色件</b>被削 <b>${vb.toFixed(1)} mm³</b>` +
+        legend.innerHTML = `${badgeHtml('a')}<b class="a">${roleLabel('a')}</b>被削 <b>${va.toFixed(1)} mm³</b>` +
+          `　${badgeHtml('b')}<b class="b">${roleLabel('b')}</b>被削 <b>${vb.toFixed(1)} mm³</b>` +
           `　间隙 ${(getParams().clearance || 0).toFixed(2)} mm`;
       }
     }
@@ -1322,11 +1762,6 @@ function setSplitView(on) {
     p.material.depthWrite = !on;
     p.material.needsUpdate = true;
   }
-}
-
-function perpOf(axis) {
-  const ref = Math.abs(axis.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
-  return new THREE.Vector3().crossVectors(axis, ref).normalize();
 }
 
 function cutterOf() {
@@ -1616,12 +2051,12 @@ function renderSplitStatus(pv) {
   }
   const cm3 = v => (v / 1000).toFixed(2) + ' cm³';
   const stats = pv.stats || {};
-  let html = `<i class="cdot cut"></i>将被锯掉 <b>${pv.kerfVolume.toFixed(1)} mm³</b>`;
+  let html = `${badgeHtml('cut')}将被锯掉 <b>${pv.kerfVolume.toFixed(1)} mm³</b>`;
   if (pv.separated) {
     st.className = 'fit-note good';
     html += `<br>结果：切成 <b>${stats.solidCount}</b> 件　` +
-      `<i class="cdot a"></i>A 侧 <b>${cm3(pv.volA)}</b>　` +
-      `<i class="cdot b"></i>B 侧 <b>${cm3(pv.volB)}</b>`;
+      `${badgeHtml('a')}${roleName('a')}侧 <b>${cm3(pv.volA)}</b>　` +
+      `${badgeHtml('b')}${roleName('b')}侧 <b>${cm3(pv.volB)}</b>`;
     if (stats.groupMode === 'main-vs-rest') {
       html += `<br><span class="warn">按位置分不出两侧，已按「主体 / 其余」归组</span>`;
     }
@@ -1858,20 +2293,15 @@ async function confirmSplit() {
   setLoading(true, '切割中…');
   await new Promise(r => setTimeout(r, 30));
   try {
-    // 这个零件如果已经参与过加销钉，先恢复原始几何并从 history 移除，
-    // 否则切完会留下指向已移出场景零件的“幽灵记录”
-    for (let i = state.history.length - 1; i >= 0; i--) {
-      const h = state.history[i];
-      if (h.a === mesh || h.b === mesh) {
-        state.history.splice(i, 1);
-        restoreGroup(h);
-      }
+    // 这个零件如果已经参与过加销钉（含「一起让位」的那几件），先恢复原始几何并从 history 移除，
+    // 否则切完会留下指向已移出场景零件的"幽灵记录" —— 导出时还会把切之前的旧件一起带出去。
+    for (const i of recordsTouching(state.history, mesh)) {
+      const [h] = state.history.splice(i, 1);
+      restoreGroup(h);
     }
-    state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
-    clearGenRings();
+    afterRollback();
     clearAutoPreview();
     clearCutPreview();
-    updateHistoryUI();
 
     const res = splitLocal(mesh, cutter);
     const parentName = mesh.name;
@@ -1897,9 +2327,8 @@ async function confirmSplit() {
       }
       exitSplit();
       state.a = A; state.b = B;
-      updateColors();
-      renderParts();
-      updateStats();
+      refresh.mark(['colors', 'parts', 'stats']);
+      refresh.flush();
       setStep(2);
       await analyze({ point: cutter.point, normal: cutter.normal, radius: cutter.radius, kerf: s.kerf });
       unlockStep(3);
@@ -1919,9 +2348,8 @@ async function confirmSplit() {
       if (state.b === mesh) state.b = m;
       state.splitHistory.push({ name: parentName, prev: mesh, next: [m], kind: 'slot' });
       exitSplit();
-      updateColors();
-      renderParts();
-      updateStats();
+      refresh.mark(['colors', 'parts', 'stats']);
+      refresh.flush();
       if (res.fake) {
         toast(`这一刀没把模型切断：切刀范围（作用半径 ${s.radius.toFixed(0)} mm）只盖住了一部分，只开了一道 ${s.kerf.toFixed(2)} mm 的槽。点「加大范围」或把圈画在更细的位置再试`, 'err');
       } else {
@@ -1943,9 +2371,9 @@ function undoSplit() {
   if (!rec) { toast('没有可以撤销的切割', 'err'); return; }
   if (state.busy) return;
   for (const m of rec.next) {
-    for (let i = state.history.length - 1; i >= 0; i--) {
-      const h = state.history[i];
-      if (h.a === m || h.b === m) { state.history.splice(i, 1); restoreGroup(h); }
+    for (const i of recordsTouching(state.history, m)) {
+      const [h] = state.history.splice(i, 1);
+      restoreGroup(h);
     }
     scene.remove(m);
     state.parts = state.parts.filter(p => p !== m);
@@ -1959,15 +2387,12 @@ function undoSplit() {
   state.a = prev;
   state.b = null;
   state.info = null;
-  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
-  clearGenRings();
+  state.overlap = null;
+  afterRollback();
   clearAutoPreview();
   clearCutPreview();
-  updateColors();
-  renderParts();
-  updateStats();
-  updateHistoryUI();
-  updateSplitUndoButton();
+  refresh.mark(['colors', 'parts', 'stats', 'history', 'interface', 'splitUndo']);
+  refresh.flush();
   toast(`已撤销切割：${rec.name} 恢复原样`);
 }
 
@@ -2003,28 +2428,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-/* 最小包围圆：先取质心 + 最大半径，再把圆心朝最远点收缩 */
-function minEnclosingCircle(pts) {
-  let cx = 0, cy = 0;
-  for (const p of pts) { cx += p.x; cy += p.y; }
-  cx /= pts.length; cy /= pts.length;
-  let r = 0;
-  for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
-  for (let it = 0; it < 24; it++) {
-    let far = null, fd = -1;
-    for (const p of pts) {
-      const d = Math.hypot(p.x - cx, p.y - cy);
-      if (d > fd) { fd = d; far = p; }
-    }
-    if (fd <= r + 1e-6) break;
-    const t = (fd - r) / (2 * fd);
-    cx += (far.x - cx) * t;
-    cy += (far.y - cy) * t;
-    r = 0;
-    for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
-  }
-  return { x: cx, y: cy, r };
-}
+/* 最小包围圆已搬到 cutting/gesture.js（minEnclosingCircle），这里直接用 */
 
 function drawLassoPath(alpha = 1, pts = lasso.pts, circ = null) {
   if (!lctx) return;
@@ -2146,18 +2550,7 @@ function sampleCircleHits(cx, cy, R, mesh, rect) {
   return pts;
 }
 
-/* 竖直切面：法线水平且垂直于视线（相机 up 是 Z） */
-function verticalNormal(camDir) {
-  const n = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0, 0, 1));
-  if (n.lengthSq() < 1e-8) return new THREE.Vector3(1, 0, 0);
-  return n.normalize();
-}
-
-/* 法线符号：让它朝向观察者（与视线夹角更小），符合“翻转切面可换边”的直觉 */
-function pickSign(v, camDir) {
-  const u = v.clone().normalize();
-  return u.dot(camDir) > 0 ? u.negate() : u;
-}
+/* 竖直切面法线 / 法线符号：已搬到 cutting/gesture.js（verticalNormal / pickSign） */
 
 function finishLasso() {
   if (!state.split.mesh) { cancelLasso(true); return; }
@@ -2436,15 +2829,11 @@ function ringAllPoints() {
   for (const st of ring.strokes) for (const q of st.pts) if (q.p) { pts.push(q.p); nrm.push(q.n); }
   return { pts, nrm };
 }
-/* 点数超限时等距抽稀（保留首尾） */
+/* 点数超限时等距抽稀（保留首尾）—— 算法在 cutting/gesture.js 的 thinStrokes 里 */
 function ringThin() {
-  const all = [];
-  for (const st of ring.strokes) for (const q of st.pts) all.push(q);
-  if (all.length <= RING_MAX_POINTS) return;
-  const keep = new Set([0, all.length - 1]);
-  const step = (all.length - 1) / (RING_MAX_POINTS - 1);
-  for (let i = 1; i < RING_MAX_POINTS - 1; i++) keep.add(Math.round(i * step));
-  for (const st of ring.strokes) st.pts = st.pts.filter(q => keep.has(all.indexOf(q)));
+  const total = ring.strokes.reduce((n, st) => n + st.pts.length, 0);
+  if (total <= RING_MAX_POINTS) return;
+  ring.strokes = thinStrokes(ring.strokes, RING_MAX_POINTS);
 }
 
 /* ---- 一笔的开始 / 追加 / 结束 ---- */
@@ -2614,10 +3003,10 @@ function recomputeRing(withPreview) {
       { anchor, search: true, ringRadius: fit.ringRadius, avgNormal: avgN });
   } catch (e) { sec = null; }
   ring.section = sec;
-  if (sec && sec.radius >= 1 && sec.radius <= Math.max(radius * 8, 14)) {
+  if (acceptSectionRadius(sec && sec.radius, radius)) {
     point = sec.point.clone();
     radius = sec.radius;
-    if (sec.normal && sec.normal.dot(normal) > 0) normal = sec.normal.clone();   // 斜着切的按截面扳正
+    if (adoptSectionNormal(sec.normal, normal)) normal = sec.normal.clone();   // 斜着切的按截面扳正
   } else if (sec) {
     refineNote = 'section-rejected';
   }
@@ -2630,7 +3019,7 @@ function recomputeRing(withPreview) {
     try {
       const ref = refineCutterBySection(s.mesh, { point, normal, radius, kerf: s.kerf, shape: s.shape },
         { grow: 1.15, pad: 0.5, minR: 2, passes: 2 });
-      if (ref && ref.radius <= radius * 1.35 && ref.radius >= fit.ringRadius * 0.8) {
+      if (ref && acceptRefinedRadius(ref.radius, radius, fit.ringRadius)) {
         point = ref.point.clone(); normal = ref.normal.clone(); radius = ref.radius;
       } else if (ref) {
         refineNote = 'refine-rejected';
@@ -2672,18 +3061,18 @@ function runRingPreview(force = false) {
   };
   try {
     run();
-    // 没切断 + 截面比圆盘大 → 自动加大一次范围（上限 2.2×圈半径）
+    /* 没切断 + 截面比圆盘大 → 自动加大一次范围（规则在 cutting/decide.js） */
     const chk = ring.diag && ring.diag.chk;
-    if (pv && pv.ok && !pv.separated && chk && chk.sectionBigger) {
-      const nr = Math.min((chk.maxR2 || 0) * 1.15, ring.fit.ringRadius * 2.2);
-      if (nr > cutter.radius * 1.05) {
-        if (pv.kerf && pv.kerf.geo) pv.kerf.geo.dispose();
-        if (pv.geoSmall) pv.geoSmall.dispose();
-        ringApplyCutter(ring.fit.point, ring.fit.normal, nr);
-        cutter = cutterOf();
-        grown = true;
-        run();
-      }
+    const nr = suggestGrowRadius({
+      preview: pv, check: chk, ringRadius: ring.fit.ringRadius, currentRadius: cutter.radius,
+    });
+    if (nr != null) {
+      if (pv.kerf && pv.kerf.geo) pv.kerf.geo.dispose();
+      if (pv.geoSmall) pv.geoSmall.dispose();
+      ringApplyCutter(ring.fit.point, ring.fit.normal, nr);
+      cutter = cutterOf();
+      grown = true;
+      run();
     }
   } catch (e) {
     pv = { ok: false, error: e.message || String(e), stats: null };
@@ -2867,18 +3256,16 @@ function endRing(keep = true) {
    若它不在栈顶，必须把后面的组一起回退，否则会出现“零件被恢复、后面组的销钉还在”的幽灵状态。 */
 function restoreCurrentPair() {
   if (!state.a || !state.b) return false;
-  const idx = state.history.findIndex(h => h.a === state.a && h.b === state.b);
-  if (idx < 0) return false;
-  const extra = state.history.length - 1 - idx;
-  while (state.history.length > idx) restoreGroup(state.history.pop());
-  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
-  clearGenRings();
+  const r = rollbackPair(state.history, state.a, state.b);
+  if (!r.found) return false;
+  /* 它不在栈顶时，rollbackPair 已经把后面的组一起交出来了（C2：不许跳过中间） */
+  for (const h of r.removed) restoreGroup(h);
+  afterRollback();
   updateColors();
-  if (extra > 0) toast(`为保证一致，已连同后面的 ${extra} 组一起回退`);
+  if (r.extra > 0) toast(`为保证一致，已连同后面的 ${r.extra} 组一起回退`);
   state.info = analyzeContact(state.a, state.b);
   state.overlap = state.info ? measureOverlap(state.a, state.b) : null;
   renderInterfaceInfo();
-  updateHistoryUI();
   updateStats();
   return true;
 }
@@ -2897,6 +3284,12 @@ function setStep(n) {
   document.querySelectorAll('.step-card').forEach(c => {
     c.classList.toggle('hidden', +c.dataset.for !== n);
   });
+  /* v2.20：换步骤是硬切（display:none），眼睛会「跳」一下 —— 给新卡一个 180 ms 的淡入 + 8 px 位移。
+     只做进场不做退场：两张卡同时在场会让面板高度跳一下，计划书明确要求不动画高度。 */
+  enter(document.querySelector(`.step-card[data-for="${n}"]`), 'step');
+  /* v2.22：读屏用户看不到「哪一步亮了」，得说一声。名字直接取顶栏那份，别再维护一份。 */
+  const stepLabel = document.querySelector(`#stepper .step[data-step="${n}"] span`);
+  announce(`第 ${n} 步 · ${(stepLabel && stepLabel.textContent || '').trim() || '当前步骤'}`);
   document.querySelectorAll('#hud .hud-step').forEach((el, i) => {
     el.classList.toggle('on', i + 1 === n);
     el.classList.toggle('done', i + 1 < n);
@@ -2908,6 +3301,7 @@ function setStep(n) {
     if (state.exploded) setExplode(false);
     restoreCurrentPair();
     if (state.placeMode === 'manual' && state.info) focusOnInterface(1.3);
+    renderMultiFit();
   }
   if (n === 3) updateCutPreview(); else { cutQuad.visible = false; cutEdge.visible = false; }
   if (n === 3) { updateAutoPreview(); scheduleCutPreview(80); } else { clearAutoPreview(); clearCutPreview(); }
@@ -3064,9 +3458,10 @@ async function analyze(cutPlane = null) {
     state.overlap = measureOverlap(selA, selB);
     $('#selectionHud').classList.remove('hidden');
     $('#selectionHud').innerHTML =
-      `<b class="a">A ${esc(state.a.name)}</b> ↔ <b class="b">B ${esc(state.b.name)}</b> · ${info.count} 触点 · RMS ${info.rms.toFixed(2)} · ${info.area.toFixed(0)} mm²` +
+      `${badgeHtml('a')}<b class="a">${esc(state.a.name)}</b> ↔ ${badgeHtml('b')}<b class="b">${esc(state.b.name)}</b> · ${info.count} 触点 · RMS ${info.rms.toFixed(2)} · ${info.area.toFixed(0)} mm²` +
       (info.fromCut ? ' · <span class="ok">按这一刀的切面</span>' : '') +
-      (state.overlap > 0.5 ? ` · <span class="warn">互嵌 ${state.overlap.toFixed(1)} mm³</span>` : '');
+      (state.overlap > 0.5 ? ` · <span class="warn">互嵌 ${state.overlap.toFixed(1)} mm³</span>` : '') +
+      ' · <span id="hudFit"></span>';
     renderInterfaceInfo();
     unlockStep(3);
     updateStepButtons();
@@ -3080,7 +3475,7 @@ async function analyze(cutPlane = null) {
     state.info = null;
     updateStepButtons();
     $('#selectionHud').classList.remove('hidden');
-    $('#selectionHud').innerHTML = `<b class="a">A</b> ↔ <b class="b">B</b><br><span style="color:#ffb4b0">${esc(e.message)}</span>`;
+    $('#selectionHud').innerHTML = `${badgeHtml('a')}A ↔ ${badgeHtml('b')}B<br><span style="color:#ffb4b0">✕ ${esc(e.message)}</span>`;
     toast(e.message, 'err');
   } finally {
     if (token === state.analyzeToken) setLoading(false);
@@ -3106,11 +3501,15 @@ function getParams() {
     clearInterference: $('#clearFit') ? $('#clearFit').checked : true,
     clearance: Math.min(1, Math.max(0, num('#clearance', 0.2))),
     carveSide: $('#carveSide') ? $('#carveSide').value : 'B',
+    extras: state.multiFit ? [...state.multiFit] : [],
     cutMode: state.cutMode,
     cutSize: Math.max(3, num('#cutSize', 16)),
     cutTiltU: num('#cutTiltU', 0),
     cutTiltV: num('#cutTiltV', 0),
     cutOffset: num('#cutOffset', 0),
+    carveMode: state.carveMode === 'wall' ? 'wall' : 'shape',
+    wallDepth: state.wallDepth > 0 ? state.wallDepth : null,
+    wallFlip: !!state.wallFlip,
   };
 }
 
@@ -3127,22 +3526,52 @@ async function doGenerate() {
     if (state.placeMode === 'manual') {
       if (!state.manual.length) throw new Error('手动模式下请先在接口上点几根销钉');
       params.positions = state.manual.map(q => q.clone());
+      /* 每根销钉的方向跟着"布点"时试出来的那根轴线走（筒状接口是径向的，
+         不能一律用接口法线，否则生成出来的孔和预览不是一回事） */
+      params.axes = state.plans.map(pl => (pl && pl.axis ? pl.axis.clone() : null));
       params.count = state.manual.length;
+    } else {
+      params.count = autoCount();
+      pinPreviewJob?.abort();
     }
-    const keepIsolate = state.isolate;
-    const prevIdx = state.history.findIndex(h => h.a === state.a && h.b === state.b);
-    const prev = prevIdx >= 0 ? state.history[prevIdx] : null;
-
-    // 同一对已经做过 → 先回退旧结果，避免在旧孔上重复挖
-    if (restoreCurrentPair() && !state.info) {
-      throw new Error('回退旧结果后检测不到接触面，请重新选一次关节');
+    clearCutPreview();
+    const a = state.a, b = state.b, info = state.info;
+    const targets = [a, b, ...params.extras];
+    const current = targets.map(part => part.geometry);
+    const prevIdx = findPairIndex(state.history, a, b);
+    // Reconstruct the input references a rollback would reveal. Change the
+    // scene and its undo stack only after the replacement has been computed.
+    const original = new Map();
+    if (prevIdx >= 0) for (const entry of state.history.slice(prevIdx).reverse()) {
+      original.set(entry.a, entry.oldA);
+      original.set(entry.b, entry.oldB);
+      for (const e of entry.extras || []) original.set(e.part, e.oldGeo);
     }
-
+    const source = part => ({ geometry: original.get(part) || part.geometry });
+    const inputA = source(a), inputB = source(b);
+    const inputInfo = prevIdx >= 0 ? analyzeContact(inputA, inputB) : info;
+    if (!inputInfo) throw new Error('原件上检测不到接触面，请重新选一次关节');
+    const extras = params.extras.map(source);
+    const res = await runJoint('generate', inputA, inputB, inputInfo, { ...params, extras });
+    if (state.a !== a || state.b !== b || state.info !== info ||
+        targets.some((part, i) => part.geometry !== current[i])) {
+      throw new Error('计算期间零件已更换，请重新生成');
+    }
+    for (const item of res.extraResults) item.part = params.extras[extras.indexOf(item.part)];
+    if (prevIdx >= 0) restoreCurrentPair();
     resetView();
-    const res = generate(state.a, state.b, state.info, params);
     const oldA = state.a.geometry, oldB = state.b.geometry;
     state.a.geometry = res.geoA;
     state.b.geometry = res.geoB;
+    /* 一起让位的额外零件：换上新几何，旧几何留给撤销 */
+    const extraOld = [];
+    for (const r of (res.extraResults || [])) {
+      if (!r || !r.geo || !r.part) continue;
+      extraOld.push({ part: r.part, oldGeo: r.part.geometry });
+      r.part.geometry = r.geo;
+      r.part.geometry.computeBoundingBox?.();
+      r.part.geometry.computeBoundingSphere?.();
+    }
 
     const added = [];
     res.dowelGeos.forEach((g, i) => {
@@ -3155,9 +3584,16 @@ async function doGenerate() {
       added.push(d);
     });
 
-    state.history.push({ a: state.a, b: state.b, oldA, oldB, dowels: added,
-                         params, positions: res.positions, placeMode: state.placeMode });
+    /* v2.24：记录除了几何快照，还要带稳定 ID 与「验没验过」的结论 ——
+       状态只从 res.verify 读，不在这里二次判断，免得和结果卡说法不一致。 */
+    const vst = statusFromResult(res);
+    const vj = makeJoint({ status: vst.status, issues: vst.issues, a: state.a, b: state.b, oldA, oldB, dowels: added,
+                                   extras: extraOld,
+                                   params, positions: res.positions, placeMode: state.placeMode });
+    stampJoint(vj, { id: nextJointId(allJoints()), createdAt: Date.now() });
+    state.history.push(vj);
     state.lastPegs = res.positions;
+    state.lastRes = res;
     addGenRings(res);
     showResult(res, params, performance.now() - t0);
     $('#btnExport').disabled = false;
@@ -3177,48 +3613,35 @@ async function doGenerate() {
     updateColors();
     updateHistoryUI();
     $('#selectionHud').innerHTML =
-      `<b class="a">A ${esc(state.a.name)}</b> ↔ <b class="b">B ${esc(state.b.name)}</b><br>` +
+      `${badgeHtml('a')}<b class="a">${esc(state.a.name)}</b> ↔ ${badgeHtml('b')}<b class="b">${esc(state.b.name)}</b><br>` +
       `接触点 <b>${state.info.count}</b> · 平面度 RMS <b>${state.info.rms.toFixed(2)} mm</b> · 面积 <b>${state.info.area.toFixed(0)} mm²</b><br>` +
       (res.cutApplied
         ? `<span style="color:var(--info)">已平面切割 ${res.cutArea} mm² · 间隙 ${res.clearance} mm</span>`
-        : res.overlapBefore > 0.5
-          ? `<span style="color:var(--ok)">已消除互嵌 ${res.overlapBefore.toFixed(1)} mm³ · 间隙 ${res.clearance} mm</span>`
-          : `<span style="color:var(--ok)">接口贴合</span>`);
+        : res.carveMode === 'wall'
+          ? (res.wall && res.wall.stage === 'shape'
+            ? `<span style="color:var(--ok)">只削了互插那层 ${res.carved.toFixed(1)} mm³（${(res.wall.removedPct || 0).toFixed(1)}%）· 入口不用放大 · 能扣进去</span>`
+            : res.wall && res.wall.stage === 'unknown'
+              ? `<span style="color:var(--warn,#D97706)">只削了互插那层 ${res.carved.toFixed(1)} mm³ · 装配检查没算准，没有贸然打通</span>`
+              : `<span style="color:var(--ok)">按需打通 ${res.carved.toFixed(1)} mm³（${(res.wall && res.wall.removedPct || 0).toFixed(1)}%）· 间隙 ${res.clearance} mm</span>` +
+                (res.wall && res.wall.suspect ? '<br><span style="color:var(--bad)">削得有点多，八成是让位方向选反了 —— 点「插入方向」翻回来试试</span>' : '') +
+                ((res.assemble && res.assemble.status === 'blocked')
+                  ? `<br><span style="color:var(--bad)">还有 ${res.assemble.blocked} 处挡着（最远只能走 ${res.assemble.reach} mm）—— 这件模型入口比最粗处还窄，得拆件或改用平面切割</span>`
+                  : (res.assemble && res.assemble.status === 'pass'
+                    ? '<br><span style="color:var(--ok)">入口已放开：能直线扣进去</span>'
+                    : (res.assemble ? `<br><span style="color:var(--warn,#D97706)">装配检查没算准：${esc(res.assemble.reason || '原因不明')}</span>` : ''))))
+          : res.overlapBefore > 0.5
+            ? `<span style="color:var(--ok)">已消除互嵌 ${res.overlapBefore.toFixed(1)} mm³ · 间隙 ${res.clearance} mm</span>`
+            : `<span style="color:var(--ok)">接口贴合</span>`) +
+      ((res.extraResults || []).filter(r => r.removed > 0.01).length
+        ? `<br><span style="color:var(--ok)">另有 ${(res.extraResults || []).filter(r => r.removed > 0.01).length} 件一起让位 ${res.extrasCarved.toFixed(1)} mm³</span>`
+        : '');
     toast(`第 ${state.history.length} 组完成：${res.count} 根销钉`, 'ok');
+    /* 有些模型的零件是「有洞的壳」，为了能切销钉，后台自动把洞补上了 */
+    if (res.repairedHoles) {
+      setTimeout(() => toast(`这件模型上有 ${res.repairedHoles} 个开口，已自动补好再切孔（外形看不出来）`, 'ok'), 400);
+    }
   } catch (e) {
     console.error(e);
-    // 生成前已经回退了旧结果；失败时用上一组参数重建，避免“改个参数就丢结果”
-    if (prev && state.a && state.b && state.info) {
-      try {
-        const rparams = { ...prev.params, positions: prev.positions };
-        const rres = generate(state.a, state.b, state.info, rparams);
-        const oldA = state.a.geometry, oldB = state.b.geometry;
-        state.a.geometry = rres.geoA;
-        state.b.geometry = rres.geoB;
-        const added = [];
-        rres.dowelGeos.forEach((g, i) => {
-          const d = new THREE.Mesh(g, matDowel.clone());
-          d.name = `销钉 ${i + 1}`;
-          d.userData.isDowel = true;
-          d.userData.pair = [state.a, state.b];
-          scene.add(d);
-          state.dowels.push(d);
-          added.push(d);
-        });
-        state.history.push({ a: state.a, b: state.b, oldA, oldB, dowels: added,
-          params: rparams, positions: rres.positions });
-        state.lastPegs = rres.positions;
-        addGenRings(rres);
-        updateHistoryUI();
-        showResult(rres, rparams, 0);
-        toast('这次生成失败，已恢复到上一次的结果', 'err');
-        $('#btnGenerate').disabled = false;
-        setGenDone(true);
-        return;
-      } catch (e2) {
-        console.error('回退上一次结果也失败', e2);
-      }
-    }
     toast(e.message || '生成失败', 'err');
     $('#btnGenerate').disabled = false;
   } finally {
@@ -3232,11 +3655,43 @@ function gapText(g) {
   return g > 0 ? `有缝 ${g.toFixed(2)} mm` : `互穿 ${Math.abs(g).toFixed(2)} mm`;
 }
 
+/* 「一起让位」的结果文案：成功削掉多少、哪些没交集、哪些失败 */
+function extraNoteHTML(res) {
+  const list = res.extraResults || [];
+  if (!list.length) return '';
+  const done = list.filter(r => !r.error && r.removed > 0.01);
+  const empty = list.filter(r => !r.error && r.removed <= 0.01);
+  const bad = list.filter(r => r.error);
+  let html = '';
+  if (done.length) {
+    html += `<div class="result-note ok">另有 ${done.length} 个零件一起让位，共削掉 ${res.extrasCarved.toFixed(1)} mm³` +
+      `（${done.map(r => esc(r.part.name)).slice(0, 3).join('、')}${done.length > 3 ? ' 等' : ''}，间隙 ${res.clearance} mm）。` +
+      done.filter(r => r.pct != null).map(r => ` ${esc(r.part.name)} ${r.pct}%`).join('，') + '</div>';
+    /* v2.12：逐件报告「削完还挡不挡插头件的直线路径」 */
+    const stillBlocked = done.filter(r => r.pass && r.pass.status === 'blocked');
+    const unknownOne = done.filter(r => r.pass && r.pass.status === 'unknown');
+    if (stillBlocked.length) {
+      html += `<div class="result-note bad">${stillBlocked.map(r => esc(r.part.name)).join('、')} 削完还有 ${stillBlocked[0].pass.blocked} 处挡着插头件的直线路径 —— 勾上「一起让位」但没削穿，把间隙调大或让位对象换一件试试。</div>`;
+    }
+    if (unknownOne.length) {
+      html += `<div class="result-note">${unknownOne.map(r => esc(r.part.name)).join('、')} 没检查成（网格太碎或没有表面可抽样），这件是否挡路未确认。</div>`;
+    }
+  }
+  if (empty.length) {
+    html += `<div class="result-note">${empty.length} 个勾选的零件和这一件没有交集，已跳过。</div>`;
+  }
+  if (bad.length) {
+    html += `<div class="result-note bad">${bad.length} 个零件让位失败：${esc(bad[0].part.name)} ${esc(bad[0].error)}</div>`;
+  }
+  return html;
+}
+
 function showResult(res, params, ms) {
   const trisA = res.geoA.index.count / 3;
   const trisB = res.geoB.index.count / 3;
   const card = $('#resultCard');
   card.classList.remove('hidden');
+  enter(card, 'result');   // v2.20：结果卡跟着步骤卡同一个节奏淡入，别突然砸出来
   $('#resultBadge').textContent = `第 ${state.history.length} 组`;
   const typeName = { plug: '插销', dowel: '销钉' }[params.type] || '销钉';
   const shapeName = { circle: '圆', square: '方', hex: '六边', triangle: '三角' }[params.shape];
@@ -3256,30 +3711,67 @@ function showResult(res, params, ms) {
     <div class="log-line"><span class="k">A</span> ${esc(state.a.name)} · ${fmtTris(trisA)}面</div>
     <div class="log-line"><span class="k">B</span> ${esc(state.b.name)} · ${fmtTris(trisB)}面</div>
     ${res.dowelGeos.length ? `<div class="log-line"><span class="k">独立销钉</span> 本组 ${res.dowelGeos.length} 个 · 累计 ${state.dowels.length} 个</div>` : ''}
-    <div class="log-line"><span class="k">进度</span> 已完成 ${state.history.length} 组 / 共 ${state.history.reduce((s, h) => s + h.positions.length, 0)} 根</div>
+    <div class="log-line"><span class="k">进度</span> 已完成 ${state.history.length} 组 / 共 ${totalPegs(state.history)} 根</div>
     <div class="log-line"><span class="k">耗时</span> ${(ms / 1000).toFixed(2)} s</div>
 
+    ${res.rejected?.length ? `<div class="result-note bad">跳过 ${res.rejected.length} 个销位：${res.rejected.map(esc).join('；')}</div>` : ''}
+    ${res.assemble?.status === 'blocked' ? `<div class="result-note bad">成品直线试装受阻：${esc(res.assemble.reason)}</div>` : ''}
     ${res.stats && res.stats.some(s2 => s2.limited) ? `<div class="result-note bad">部分位置材料不够深，孔深已自动收到材料允许值。</div>` : ''}
-    ${res.cutApplied ? `<div class="result-note ok">平面切割：两边已切成平面（约 ${res.cutArea} mm²），留 ${res.clearance} mm 间隙。</div>` : ''}
-    ${!res.cutApplied && res.overlapBefore > 0.5 ? `<div class="result-note ok">已消除互嵌 ${res.overlapBefore.toFixed(1)} mm³（${res.clearance} mm 间隙），配合面现在能对插。</div>` : ''}
+    ${res.cutApplied ? `<div class="result-note ok">平面切割：两边已切成平面（约 ${res.cutArea} mm²），留 ${res.clearance} mm 间隙。两件对贴，靠销钉定位 —— 建议 2 根以上。</div>` : ''}
+    ${res.carveMode === 'wall' && res.wall && res.wall.stage === 'shape' ? `<div class="result-note ok">按需打通：这对零件<b>入口本来就够宽</b>，只削掉了互插那层 ${res.carved.toFixed(1)} mm³（占这件 ${(res.wall.removedPct || 0).toFixed(1)}%），<b>没有拉直打通</b>。</div>` : ''}
+    ${res.carveMode === 'wall' && res.wall && res.wall.stage === 'unknown' ? `<div class="result-note bad">按需打通：这次<b>装配检查没算成</b>（${esc(res.wall.reason || '原因不明')}），所以只削掉了互插那层 ${res.carved.toFixed(1)} mm³，<b>没有</b>把入口拉直。先把两件选准、或换个插入方向再试。</div>` : ''}
+    ${res.carveMode === 'wall' && res.wall && res.wall.stage === 'wall' ? `<div class="result-note ${res.assemble && res.assemble.status === 'blocked' ? 'bad' : 'ok'}">按需打通：互插 + 挡料一共削 ${res.carved.toFixed(1)} mm³（${(res.wall.removedPct || 0).toFixed(1)}%）${res.assemble ? (res.assemble.status === 'pass' ? '，入口和腔体一样宽 —— 分开打印能直接扣进去。' : (res.assemble.status === 'blocked' ? `，但还有 ${res.assemble.blocked} 处挡着（最远只能走 ${res.assemble.reach} mm）。这件模型的入口比最粗处还窄，靠让位补不出来：把里面的唇边切开做成一个环、或者改用「平面切割」对贴。` : `，复核没算准（${esc(res.assemble.reason || '原因不明')}）。`)) : '。'}</div>` : ''}
+    ${res.verify && res.verify.notes && res.verify.notes.length ? `<div class="result-note">检查方式：${(res.assemble && res.assemble.method === 'surface-area') ? `按表面面积抽 ${res.verify.checked} 个点沿插入方向打射线` : '成品几何复核'}；${res.verify.overlapAfter != null ? `削完余下互插 ${res.verify.overlapAfter} mm³` : '互嵌复核失败'}。<br>${res.verify.notes.map(n => esc(n)).join('；')}。</div>` : ''}
+    ${res.verify?.pinTravel ? `<div class="result-note">一体插销直线行程：${res.verify.pinTravel.blocked ? `${res.verify.pinTravel.blocked} 根会碰到孔壁，最先在约 ${res.verify.pinTravel.reach} mm 处受阻` : '各根插销沿选定方向均可退出对应销孔'}。</div>` : ''}
+    ${res.wall && res.wall.suspect ? `<div class="result-note bad">这一刀削掉了 ${res.wall.removedPct}% 的材料 —— 多半是「让位对象」选反了：应该削凹进去的那一件（空腔件），不是凸出来的那件。</div>` : ''}
+    ${!res.cutApplied && res.carveMode !== 'wall' && res.overlapBefore > 0.5 ? `<div class="result-note ok">已消除互嵌 ${res.overlapBefore.toFixed(1)} mm³（${res.clearance} mm 间隙），配合面现在能对插。</div>` : ''}
+    ${extraNoteHTML(res)}
     <div class="result-note ok">网格已闭合；视图已分离显示，点右侧「分离」按钮可合拢。</div>`;
   setTimeout(() => { const p = $('#panelScroll'); if (p) p.scrollTop = p.scrollHeight; }, 80);
 }
 
 /* ---------------------------------------------------------------- 撤销 / 导出 */
+/* 撤销一组时，几何到底该还哪一份、该释放哪一份，由 workflow/joints.js 的 planRestore()
+   决定（身份守卫在那边，已单测）；这里只负责执行。决策与释放分开，是为了让
+   「哪一份能删」这件事能脱离浏览器验证 —— 这一段错一次的代价是模型被删空。 */
 function restoreGroup(h) {
-  // 只有当前几何确实被替换过才释放；同一对反复生成时 oldA 可能仍挂在 a 上
-  const curA = h.a.geometry, curB = h.b.geometry;
-  if (curA && curA !== h.oldA && curA !== curB) curA.dispose();
-  if (curB && curB !== h.oldB && curB !== curA) curB.dispose();
-  h.a.geometry = h.oldA;
-  h.b.geometry = h.oldB;
+  const plan = planRestore(h);
+  for (const s of plan.dispose) s.geo.dispose();
+  for (const [part, geo] of plan.assign) part.geometry = geo;
   h.dowels.forEach(d => {
     scene.remove(d);
     d.geometry.dispose();
     d.material.dispose();
   });
   state.dowels = state.dowels.filter(d => !h.dowels.includes(d));
+}
+
+/* 回退一组之后必须同步的三件事：金色销钉环、上次布点、历史面板。
+   任何一处漏掉都会留下「看不见的幽灵」—— 几何回来了，圈还挂在空中。
+   v2.19 之前 undoLast() 就漏了 clearGenRings：撤销后几个金圈飘在已经没有孔的位置上。 */
+function afterRollback() {
+  state.lastPegs = lastPositions(state.history);
+  clearGenRings();
+  refresh.mark(['history']);
+  refresh.flush();
+}
+
+/* 撤销把几何换回原样了，但 state.info / state.overlap 还是按「削过的模型」算出来的。
+   不重量一遍，界面会写着「两件无互嵌（0.0 mm³）」而模型其实又回到互嵌状态 ——
+   用户照这个数字直接导出，拿到的还是装不进去的一对（正是 v2.9 修掉的那个坑，换了条路回来）。
+   量不出来就把 info 置空、按钮置灰，不猜。 */
+function resyncPairAfterRollback() {
+  if (!state.a || !state.b) { state.info = null; state.overlap = null; return; }
+  try {
+    state.info = analyzeContact(state.a, state.b);
+    state.overlap = state.info ? measureOverlap(state.a, state.b) : null;
+  } catch (e) {
+    console.error('撤销后重新量接触面失败', e);
+    state.info = null;
+    state.overlap = null;
+  }
+  renderInterfaceInfo();
+  updateStepButtons();
 }
 
 /* 生成完成后底部切换为「上一步 / 导出」 */
@@ -3294,14 +3786,16 @@ function undoLast() {
   const h = state.history.pop();
   if (!h) return false;
   restoreGroup(h);
+  afterRollback();
   updateColors();
-  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
+  /* v2.19：几何回到原样了，接口信息也必须跟着回到原样（以前这一步漏了，
+     撤销后界面还在报削过之后的互嵌量，看起来「无互嵌」其实又嵌上了） */
+  resyncPairAfterRollback();
   resetView();
   $('#resultCard').classList.add('hidden');
   $('#btnNextJoint').classList.add('hidden');
   $('#btnGenerate').disabled = !(state.a && state.b && state.info);
   setGenDone(false);
-  updateHistoryUI();
   updateStats();
   toast(`已撤销第 ${state.history.length + 1} 组`);
   return h;
@@ -3309,33 +3803,191 @@ function undoLast() {
 
 $('#btnUndo').addEventListener('click', () => undoLast());
 
+/* 关节清单的四个动作（事件委托：行是重渲染出来的，逐行绑会漏） */
+(function bindJointList() {
+  const list = $('#jointList');
+  if (list) {
+    list.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      const row = btn.closest('.joint-row');
+      const idx = row ? parseInt(row.dataset.idx, 10) : -1;
+      const act = btn.dataset.act;
+      if (act === 'regen') { regenerateStale(row.dataset.id); return; }
+      if (act === 'drop') { dropStale(row.dataset.id); return; }
+      const h = state.history[idx];
+      if (!h) return;
+      if (act === 'load') { loadJoint(idx); return; }
+      if (act === 'undo') {
+        if (idx < state.history.length - 1) {
+          toast(`撤销 ${h.id || '这一组'} 会连带它之后的 ${state.history.length - 1 - idx} 组（撤销只能从最新一组往回退）`, 'warn');
+        }
+        undoToIndex(idx);
+        return;
+      }
+      if (act === 'toggle') {
+        const off = toggleDisabled(h);
+        for (const d of (h.dowels || [])) d.visible = !off;
+        toast(off ? `${h.id || '这一组'} 已禁用：不导出、不计入汇总` : `${h.id || '这一组'} 已启用`, 'ok');
+        updateHistoryUI();
+      }
+    });
+  }
+  const bs = $('#btnJointSort');
+  if (bs) bs.addEventListener('click', () => {
+    jointSort = jointSort === 'id' ? 'name' : (jointSort === 'name' ? 'pegs' : 'id');
+    renderJointList();
+  });
+  const sv = $('#btnJointSave');
+  if (sv) sv.addEventListener('click', () => saveSessionNow());
+  const rs = $('#btnJointRestore');
+  if (rs) rs.addEventListener('click', () => restoreSessionNow());
+  const cl = $('#btnJointClear');
+  if (cl) cl.addEventListener('click', () => clearSession());
+})();
+
+/* 会话是否已经存在（第三刀会写进 workflow/session.js，先在这里判） */
+function hasSavedSession() {
+  try { return !!localStorage.getItem(SESSION_KEY); } catch (e) { return false; }
+}
+
+/* ---------------- 项目会话（v2.26） ----------------
+ * 只存关节 + 参数；几何不存，恢复后点「重算」重放。
+ * 自动保存在每次清单变化后 500 ms 落盘（节流，不是每敲一下都写 localStorage）。 */
+let sessionTimer = null;
+
+function sessionText() {
+  return JSON.stringify(snapshotSession({
+    srcName: state.srcName, joints: allJoints(), savedAt: Date.now(),
+  }));
+}
+
+function saveSessionNow(opts = {}) {
+  const silent = !!opts.silent;
+  const n = state.history.length + (state.staleJoints || []).length;
+  if (!n) { if (!silent) toast('还没有关节可以保存', 'err'); return false; }
+  const text = sessionText();
+  if (!sessionFits(text)) {
+    if (!silent) toast(`会话 ${(text.length / 1024).toFixed(0)} KB，超过 ${(MAX_CHARS / 1024) | 0} KB 上限`, 'err');
+    return false;
+  }
+  try { localStorage.setItem(SESSION_KEY, text); } catch (e) {
+    if (!silent) toast('本机存储写不进去：' + (e.message || e), 'err');
+    return false;
+  }
+  if (!silent) toast(`已存到本机：${n} 个关节（只存参数，下次重算）`, 'ok');
+  const br = $('#btnJointRestore'); if (br) br.disabled = false;
+  return true;
+}
+
+function scheduleSessionSave() {
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(() => {
+    if (state.history.length || (state.staleJoints || []).length) saveSessionNow({ silent: true });
+  }, 500);
+}
+
+function clearSession() {
+  try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* 无痕模式下删不掉就算了 */ }
+  state.staleJoints = [];
+  toast('本机会话已清空（已算过的关节还在）');
+  updateHistoryUI();
+}
+
+/* 导入模型后自动接上：只认「同一个文件名」，别的模型的会话不乱套进来 */
+function autoRestoreSession() {
+  if (state.history.length || (state.staleJoints || []).length) return;
+  let text = null;
+  try { text = localStorage.getItem(SESSION_KEY); } catch (e) { return; }
+  if (!text) return;
+  let sess;
+  try { sess = parseSession(text); } catch (e) { return; }   // 坏会话不打扰用户，点「恢复」时才报原因
+  if (sess.srcName && state.srcName && sess.srcName !== state.srcName) {
+    toast(`本机存过「${sess.srcName}」的会话；要恢复别的模型的会话请点清单里的「恢复会话」`);
+    return;
+  }
+  const r = restoreJoints(sess, state.parts.map(p => p.name));
+  state.staleJoints = r.joints.filter(j => !j.missing);
+  if (!state.staleJoints.length) return;
+  updateHistoryUI();
+  toast(`接上次继续：${state.staleJoints.length} 个关节已挂回清单，点「重算」就回来了`, 'ok');
+}
+
+function restoreSessionNow() {  let text = null;
+  try { text = localStorage.getItem(SESSION_KEY); } catch (e) { text = null; }
+  if (!text) { toast('本机没存过会话', 'err'); return false; }
+  let sess;
+  try { sess = parseSession(text); } catch (e) { toast('会话读不出来：' + (e.message || e), 'err'); return false; }
+  if (!state.parts.length) {
+    toast('先导入模型再恢复：会话里只有关节参数，几何要用模型重算', 'err');
+    return false;
+  }
+  const r = restoreJoints(sess, state.parts.map(p => p.name));
+  state.staleJoints = r.joints.filter(j => !j.missing);
+  const miss = r.missing;
+  toast(`恢复 ${state.staleJoints.length} 个关节（待重算）` +
+    (miss.length ? `；这套模型里没有：${miss.slice(0, 2).join(' / ')}` : ''),
+    miss.length ? 'warn' : 'ok');
+  updateHistoryUI();
+  return true;
+}
+
+function dropStale(id) {
+  const i = (state.staleJoints || []).findIndex(j => j.id === id);
+  if (i < 0) return;
+  state.staleJoints.splice(i, 1);
+  updateHistoryUI();
+  toast(`${id} 已从清单移除`);
+}
+
+/* 恢复出来的关节：按存下来的参数重放一遍，成功才从「待重算」变成真正的 history */
+async function regenerateStale(id) {
+  const s = (state.staleJoints || []).find(j => j.id === id);
+  if (!s) return false;
+  if (state.busy) { toast('正在算别的，稍等一下'); return false; }
+  const a = state.parts.find(p => p.name === s.aName);
+  const b = state.parts.find(p => p.name === s.bName);
+  if (!a || !b) { toast(`这套模型里找不到 ${s.aName} / ${s.bName}`, 'err'); return false; }
+  state.a = a; state.b = b;
+  applyJointParams(s.params);
+  afterSelection();
+  setStep(3);
+  await doGenerate();
+  if (state.history.some(h => h.a === a && h.b === b)) {
+    const i = state.staleJoints.indexOf(s);
+    if (i >= 0) state.staleJoints.splice(i, 1);
+  }
+  updateHistoryUI();
+  return true;
+}
+
+/* 所有被改过的零件（含一起让位的）。导出选「仅修改的零件」时用它。
+ * v2.24：禁用的关节不导出 —— 它的几何改动也就不算「被改过」。 */
 function changedParts() {
-  const set = new Set();
-  for (const h of state.history) { set.add(h.a); set.add(h.b); }
-  return [...set];
+  return jointChangedParts(state.history.filter(h => !h.disabled));
 }
 
 /* 导出范围选「仅修改的零件」时，只带出与这些零件相关的销钉 */
 function dowelsFor(exportParts) {
-  if (exportParts === state.parts) return state.dowels;
-  return state.dowels.filter(d =>
-    d.userData && d.userData.pair && d.userData.pair.every(p => exportParts.includes(p)));
+  /* v2.24：禁用关节的销钉在视口里已经藏起来了，导出也不能带出去（visible=false 是唯一标记） */
+  return jointDowelsFor(state.dowels.filter(d => d.visible !== false), exportParts, state.parts);
 }
 
 function updateHistoryUI() {
   const card = $('#historyCard');
   if (!card) return;
-  const total = state.history.reduce((s, h) => s + h.positions.length, 0);
+  /* v2.24：禁用（或恢复待重算）的关节不算进导出，也不再计入「几组 / 几根」 */
+  const act = state.history.filter(h => !h.disabled);
+  const total = totalPegs(act);
   card.classList.toggle('hidden', state.history.length === 0);
-  $('#historyCount').textContent = `${state.history.length} 组 / ${total} 根`;
-  $('#historyList').innerHTML = state.history.map((h, i) =>
-    `<div class="history-row"><span>${i + 1}. ${esc(h.a.name)} ↔ ${esc(h.b.name)}</span><b>${h.positions.length} 根</b></div>`
-  ).join('');
+  const off = state.history.length - act.length;
+  $('#historyCount').textContent = `${act.length} 组 / ${total} 根` + (off ? ` · 禁用 ${off}` : '');
+  $('#historyList').innerHTML = historyRowsHTML(state.history, esc);
   $('#btnUndo').disabled = state.history.length === 0;
-  $('#btnExport').disabled = state.history.length === 0;
-  $('#btnExportFbx').disabled = state.history.length === 0;
-  const b3 = $('#btnExport3mf'); if (b3) b3.disabled = state.history.length === 0;
-  const has = state.history.length > 0;
+  const has = act.length > 0;
+  $('#btnExport').disabled = !has;
+  $('#btnExportFbx').disabled = !has;
+  const b3 = $('#btnExport3mf'); if (b3) b3.disabled = !has;
   const ec = $('#exportCard');
   if (ec) ec.classList.toggle('hidden', !has);
   const ee = $('#exportEmpty');
@@ -3343,7 +3995,119 @@ function updateHistoryUI() {
   const et = $('#btnExportTop');
   if (et) et.disabled = !has;
   if (!has) closeDrawer();
+  renderJointList();
+  /* v2.26：清单变了就排队存一次（节流 500 ms） */
+  scheduleSessionSave();
 }
+
+/* ---------------- 关节清单（v2.24） ----------------
+ * 排序只改显示（history 是栈，撤销必须从顶往下，不能因为点了「按名字排」就乱序回滚）。 */
+let jointSort = 'id';
+
+/* 清单里同时有「算过的」和「会话里恢复但还没算的」——汇总必须两份都算，
+   否则导出前提示会漏掉待重算的那几个。 */
+function allJoints() {
+  return state.history.concat(state.staleJoints || []);
+}
+
+function jointRowHTML(r) {
+  const issues = r.issues.length
+    ? `<div class="j-issues">${r.issues.slice(0, 2).map(esc).join(' · ')}</div>` : '';
+  const acts = r.stale
+    ? `<button type="button" data-act="regen" title="按存下来的参数重新算这一组">重算</button>` +
+      `<button type="button" data-act="drop" title="不要这一组了">移除</button>`
+    : `<button type="button" data-act="load" title="把这一组的零件和参数载回来">载入</button>` +
+      `<button type="button" data-act="undo" title="撤销这一组（含它之后的组）">撤销</button>` +
+      `<button type="button" data-act="toggle" title="${r.disabled ? '重新启用：计入导出' : '禁用：不导出、不参与汇总'}">${r.disabled ? '启用' : '禁用'}</button>`;
+  return `<div class="joint-row${r.disabled ? ' off' : ''}${r.stale ? ' stale' : ''}" data-idx="${r.idx}" data-id="${esc(r.id)}">` +
+    `<span class="j-id">${esc(r.id)}</span>` +
+    `<span class="j-name"><b>${esc(r.aName)}</b> ↔ <b>${esc(r.bName)}</b>` +
+    `${r.extras ? ` <em class="h-sub">＋${r.extras} 件让位</em>` : ''}</span>` +
+    `<span class="j-pegs">${r.pegs} 根</span>` +
+    `<span class="j-badge ${r.status}">${esc(r.statusText)}</span>` +
+    `<span class="j-acts">${acts}</span>${issues}</div>`;
+}
+
+function renderJointList() {
+  const card = $('#jointCard');
+  if (!card) return;
+  const s = jointSummary(allJoints());
+  card.classList.toggle('hidden', s.total === 0);
+  const sum = $('#jointSummary');
+  if (sum) sum.textContent = summaryLine(s);
+  const list = $('#jointList');
+  if (list) list.innerHTML = sortRows(jointRows(allJoints()), jointSort).map(jointRowHTML).join('');
+  const bs = $('#btnJointSort');
+  if (bs) bs.textContent = jointSort === 'id' ? '排序：创建' : (jointSort === 'name' ? '排序：零件名' : '排序：销钉数');
+  const br = $('#btnJointRestore');
+  if (br) br.disabled = !hasSavedSession();
+  renderDrawerSummary(s);
+}
+
+/* 导出前汇总：未校验 / 仍互嵌 / 阻挡的都要在按「导出」之前看见，不是导出之后才知道 */
+function renderDrawerSummary(s) {
+  const el = $('#drawerSummary');
+  if (!el) return;
+  const sum = s || jointSummary(allJoints());
+  if (!sum.total) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.classList.remove('hidden');
+  /* 待校验 = 没有装配结论，和「装不进」「待重算」一样都不能算过关 */
+  const bad = sum.blocked + sum.stale + sum.warn;
+  const lines = sum.issues.slice(0, 3).map(i =>
+    `<div class="ds-line"><span class="j-badge ${i.status}">${esc(JOINT_STATUS_TEXT[i.status] || '')}</span>` +
+    `<span>${esc(i.id)}：${esc(i.text)}</span></div>`).join('');
+  const more = sum.issues.length > 3 ? `<div class="ds-more">还有 ${sum.issues.length - 3} 条没列出</div>` : '';
+  el.innerHTML = `<b>导出前先看一眼</b><div class="ds-sum">${esc(summaryLine(sum))}</div>` + lines + more +
+    (bad ? `<div class="ds-warn">有 ${bad} 个关节还没验过或装不进，导出后请先打一对试装。</div>`
+         : `<div class="ds-ok">这一包里每个关节都有装配结论。</div>`);
+}
+
+/* 把某一组的参数填回表单（复制设置 / 载入会话都用它） */
+function applyJointParams(p) {
+  if (!p) return;
+  const set = (sel, v) => { const el = $(sel); if (el != null && v != null) el.value = String(v); };
+  if (p.type) {
+    const btn = document.querySelector(`#typeGroup button[data-type="${p.type}"]`);
+    if (btn) btn.click();
+  }
+  set('#style', p.style);
+  set('#shape', p.shape);
+  set('#depth', p.depth);
+  set('#size', p.size);
+  set('#clearance', p.clearance);
+  set('#cutSize', p.cutSize);
+  const cf = $('#clearFit');
+  if (cf && typeof p.clearInterference === 'boolean') cf.checked = p.clearInterference;
+  if (p.carveMode && (p.carveMode === 'shape' || p.carveMode === 'wall')) state.carveMode = p.carveMode;
+  /* 载入关节时把让位方式同步到界面：只改 state 不改按钮，界面会停在上一组的选择上 */
+  applyCarveMode(state.carveMode);
+}
+
+/* 载入第 idx 组：选回 A/B，参数填回表单，回到第 3 步（不自动重算，免得覆盖别的组） */
+function loadJoint(idx) {
+  const h = state.history[idx];
+  if (!h) return false;
+  applyJointParams(h.params);
+  if (h.a && h.b) {
+    state.a = h.a; state.b = h.b;
+    afterSelection();
+  }
+  setStep(3);
+  toast(`已载入 ${h.id || '这一组'} 的参数（点「生成」会覆盖这一组）`, 'ok');
+  return true;
+}
+
+/* 撤销到第 idx 组之前。栈只能从顶往下退，所以从顶上一条条退到 idx —— 复用测过的 undoLast。 */
+function undoToIndex(idx) {
+  let n = 0;
+  while (state.history.length > idx && state.history.length) {
+    if (!undoLast()) break;
+    n++;
+  }
+  if (n > 1) toast(`已撤销 ${n} 组`);
+  return n;
+}
+
 
 /* 导出抽屉 */
 function openDrawer() {
@@ -3351,8 +4115,15 @@ function openDrawer() {
   const bd = $('#drawerBackdrop');
   if (!d || !bd) return;
   if (state.history.length === 0) { toast('先在第 4 步生成一组销钉再导出', 'err'); return; }
+  renderDrawerSummary();   // v2.26：每次打开抽屉都按最新清单重算汇总
+  /* v2.22：一层浮层就够。窄屏开导出抽屉时把面板和快捷键面板收掉，免得两个 Tab 圈互相抢。 */
+  releaseTrap('panel');
+  if (isNarrow() && !state.panelCollapsed) setPanelCollapsed(true);
+  closeKeys();
   d.classList.add('open');
   bd.classList.add('show');
+  releaseTrap('drawer');
+  drawerTrap = trapFocus(d);
   invalidate();
 }
 function closeDrawer() {
@@ -3361,6 +4132,25 @@ function closeDrawer() {
   if (!d || !bd) return;
   d.classList.remove('open');
   bd.classList.remove('show');
+  releaseTrap('drawer');
+}
+
+/* 快捷键面板（v2.22 起提到模块级：别的浮层打开时要能顺手关掉它，且要圈住 Tab） */
+function openKeys() {
+  const k = $('#keysPanel');
+  if (!k) return;
+  releaseTrap('panel');
+  if (isNarrow() && !state.panelCollapsed) setPanelCollapsed(true);
+  closeDrawer();
+  k.classList.remove('hidden');
+  releaseTrap('keys');
+  keysTrap = trapFocus(k);
+}
+function closeKeys() {
+  const k = $('#keysPanel');
+  if (!k) return;
+  k.classList.add('hidden');
+  releaseTrap('keys');
 }
 
 async function buildFBX() {
@@ -3412,17 +4202,10 @@ function meshToSTL(mesh) {
   return buffer;
 }
 
-function safeName(s) {
-  return s.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60);
-}
-
-/* 导出文件名 = 导入的文件原名 + 「+销钉版」，例如 吸血魔兽.fbx → 吸血魔兽+销钉版.fbx */
+/* 导出文件名 = 导入的文件原名 + 「+销钉版」，例如 吸血魔兽.fbx → 吸血魔兽+销钉版.fbx
+   纯字符串规则在 core/text.js；这里只负责「没传名字就用当前导入的文件名」这个 UI 回落。 */
 function exportStem(name) {
-  let n = String(name != null ? name : (state.srcName || 'model')).replace(/^.*[\\/]/, '');
-  n = n.replace(/\.[^.]+$/, '').trim();          // 去掉 .fbx / .stl / .3mf 之类
-  n = n.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80);
-  if (!n) n = 'model';
-  return `${n}+销钉版`;
+  return stemOf(name != null ? name : (state.srcName || 'model'));
 }
 
 async function buildZip() {
@@ -3452,14 +4235,7 @@ $('#btnExportFbx').addEventListener('click', async () => {
   await new Promise(r => setTimeout(r, 30));
   try {
     const blob = await buildFBX();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = exportStem() + '.fbx';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    saveBlob(blob, exportStem() + '.fbx');
     toast('已导出 FBX（零件分开、原位）', 'ok');
   } catch (e) {
     console.error(e);
@@ -3486,14 +4262,7 @@ $('#btnExport3mf').addEventListener('click', async () => {
     const { blob } = await build3MF(parts, state.palette, (m) => setLoading(true, m), {
       assembly: $('#exportAssembly') ? $('#exportAssembly').checked : true,
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = exportStem() + '.3mf';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    saveBlob(blob, exportStem() + '.3mf');
     toast('已导出 3MF（保留颜色）', 'ok');
   } catch (e) {
     console.error(e);
@@ -3508,14 +4277,7 @@ $('#btnExport').addEventListener('click', async () => {
   setLoading(true, '打包 STL…');
   try {
     const blob = await buildZip();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = exportStem() + '.zip';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    saveBlob(blob, exportStem() + '.zip');
     toast('已导出 ZIP（STL + report.json）', 'ok');
   } catch (e) {
     console.error(e);
@@ -3572,6 +4334,14 @@ function applyCutMode(mode) {
     const lab = cf.closest('label');
     if (lab) lab.style.opacity = mode === 'plane' ? '.45' : '1';
   }
+  /* 平面切割之后接口本来就是两面平的，不需要再让位（直壁/贴形都不生效） */
+  const cg2 = $('#carveModeGroup');
+  if (cg2) {
+    cg2.style.opacity = mode === 'plane' ? '.45' : '1';
+    cg2.querySelectorAll('button').forEach(b => { b.disabled = mode === 'plane'; });
+    const wp = $('#wallPanel');
+    if (wp) wp.classList.toggle('hidden', mode === 'plane' || state.carveMode !== 'wall');
+  }
   updateCutPreview();
   refreshMarkers();
   scheduleAutoPreview();
@@ -3596,6 +4366,59 @@ document.querySelectorAll('#cutGroup button').forEach(btn => {
   scheduleAutoPreview();
   scheduleCutPreview();
 });
+});
+
+/* v2.10 一键切平整个接口：按接触范围自动定切面大小，位置过接触中心、不倾斜 */
+$('#btnAutoCut')?.addEventListener('click', () => {
+  if (!state.info) { toast('先在 ② 选好 A、B 两件'); return; }
+  if (state.cutMode !== 'plane') applyCutMode('plane');
+  const size = autoCutSize(state.info);
+  const cs = $('#cutSize');
+  cs.value = String(size);
+  $('#cutSizeVal').textContent = size + ' mm';
+  $('#cutTiltU').value = '0'; $('#cutTiltUVal').textContent = '0°';
+  $('#cutTiltV').value = '0'; $('#cutTiltVVal').textContent = '0°';
+  $('#cutOffset').value = '0'; $('#cutOffsetVal').textContent = '0.0 mm';
+  updateCutPreview();
+  refreshMarkers();
+  scheduleAutoPreview();
+  scheduleCutPreview();
+  toast(`切面已按接口范围自动调到 ${size} mm · 两件对贴成平面`);
+});
+
+/* v2.10 让位方式：贴形 / 直壁 */
+function applyCarveMode(mode) {
+  state.carveMode = mode === 'wall' ? 'wall' : 'shape';
+  document.querySelectorAll('#carveModeGroup button')
+    .forEach(b => b.classList.toggle('on', b.dataset.carve === state.carveMode));
+  $('#wallPanel')?.classList.toggle('hidden', state.carveMode !== 'wall');
+  updateAssemblyNote();
+  scheduleCutPreview();
+  scheduleAutoPreview();
+}
+document.querySelectorAll('#carveModeGroup button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    applyCarveMode(btn.dataset.carve);
+    if (state.carveMode === 'wall') toast('按需打通：先削互插，不够再拉直');
+    /* 贴形只削在位重叠：倒扣（球窝 / 箍 / 唇边）削完仍然扣不进去，要提醒一句 */
+    else toast('贴形只削重叠那层；如果生成后显示装不进，回来切「按需打通」', 'warn');
+  });
+});
+$('#wallDepth')?.addEventListener('input', () => {
+  const v = parseInt($('#wallDepth').value, 10) || 0;
+  state.wallDepth = v;
+  $('#wallDepthVal').textContent = v > 0 ? v + ' mm' : '自动';
+  scheduleCutPreview();
+  scheduleAutoPreview();
+});
+$('#btnWallFlip')?.addEventListener('click', () => {
+  state.wallFlip = !state.wallFlip;
+  $('#btnWallFlip').textContent = state.wallFlip
+    ? '插入方向：已翻转 180°（点一下复位）'
+    : '插入方向：顺着接口法线（点一下翻转）';
+  updateAssemblyNote();
+  scheduleCutPreview();
+  scheduleAutoPreview();
 });
 
 document.querySelectorAll('#placeGroup button').forEach(btn => {
@@ -3654,15 +4477,158 @@ updateParamNote('dowel');
 ['#shape', '#style'].forEach(sel => {
   $(sel).addEventListener('change', () => { refreshMarkers(); scheduleAutoPreview(); });
 });
+/* v2.25：改自动根数立刻重排（走同一个防抖入口，不重复算） */
+{
+  const ac = $('#autoCount');
+  if (ac) ac.addEventListener('change', () => scheduleAutoPreview());
+}
 
-$('#clearFit')?.addEventListener('change', () => scheduleCutPreview());
-$('#carveSide')?.addEventListener('change', () => scheduleCutPreview());
-$('#clearance')?.addEventListener('input', () => scheduleCutPreview());
+$('#clearFit')?.addEventListener('change', () => { scheduleCutPreview(); scheduleAutoPreview(); });
+$('#carveSide')?.addEventListener('change', () => { renderMultiFit(); scheduleCutPreview(); scheduleAutoPreview(); });
+$('#clearance')?.addEventListener('input', () => { scheduleCutPreview(); scheduleAutoPreview(); });
 $('#cutPrevBox')?.addEventListener('change', (e) => {
   if (e.target.checked) scheduleCutPreview(60);
   else clearCutPreview();
 });
 updateFitNote();
+
+/* ---------------------------------------------------------------- 一起让位（多件联合布尔） */
+/* 用户场景：手臂要装进身体，但翅膀从中间穿过去 —— 只削身体不够，翅膀也得给手臂让出空位。
+   这里列出除 A/B 之外的零件，勾上就跟着「被削的那一件」一起被另一件削。 */
+const MULTI_FIT_WARN_TRIS = 1200000;
+
+function multiFitParts() {
+  return state.parts.filter(p => p !== state.a && p !== state.b);
+}
+
+function multiFitTris() {
+  let n = 0;
+  for (const p of state.multiFit) {
+    const g = p.geometry;
+    n += (g.index ? g.index.count : g.attributes.position.count) / 3;
+  }
+  return n;
+}
+
+function updateMultiFitSum() {
+  const el = $('#multiFitSum');
+  if (!el) return;
+  const n = state.multiFit.size;
+  const tris = multiFitTris();
+  el.textContent = `已勾 ${n} 件` + (n ? ` · ${fmtTris(tris)}面` : '');
+  el.classList.toggle('warn', tris > MULTI_FIT_WARN_TRIS);
+  el.title = tris > MULTI_FIT_WARN_TRIS ? '面数较多，布尔会慢十几秒' : '';
+}
+
+/* 鼠标停在「一起让位」的某一行 → 视图里那一件立刻亮成琥珀色，认得出是身上哪个部位 */
+const COL_SPOT = 0xF5A623, COL_SPOT_EM = 0x6B4300;
+let spotPart = null, spotSaved = null;
+
+function clearPartSpot() {
+  if (!spotPart) return;
+  const m = spotPart.material;
+  if (spotSaved) {
+    m.color.setHex(spotSaved.color);
+    m.emissive.setHex(spotSaved.emissive);
+    m.transparent = spotSaved.transparent;
+    m.opacity = spotSaved.opacity;
+    m.depthWrite = spotSaved.depthWrite;
+    m.vertexColors = spotSaved.vertexColors;
+    m.needsUpdate = true;
+  }
+  spotPart = null; spotSaved = null;
+  invalidate();
+}
+
+function spotPartOf(p) {
+  if (spotPart === p) return;
+  clearPartSpot();
+  if (!p) return;
+  const m = p.material;
+  spotSaved = {
+    color: m.color.getHex(), emissive: m.emissive.getHex(),
+    transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite,
+    vertexColors: m.vertexColors,
+  };
+  spotPart = p;
+  /* 透视下别的零件是半透明的，这一件必须实心且亮，不然看不出来 */
+  m.vertexColors = false;
+  m.color.setHex(COL_SPOT);
+  m.emissive.setHex(COL_SPOT_EM);
+  m.transparent = false;
+  m.opacity = 1;
+  m.depthWrite = true;
+  m.needsUpdate = true;
+  invalidate();
+}
+
+function renderMultiFit() {
+  clearPartSpot();
+  const on = $('#multiFit') ? $('#multiFit').checked : false;
+  const box = $('#multiFitBox');
+  if (box) box.classList.toggle('hidden', !on);
+  if (!on) return;
+  const avail = multiFitParts();
+  for (const p of [...state.multiFit]) if (!avail.includes(p)) state.multiFit.delete(p);
+
+  const carved = ($('#carveSide') && $('#carveSide').value === 'A') ? state.a : state.b;
+  const hint = $('#multiFitHint');
+  if (hint) {
+    hint.innerHTML = carved
+      ? `给 <b>${carved === state.a ? 'A' : 'B'} ${esc(carved.name)}</b> 让位：勾上的零件会跟它一起被另一件削出空位。`
+      : '选好 A / B 后，这里会列出其它零件。';
+  }
+
+  const list = $('#multiFitList');
+  if (list) {
+    if (!avail.length) {
+      list.innerHTML = '<div class="multi-empty">除了 A / B 没有别的零件</div>';
+    } else {
+      list.innerHTML = avail.map((p, i) => {
+        const g = p.geometry;
+        const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+        const sel = state.multiFit.has(p);
+        return `<label class="multi-row${sel ? ' on' : ''}"><input type="checkbox" data-i="${i}"${sel ? ' checked' : ''}>` +
+          `<span class="t" title="${esc(p.name)}">${esc(p.name)}</span>` +
+          `<span class="n">${fmtTris(tris)}面</span></label>`;
+      }).join('');
+    }
+  }
+  updateMultiFitSum();
+}
+
+$('#multiFit')?.addEventListener('change', () => renderMultiFit());
+/* 悬停高亮：鼠标扫过哪一行，模型里对应的那一件就亮起来 */
+$('#multiFitList')?.addEventListener('mouseover', (e) => {
+  const row = e.target.closest('.multi-row');
+  if (!row) return;
+  const cb = row.querySelector('input[data-i]');
+  if (!cb) return;
+  spotPartOf(multiFitParts()[+cb.dataset.i]);
+});
+$('#multiFitList')?.addEventListener('mouseleave', () => clearPartSpot());
+$('#multiFitList')?.addEventListener('click', (e) => {
+  /* 点勾选框时列表会重绘，先收起高亮，免得记着旧材质 */
+  if (e.target.closest('input[type=checkbox]')) clearPartSpot();
+});
+$('#multiFitList')?.addEventListener('change', (e) => {
+  const cb = e.target.closest('input[type=checkbox]');
+  if (!cb) return;
+  const p = multiFitParts()[+cb.dataset.i];
+  if (!p) return;
+  if (cb.checked) state.multiFit.add(p); else state.multiFit.delete(p);
+  renderMultiFit();
+});
+$('#btnMultiAll')?.addEventListener('click', (e) => {
+  e.preventDefault();
+  multiFitParts().forEach(p => state.multiFit.add(p));
+  renderMultiFit();
+});
+$('#btnMultiNone')?.addEventListener('click', (e) => {
+  e.preventDefault();
+  state.multiFit.clear();
+  renderMultiFit();
+});
 
 function refreshMarkers() {
   if (!state.info || !state.manual.length) return;
@@ -3671,7 +4637,7 @@ function refreshMarkers() {
   state.markers.forEach((m, i) => {
     const plan = state.plans[i];
     if (!plan || !plan.ok) return;
-    placeCylinder(m, plan, params.size / 2, state.info.normal, state.manual[i], params);
+    placeCylinder(m, plan, params.size / 2, plan.axis || state.info.normal, state.manual[i], params);
   });
 }
 
@@ -3869,14 +4835,7 @@ $('#btnSavePlan').addEventListener('click', () => {
   const plan = buildPlan();
   if (!plan) { toast('先选好两个零件', 'err'); return; }
   const blob = new Blob([JSON.stringify(plan, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `dowel_plan_${safeName(plan.a)}_${safeName(plan.b)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  saveBlob(blob, `dowel_plan_${safeName(plan.a)}_${safeName(plan.b)}.json`);
   toast(`布点已保存：${plan.positions.length} 根`, 'ok');
 });
 
@@ -3897,6 +4856,13 @@ function updateStats() {
 
 /* ---------------------------------------------------------------- v2.0 交互 */
 function initUI() {
+  /* 侧栏收起（v2.20）+ 小视口抽屉（v2.21）：按钮 + 记住上次的选择。
+     silent=true 表示这是「恢复上次状态」，不要再写一遍 prefs。
+     窄屏首次进入默认收起（画布优先）——「从没存过偏好」才这么做，存过就听用户的。 */
+  $('#btnPanelToggle')?.addEventListener('click', togglePanel);
+  setPanelCollapsed(startsCollapsed(), { silent: true });
+  $('#panelBackdrop')?.addEventListener('click', () => setPanelCollapsed(true));
+
   /* 步骤导航 */
   document.querySelectorAll('#stepper .step').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3907,13 +4873,13 @@ function initUI() {
       if (n === 4 && state.placeMode === 'manual' && !state.manual.length) { toast('先放置至少一根销钉', 'err'); return; }
       if (n !== 2 && state.split.mesh) exitSplit();
       setStep(n);
+      /* 窄屏下点了步骤就把面板打开 —— 否则换了步什么也看不见 */
+      if (isNarrow() && state.panelCollapsed) setPanelCollapsed(false);
     });
   });
 
-  /* 快捷键面板 */
+  /* 快捷键面板（打开/关闭提到模块级：别的浮层要打开时得能顺手关掉它） */
   const keys = $('#keysPanel');
-  const openKeys = () => keys.classList.remove('hidden');
-  const closeKeys = () => keys.classList.add('hidden');
   $('#btnKeys')?.addEventListener('click', openKeys);
   $('#btnKeysClose')?.addEventListener('click', closeKeys);
   $('#btnKeysOk')?.addEventListener('click', closeKeys);
@@ -4032,12 +4998,20 @@ function initUI() {
     if (e.key === 'Escape') {
       if (keys && !keys.classList.contains('hidden')) { closeKeys(); return; }
       if ($('#exportDrawer')?.classList.contains('open')) { closeDrawer(); return; }
+      /* v2.21：窄屏抽屉打开时，Esc 先关它（排在快捷键面板与导出抽屉之后） */
+      if (isNarrow() && !state.panelCollapsed) { setPanelCollapsed(true); return; }
       return; // 圈选的 Esc 由既有监听处理
     }
     if (typing(e.target)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (!$('#btnUndo')?.disabled) $('#btnUndo')?.click();
+      return;
+    }
+    /* v2.20：Ctrl+B 收起 / 展开侧栏。放在 typing 之后 —— 输入框里的 Ctrl+B 可能是别的意思。 */
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      togglePanel();
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -4100,6 +5074,8 @@ function initUI() {
 
 // 测试接口
 window.__dowel = {
+  /* v2.27：版本号由 build.mjs 从 package.json 注入；发布预检查的就是这个值 */
+  version: (typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'),
   state,
   renderer,
   invalidate,
@@ -4119,10 +5095,72 @@ window.__dowel = {
     const r = canvas.getBoundingClientRect();
     return { x: (p.x * 0.5 + 0.5) * r.width + r.left, y: (-p.y * 0.5 + 0.5) * r.height + r.top };
   },
+  /* 测试用：接口平面上偏移 (du,dv) 的点投到屏幕坐标 */
+  screenAtUV(du, dv) {
+    if (!state.info) return null;
+    const { center, u, v } = state.info;
+    const p = center.clone().addScaledVector(u, du).addScaledVector(v, dv).project(camera);
+    const r = canvas.getBoundingClientRect();
+    return { x: (p.x * 0.5 + 0.5) * r.width + r.left, y: (-p.y * 0.5 + 0.5) * r.height + r.top };
+  },
   setPlaceMode,
   setIsolate,
   setStep,
   unlockStep,
+  /* v2.6 一起让位：测试里直接按名字勾选 */
+  multiFit(names) {
+    const list = Array.isArray(names) ? names : [names];
+    state.multiFit.clear();
+    for (const n of list) {
+      const p = state.parts.find(x => x.name === n);
+      if (p && p !== state.a && p !== state.b) state.multiFit.add(p);
+    }
+    if ($('#multiFit') && !$('#multiFit').checked) $('#multiFit').checked = true;
+    renderMultiFit();
+    return [...state.multiFit].map(p => p.name);
+  },
+  get multiFitState() {
+    return {
+      on: $('#multiFit') ? $('#multiFit').checked : false,
+      names: [...state.multiFit].map(p => p.name),
+      tris: multiFitTris(),
+      hint: $('#multiFitHint') ? $('#multiFitHint').textContent : '',
+    };  },
+  /* 悬停高亮（测试用）：spot('part_3') 亮起，spot(null) 收起 */
+  spot(name) {
+    const p = name ? state.parts.find(x => x.name === name) : null;
+    spotPartOf(p || null);
+    return spotPart ? spotPart.name : '';
+  },
+  get spotState() {
+    if (!spotPart) return null;
+    const m = spotPart.material;
+    return { name: spotPart.name, color: m.color.getHex(), opacity: m.opacity, transparent: m.transparent };
+  },
+  /* 两件之间的互嵌体积（测试用） */  overlapOf(n1, n2) {
+    const p1 = state.parts.find(x => x.name === n1), p2 = state.parts.find(x => x.name === n2);
+    if (!p1 || !p2) return null;
+    return measureOverlap(p1, p2);
+  },
+  /* 最近一次生成的结果摘要（测试用）：额外让位每件削了多少 */  get lastFit() {
+    const r = state.lastRes;
+    if (!r) return null;
+    return {
+      a: state.a ? state.a.name : '', b: state.b ? state.b.name : '',
+      extrasCarved: r.extrasCarved || 0,
+      extras: (r.extraResults || []).map(x => ({
+        name: x.part ? x.part.name : '', removed: x.removed || 0, error: x.error || '',
+      })),
+      count: r.count,
+      carveMode: r.carveMode || 'wall',
+      carved: r.carved || 0,
+      assemble: r.assemble || null,
+      wall: r.wall || null,
+      cutApplied: !!r.cutApplied,
+      cutArea: r.cutArea || 0,
+      overlapBefore: r.overlapBefore || 0,
+    };
+  },
   get stepInfo() { return { step: state.step, max: state.maxStep }; },
   get overlap() { return state.overlap; },
   setCut: applyCutMode,
@@ -4268,7 +5306,18 @@ window.__dowel = {
       meshes: state.cutPreviewMeshes.length,
       legend: ($('#cutLegend') && $('#cutLegend').textContent) || '',
       visible: !!($('#cutLegend') && !$('#cutLegend').classList.contains('hidden')),
+      /* v2.23：图例里每个徽章带不带字母、字母是什么 —— 断言「不只靠颜色」就靠它 */
+      badges: [...(($('#cutLegend') && $('#cutLegend').querySelectorAll('.cdot')) || [])]
+        .map(el => el.textContent.trim()),
     };
+  },
+  /* v2.23：选中件的字母贴片（A/B 头顶那块），给测试与截图核对用 */
+  get selTags() {
+    const pick = (k) => {
+      const sp = selTags[k];
+      return sp ? { letter: sp.userData.letter, part: sp.userData.part && sp.userData.part.name, visible: sp.visible } : null;
+    };
+    return { a: pick('a'), b: pick('b'), count: scene.children.filter(o => o.userData && o.userData.isSelTag).length };
   },
   measureCurrentOverlap() {
     if (!state.a || !state.b) return null;
@@ -4278,11 +5327,7 @@ window.__dowel = {
     const list = state.parts.map(p => ({ name: p.name, geometry: p.geometry }));
     state.dowels.forEach((d, i) => list.push({ name: `dowel_${i + 1}`, geometry: d.geometry }));
     const res = await build3MF(list, state.palette, () => {}, { assembly });
-    const url = URL.createObjectURL(res.blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    saveBlob(res.blob, filename);
     return { size: res.blob.size, objects: res.objects, assembly: res.assembly, paint: res.paint };
   },
   async debugBuild3mf(assembly = true) {
@@ -4348,6 +5393,9 @@ window.__dowel = {
   },
   get lassoInfo() { return state.lassoNote || null; },
   get splitUndoDepth() { return state.splitHistory.length; },
+  /* v2.20 侧栏与动效（测试用） */
+  get panelCollapsed() { return !!state.panelCollapsed; },
+  togglePanel: () => { togglePanel(); return !!state.panelCollapsed; },
   setCutter(o) {
     if (!state.split.mesh) return false;
     const pt = o.point ? new THREE.Vector3(...o.point) : null;
@@ -4427,7 +5475,239 @@ window.__dowel = {
     const { center, u, v } = state.info;
     return planAt(center.clone().addScaledVector(u, du).addScaledVector(v, dv));
   },
+  /* 诊断用：沿接口平面偏移一点，看轴线探测到了什么 */
+  probeAtUV(du, dv) {
+    if (!state.info) return null;
+    const { center, u, v } = state.info;
+    const p = center.clone().addScaledVector(u, du).addScaledVector(v, dv);
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const probe = probeAxis(bvhOf(state.a), bvhOf(state.b), p, n);
+    const plan = planPeg(bvhOf(state.a), bvhOf(state.b), p, n, params);
+    return {
+      p: [p.x, p.y, p.z], n: [n.x, n.y, n.z],
+      aA: probe.aA, aB: probe.aB, tA: probe.tA, tB: probe.tB, gap: probe.gap,
+      ok: plan.ok, reason: plan.reason || '', holeA: plan.holeA, holeB: plan.holeB, len: plan.len,
+      wall: Math.min(1.4, Math.max(0.9, params.size * 0.45)),
+      size: params.size, depth: params.depth, sizeTol: params.sizeTol, depthTol: params.depthTol,
+    };
+  },
   get hoverInfo() { return { mode: state.placeMode, ghost: ghost.visible, hover: !!state.hoverPoint, isolate: state.isolate, xray: state.xray, visible: state.parts.filter(p => p.visible).length }; },
+  /* 测试用：按当前 A/B 重算自动布点预览 */
+  recomputeAuto() {
+    updateAutoPreview();
+    const el = $('#autoPreviewNote');
+    return { pegs: (state.autoPegs || []).length, note: el ? el.innerText : '', hidden: el ? el.classList.contains('hidden') : null, ghost: ghost.visible };
+  },
+  get manualCount() { return state.manual.length; },
+  /* 诊断用：把镜头怼到当前接口上 */
+  frameContact(dist = 22, azDeg = 40, elDeg = 15) {
+    if (!state.info) return null;
+    controls.target.copy(state.info.center);
+    return this.orbitTo(azDeg, elDeg, dist) || state.info.center.toArray();
+  },
+  /* 诊断用：在当前接触点扫一圈方向，看每个方向能打多深 */
+  axisScan(du = 0, dv = 0) {
+    const params = getParams();
+    const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
+    const p = state.info.center.clone()
+      .addScaledVector(state.info.u, du).addScaledVector(state.info.v, dv);
+    const out = [];
+    for (let deg = 0; deg < 360; deg += 15) {
+      const r = deg * Math.PI / 180;
+      const ax = state.info.u.clone().multiplyScalar(Math.cos(r))
+        .addScaledVector(state.info.v, Math.sin(r)).normalize();
+      const pl = planPeg(bvhA, bvhB, p, ax, params);
+      out.push({
+        deg,
+        tA: pl.probe && pl.probe.tA != null ? +pl.probe.tA.toFixed(2) : null,
+        tB: pl.probe && pl.probe.tB != null ? +pl.probe.tB.toFixed(2) : null,
+        ok: pl.ok,
+        holeA: pl.ok ? +pl.holeA.toFixed(2) : null,
+        holeB: pl.ok ? +pl.holeB.toFixed(2) : null,
+        reason: pl.reason || '',
+      });
+    }
+    return out;
+  },
+  /* 诊断用：点到某一件表面的最近距离 */
+  selfTest(name) {
+    const part = state.parts.find(x => x.name === name);
+    if (!part) return null;
+    const bvh = bvhOf(part);
+    const pos = part.geometry.attributes.position;
+    const t = {};
+    const out = [];
+    for (let k = 0; k < 5; k++) {
+      const i = Math.floor((pos.count - 1) * k / 4);
+      const p = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i));
+      const hit = bvh.closestPointToPoint(p, t);
+      out.push({ p: p.toArray().map(v => +v.toFixed(2)), d: hit ? +hit.distance.toFixed(3) : null });
+    }
+    bvh.geometry.computeBoundingBox();
+    const bb = bvh.geometry.boundingBox;
+    return { name, out, bvhBox: bb ? { min: bb.min.toArray().map(v => +v.toFixed(1)), max: bb.max.toArray().map(v => +v.toFixed(1)) } : null };
+  },
+  closest(name, p) {
+    const part = state.parts.find(x => x.name === name);
+    if (!part) return null;
+    const t = new THREE.Vector3();
+    const hit = bvhOf(part).closestPointToPoint(new THREE.Vector3(p[0], p[1], p[2]), t);
+    const g = part.geometry;
+    return {
+      name, dist: hit ? +new THREE.Vector3(p[0], p[1], p[2]).distanceTo(t).toFixed(3) : null,
+      sameAsA: part === state.a, sameAsB: part === state.b,
+      verts: g.attributes.position.count, indexed: !!g.index,
+      uuid: g.uuid.slice(0, 8),
+    };
+  },
+  /* 诊断用：离 p 最近的那个三角面 —— 点、法线、是不是真的朝向 p
+     （接口到底是平面还是筒面，就看这一圈法线朝哪儿） */
+  surfaceAt(name, p) {
+    const part = state.parts.find(x => x.name === name);
+    if (!part) return null;
+    const bvh = bvhOf(part);
+    const q = new THREE.Vector3(p[0], p[1], p[2]);
+    const t = {};
+    const hit = bvh.closestPointToPoint(q, t);
+    if (!hit) return null;
+    const g = part.geometry, pos = g.attributes.position, idx = g.index;
+    const vi = (i) => new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i));
+    let a, b, c;
+    if (idx) {
+      const f = hit.faceIndex * 3;
+      a = vi(idx.getX(f)); b = vi(idx.getX(f + 1)); c = vi(idx.getX(f + 2));
+    } else {
+      const f = hit.faceIndex * 3;
+      a = vi(f); b = vi(f + 1); c = vi(f + 2);
+    }
+    const nrm = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
+    const toP = q.clone().sub(hit.point);
+    const dist = toP.length();
+    return {
+      name,
+      point: hit.point.toArray().map(v => +v.toFixed(2)),
+      normal: nrm.toArray().map(v => +v.toFixed(3)),
+      dist: +dist.toFixed(3),
+      facing: dist > 1e-6 ? +nrm.dot(toP.normalize()).toFixed(3) : null,
+      indexed: !!idx,
+    };
+  },
+  /* 诊断用：指定轴线上的单轴方案（不试别的方向） */
+  planAtAxis(p, ax) {
+    const params = getParams();
+    const q = new THREE.Vector3(p[0], p[1], p[2]);
+    const a = new THREE.Vector3(ax[0], ax[1], ax[2]).normalize();
+    const pl = planPeg(bvhOf(state.a), bvhOf(state.b), q, a, params);
+    const pr = pl.probe || {};
+    return { ok: !!pl.ok, reason: pl.reason || '', aA: pr.aA, aB: pr.aB, gap: pr.gap,
+      tA: pr.tA, tB: pr.tB, holeA: pl.holeA, holeB: pl.holeB, len: pl.len };
+  },
+  /* 诊断用：平面切割模式下切面上某点的方案（p 会先投到切面上） */
+  cutPlanAt(p) {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const cp = state.info.center.clone().addScaledVector(state.info.normal, params.cutOffset || 0);
+    const dd = cp.dot(n);
+    const q = new THREE.Vector3(p[0], p[1], p[2]);
+    q.addScaledVector(n, dd - q.dot(n));
+    const pl = planPegOnCutPlane(bvhOf(state.a), bvhOf(state.b), q, n, params);
+    const pr = pl.probe || {};
+    return { ok: !!pl.ok, reason: pl.reason || '', holeA: pl.holeA, holeB: pl.holeB, len: pl.len,
+      aA: pr.aA, aB: pr.aB, tA: pr.tA, tB: pr.tB,
+      p: q.toArray().map(v => +v.toFixed(2)), center: state.info.center.toArray().map(v => +v.toFixed(2)) };
+  },
+  /* 诊断用：切面上某点沿法线的实体区间（找「切面为什么没切进材料」） */
+  cutProbe(p) {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const cp = state.info.center.clone().addScaledVector(state.info.normal, params.cutOffset || 0);
+    const dd = cp.dot(n);
+    const q = new THREE.Vector3(p[0], p[1], p[2]);
+    q.addScaledVector(n, dd - q.dot(n));
+    const r = probeCutPlane(bvhOf(state.a), bvhOf(state.b), q, n);
+    const f = (segs) => segs.slice(0, 6).map(([lo, hi]) => [+lo.toFixed(2), +hi.toFixed(2)]);
+    const bbA = bvhOf(state.a).geometry.boundingBox;
+    return { p: q.toArray().map(v => +v.toFixed(2)), n: n.toArray().map(v => +v.toFixed(3)),
+      sA: f(r.sA), sB: f(r.sB), a: r.a, b: r.b,
+      boxA: bbA ? [bbA.min.toArray().map(v => +v.toFixed(1)), bbA.max.toArray().map(v => +v.toFixed(1))] : null };
+  },
+  /* 诊断用：这对零件能不能直线扣进去（不传 side 就用界面上的设置） */
+  assemblyCheck(side, flip) {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const sd = side === 'A' || side === 'B' ? side : (params.carveSide === 'A' ? 'A' : 'B');
+    const d = (sd === 'B' ? n.clone().negate() : n.clone());
+    if (flip === undefined ? params.wallFlip : flip) d.negate();
+    const host = sd === 'B' ? state.b : state.a;
+    const plug = sd === 'B' ? state.a : state.b;
+    const r = assemblyCheck(host, plug, d);
+    return { side: sd, d: d.toArray().map(v => +v.toFixed(3)),
+      status: r.status, ok: r.ok, blocked: r.blocked, inside: r.inside,
+      checked: r.checked, reach: r.reach, method: r.method, reason: r.reason };
+  },
+  /* 诊断用：按需让位削掉多少（不落盘，只报数字和轮廓） */
+  wallCarve(side, depth) {
+    const params = { ...getParams(), carveMode: 'wall' };
+    if (side === 'A' || side === 'B') params.carveSide = side;
+    if (depth > 0) params.wallDepth = depth;
+    const sd = params.carveSide === 'A' ? 'A' : 'B';
+    const hostMesh = sd === 'B' ? state.b : state.a;
+    const plugMesh = sd === 'B' ? state.a : state.b;
+    const host = geoToManifold(hostMesh.geometry);
+    const plug = geoToManifold(plugMesh.geometry);
+    try {
+      const before = host.volume();
+      const r = carveByNeed(host, plug, plugMesh, state.info, params);
+      const after = r.man.volume();
+      const out = { side: sd, removed: +(before - after).toFixed(2),
+        before: +before.toFixed(1), after: +after.toFixed(1),
+        stage: r.stage, skipped: r.skipped, pct: r.removedPct,
+        assemble: r.assemble ? { ok: r.assemble.ok, blocked: r.assemble.blocked, inside: r.assemble.inside } : null,
+        s0: +r.s0.toFixed(2), s1: +r.s1.toFixed(2), rMax: +r.rMax.toFixed(2), sides: r.poly.length };
+      r.man.delete(); r.pieces.forEach(m => m.delete());
+      return out;
+    } finally { host.delete(); plug.delete(); }
+  },
+  /* 诊断用：一键切平会自动给多大的切面 */
+  autoCutSize() {
+    return state.info ? autoCutSize(state.info) : null;
+  },
+  /* 诊断用：配合面在 p 处的局部法线 */
+  localNormal(p) {
+    const q = new THREE.Vector3(p[0], p[1], p[2]);
+    const m = localNormalAt(bvhOf(state.a), bvhOf(state.b), q, state.info.normal);
+    return m ? m.toArray().map(v => +v.toFixed(3)) : null;
+  },
+  /* 诊断用：从 p 沿 dir 打射线，取全部命中（带正负号坐标） */
+  rayProbe(name, p, dir) {
+    const part = state.parts.find(x => x.name === name);
+    if (!part) return null;
+    const bvh = bvhOf(part);
+    const ray = new THREE.Ray(new THREE.Vector3(p[0], p[1], p[2]), new THREE.Vector3(dir[0], dir[1], dir[2]).normalize());
+    const hits = bvh.raycast(ray, THREE.DoubleSide, 0, 5000) || [];
+    hits.sort((a, b) => a.distance - b.distance);
+    const g = part.geometry; g.computeBoundingBox();
+    const bb = g.boundingBox;
+    return {
+      name, hits: hits.length, d: hits.slice(0, 6).map(h => +h.distance.toFixed(3)),
+      bb: { min: bb.min.toArray().map(v => +v.toFixed(1)), max: bb.max.toArray().map(v => +v.toFixed(1)) },
+      tris: g.index ? g.index.count / 3 : g.attributes.position.count / 3,
+    };
+  },
+  /* 测试用：这件零件能不能当封闭实体参与布尔（不能的话生成必然失败） */
+  testSolid(name) {
+    const p = state.parts.find(x => x.name === name);
+    if (!p) return null;
+    try {
+      const m = geoToManifold(p.geometry);
+      const v = m.volume();
+      m.delete();
+      return { name, ok: true, volume: +v.toFixed(2) };
+    } catch (e) {
+      return { name, ok: false, error: e.message };
+    }
+  },
   selectByName(name, asB = false) {
     const p = state.parts.find(x => x.name === name);
     if (!p) return false;

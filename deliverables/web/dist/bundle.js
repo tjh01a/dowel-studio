@@ -5367,10 +5367,10 @@ var Matrix3 = class {
    * @param {Vector3} zAxis - The basis's z axis.
    * @return {Matrix3} A reference to this matrix.
    */
-  extractBasis(xAxis, yAxis, zAxis) {
+  extractBasis(xAxis, yAxis, zAxis2) {
     xAxis.setFromMatrix3Column(this, 0);
     yAxis.setFromMatrix3Column(this, 1);
-    zAxis.setFromMatrix3Column(this, 2);
+    zAxis2.setFromMatrix3Column(this, 2);
     return this;
   }
   /**
@@ -7639,16 +7639,16 @@ var Matrix4 = class _Matrix4 {
    * @param {Vector3} zAxis - The basis's z axis.
    * @return {Matrix4} A reference to this matrix.
    */
-  extractBasis(xAxis, yAxis, zAxis) {
+  extractBasis(xAxis, yAxis, zAxis2) {
     if (this.determinantAffine() === 0) {
       xAxis.set(1, 0, 0);
       yAxis.set(0, 1, 0);
-      zAxis.set(0, 0, 1);
+      zAxis2.set(0, 0, 1);
       return this;
     }
     xAxis.setFromMatrixColumn(this, 0);
     yAxis.setFromMatrixColumn(this, 1);
-    zAxis.setFromMatrixColumn(this, 2);
+    zAxis2.setFromMatrixColumn(this, 2);
     return this;
   }
   /**
@@ -7659,19 +7659,19 @@ var Matrix4 = class _Matrix4 {
    * @param {Vector3} zAxis - The basis's z axis.
    * @return {Matrix4} A reference to this matrix.
    */
-  makeBasis(xAxis, yAxis, zAxis) {
+  makeBasis(xAxis, yAxis, zAxis2) {
     this.set(
       xAxis.x,
       yAxis.x,
-      zAxis.x,
+      zAxis2.x,
       0,
       xAxis.y,
       yAxis.y,
-      zAxis.y,
+      zAxis2.y,
       0,
       xAxis.z,
       yAxis.z,
-      zAxis.z,
+      zAxis2.z,
       0,
       0,
       0,
@@ -9257,9 +9257,9 @@ var Object3D = class _Object3D extends EventDispatcher {
    * @param {Vector3} vector - The vector to convert.
    * @return {Vector3} The converted vector.
    */
-  localToWorld(vector) {
+  localToWorld(vector2) {
     this.updateWorldMatrix(true, false);
-    return vector.applyMatrix4(this.matrixWorld);
+    return vector2.applyMatrix4(this.matrixWorld);
   }
   /**
    * Converts the given vector from this 3D object's world space to local space.
@@ -9267,9 +9267,9 @@ var Object3D = class _Object3D extends EventDispatcher {
    * @param {Vector3} vector - The vector to convert.
    * @return {Vector3} The converted vector.
    */
-  worldToLocal(vector) {
+  worldToLocal(vector2) {
     this.updateWorldMatrix(true, false);
-    return vector.applyMatrix4(_m1$1.copy(this.matrixWorld).invert());
+    return vector2.applyMatrix4(_m1$1.copy(this.matrixWorld).invert());
   }
   /**
    * Rotates the object to face a point in world space.
@@ -11506,9 +11506,9 @@ var Box3 = class {
    * @param {Vector3} vector - The vector that should expand the bounding box.
    * @return {Box3} A reference to this bounding box.
    */
-  expandByVector(vector) {
-    this.min.sub(vector);
-    this.max.add(vector);
+  expandByVector(vector2) {
+    this.min.sub(vector2);
+    this.max.add(vector2);
     return this;
   }
   /**
@@ -12882,8 +12882,8 @@ var BufferGeometry = class _BufferGeometry extends EventDispatcher {
    * @param {Vector3} vector - The target point.
    * @return {BufferGeometry} A reference to this instance.
    */
-  lookAt(vector) {
-    _obj.lookAt(vector);
+  lookAt(vector2) {
+    _obj.lookAt(vector2);
     _obj.updateMatrix();
     this.applyMatrix4(_obj.matrix);
     return this;
@@ -14860,8 +14860,8 @@ var Sprite = class extends Object3D {
    * @param {Frustum|FrustumArray} frustum - The frustum to test.
    * @return {boolean} Whether this sprite intersects the given frustum or not.
    */
-  intersectsFrustum(frustum2) {
-    return frustum2.intersectsSprite(this);
+  intersectsFrustum(frustum) {
+    return frustum.intersectsSprite(this);
   }
   /**
    * Computes intersection points between a casted ray and this sprite.
@@ -15550,8 +15550,8 @@ var Mesh = class extends Object3D {
    * @param {Frustum|FrustumArray} frustum - The frustum to test.
    * @return {boolean} Whether this mesh intersects the given frustum or not.
    */
-  intersectsFrustum(frustum2) {
-    return frustum2.intersectsObject(this);
+  intersectsFrustum(frustum) {
+    return frustum.intersectsObject(this);
   }
   /**
    * Computes intersection points between a casted ray and this line.
@@ -15830,17 +15830,17 @@ var SkinnedMesh = class extends Mesh {
    * in the skinned mesh's geometry.
    */
   normalizeSkinWeights() {
-    const vector = new Vector4();
+    const vector2 = new Vector4();
     const skinWeight = this.geometry.attributes.skinWeight;
     for (let i3 = 0, l = skinWeight.count; i3 < l; i3++) {
-      vector.fromBufferAttribute(skinWeight, i3);
-      const scale = 1 / vector.manhattanLength();
+      vector2.fromBufferAttribute(skinWeight, i3);
+      const scale = 1 / vector2.manhattanLength();
       if (scale !== Infinity) {
-        vector.multiplyScalar(scale);
+        vector2.multiplyScalar(scale);
       } else {
-        vector.set(1, 0, 0, 0);
+        vector2.set(1, 0, 0, 0);
       }
-      skinWeight.setXYZW(i3, vector.x, vector.y, vector.z, vector.w);
+      skinWeight.setXYZW(i3, vector2.x, vector2.y, vector2.z, vector2.w);
     }
   }
   updateMatrixWorld(force) {
@@ -16409,10 +16409,10 @@ var Frustum = class {
    * @param {Frustum} frustum - The frustum to copy.
    * @return {Frustum} A reference to this frustum.
    */
-  copy(frustum2) {
+  copy(frustum) {
     const planes = this.planes;
     for (let i3 = 0; i3 < 6; i3++) {
-      planes[i3].copy(frustum2.planes[i3]);
+      planes[i3].copy(frustum.planes[i3]);
     }
     return this;
   }
@@ -16794,8 +16794,8 @@ var Line = class extends Object3D {
    * @param {Frustum|FrustumArray} frustum - The frustum to test.
    * @return {boolean} Whether this line intersects the given frustum or not.
    */
-  intersectsFrustum(frustum2) {
-    return frustum2.intersectsObject(this);
+  intersectsFrustum(frustum) {
+    return frustum.intersectsObject(this);
   }
   /**
    * Computes intersection points between a casted ray and this line.
@@ -17021,8 +17021,8 @@ var Points = class extends Object3D {
    * @param {Frustum|FrustumArray} frustum - The frustum to test.
    * @return {boolean} Whether this point cloud intersects the given frustum or not.
    */
-  intersectsFrustum(frustum2) {
-    return frustum2.intersectsObject(this);
+  intersectsFrustum(frustum) {
+    return frustum.intersectsObject(this);
   }
   /**
    * Computes intersection points between a casted ray and this point cloud.
@@ -17300,19 +17300,19 @@ var BoxGeometry = class _BoxGeometry extends BufferGeometry {
       const gridY1 = gridY + 1;
       let vertexCounter = 0;
       let groupCount = 0;
-      const vector = new Vector3();
+      const vector2 = new Vector3();
       for (let iy = 0; iy < gridY1; iy++) {
         const y = iy * segmentHeight - heightHalf;
         for (let ix = 0; ix < gridX1; ix++) {
           const x3 = ix * segmentWidth - widthHalf;
-          vector[u] = x3 * udir;
-          vector[v] = y * vdir;
-          vector[w] = depthHalf;
-          vertices.push(vector.x, vector.y, vector.z);
-          vector[u] = 0;
-          vector[v] = 0;
-          vector[w] = depth2 > 0 ? 1 : -1;
-          normals.push(vector.x, vector.y, vector.z);
+          vector2[u] = x3 * udir;
+          vector2[v] = y * vdir;
+          vector2[w] = depthHalf;
+          vertices.push(vector2.x, vector2.y, vector2.z);
+          vector2[u] = 0;
+          vector2[v] = 0;
+          vector2[w] = depth2 > 0 ? 1 : -1;
+          normals.push(vector2.x, vector2.y, vector2.z);
           uvs.push(ix / gridX);
           uvs.push(1 - iy / gridY);
           vertexCounter += 1;
@@ -17706,19 +17706,19 @@ var PolyhedronGeometry = class _PolyhedronGeometry extends BufferGeometry {
         correctUV(uvC, j + 4, c, azi);
       }
     }
-    function correctUV(uv, stride, vector, azimuth2) {
+    function correctUV(uv, stride, vector2, azimuth2) {
       if (azimuth2 < 0 && uv.x === 1) {
         uvBuffer[stride] = uv.x - 1;
       }
-      if (vector.x === 0 && vector.z === 0) {
+      if (vector2.x === 0 && vector2.z === 0) {
         uvBuffer[stride] = azimuth2 / 2 / Math.PI + 0.5;
       }
     }
-    function azimuth(vector) {
-      return Math.atan2(vector.z, -vector.x);
+    function azimuth(vector2) {
+      return Math.atan2(vector2.z, -vector2.x);
     }
-    function inclination(vector) {
-      return Math.atan2(-vector.y, Math.sqrt(vector.x * vector.x + vector.z * vector.z));
+    function inclination(vector2) {
+      return Math.atan2(-vector2.y, Math.sqrt(vector2.x * vector2.x + vector2.z * vector2.z));
     }
   }
   copy(source) {
@@ -18194,10 +18194,10 @@ function earcutLinked(ear, triangles, dim, minX, minY, invSize, pass) {
   if (!pass && invSize) indexCurve(ear, minX, minY, invSize);
   let stop = ear;
   while (ear.prev !== ear.next) {
-    const prev2 = ear.prev;
+    const prev = ear.prev;
     const next = ear.next;
     if (invSize ? isEarHashed(ear, minX, minY, invSize) : isEar(ear)) {
-      triangles.push(prev2.i, ear.i, next.i);
+      triangles.push(prev.i, ear.i, next.i);
       removeNode(ear);
       ear = next.next;
       stop = next.next;
@@ -18628,6 +18628,122 @@ function addContour(vertices, contour) {
     vertices.push(contour[i3].y);
   }
 }
+var LatheGeometry = class _LatheGeometry extends BufferGeometry {
+  /**
+   * Constructs a new lathe geometry.
+   *
+   * @param {Array<Vector2|Vector3>} [points] - An array of points in 2D space. The x-coordinate of each point
+   * must be greater than zero.
+   * @param {number} [segments=12] - The number of circumference segments to generate.
+   * @param {number} [phiStart=0] - The starting angle in radians.
+   * @param {number} [phiLength=Math.PI*2] - The radian (0 to 2PI) range of the lathed section 2PI is a
+   * closed lathe, less than 2PI is a portion.
+   */
+  constructor(points = [new Vector2(0, -0.5), new Vector2(0.5, 0), new Vector2(0, 0.5)], segments = 12, phiStart = 0, phiLength = Math.PI * 2) {
+    super();
+    this.type = "LatheGeometry";
+    this.parameters = {
+      points,
+      segments,
+      phiStart,
+      phiLength
+    };
+    segments = Math.floor(segments);
+    phiLength = clamp(phiLength, 0, Math.PI * 2);
+    const indices = [];
+    const vertices = [];
+    const uvs = [];
+    const initNormals = [];
+    const normals = [];
+    const inverseSegments = 1 / segments;
+    const vertex2 = new Vector3();
+    const uv = new Vector2();
+    const normal = new Vector3();
+    const curNormal = new Vector3();
+    const prevNormal = new Vector3();
+    let dx = 0;
+    let dy = 0;
+    for (let j = 0; j <= points.length - 1; j++) {
+      switch (j) {
+        case 0:
+          dx = points[j + 1].x - points[j].x;
+          dy = points[j + 1].y - points[j].y;
+          normal.x = dy * 1;
+          normal.y = -dx;
+          normal.z = dy * 0;
+          prevNormal.copy(normal);
+          normal.normalize();
+          initNormals.push(normal.x, normal.y, normal.z);
+          break;
+        case points.length - 1:
+          prevNormal.normalize();
+          initNormals.push(prevNormal.x, prevNormal.y, prevNormal.z);
+          break;
+        default:
+          dx = points[j + 1].x - points[j].x;
+          dy = points[j + 1].y - points[j].y;
+          normal.x = dy * 1;
+          normal.y = -dx;
+          normal.z = dy * 0;
+          curNormal.copy(normal);
+          normal.x += prevNormal.x;
+          normal.y += prevNormal.y;
+          normal.z += prevNormal.z;
+          normal.normalize();
+          initNormals.push(normal.x, normal.y, normal.z);
+          prevNormal.copy(curNormal);
+      }
+    }
+    for (let i3 = 0; i3 <= segments; i3++) {
+      const phi = phiStart + i3 * inverseSegments * phiLength;
+      const sin = Math.sin(phi);
+      const cos = Math.cos(phi);
+      for (let j = 0; j <= points.length - 1; j++) {
+        vertex2.x = points[j].x * sin;
+        vertex2.y = points[j].y;
+        vertex2.z = points[j].x * cos;
+        vertices.push(vertex2.x, vertex2.y, vertex2.z);
+        uv.x = i3 / segments;
+        uv.y = j / (points.length - 1);
+        uvs.push(uv.x, uv.y);
+        const x3 = initNormals[3 * j + 0] * sin;
+        const y = initNormals[3 * j + 1];
+        const z = initNormals[3 * j + 0] * cos;
+        normals.push(x3, y, z);
+      }
+    }
+    for (let i3 = 0; i3 < segments; i3++) {
+      for (let j = 0; j < points.length - 1; j++) {
+        const base = j + i3 * points.length;
+        const a = base;
+        const b = base + points.length;
+        const c = base + points.length + 1;
+        const d = base + 1;
+        indices.push(a, b, d);
+        indices.push(c, d, b);
+      }
+    }
+    this.setIndex(indices);
+    this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+    this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+    this.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+  }
+  copy(source) {
+    super.copy(source);
+    this.parameters = Object.assign({}, source.parameters);
+    return this;
+  }
+  /**
+   * Factory method for creating an instance of this class from the given
+   * JSON object.
+   *
+   * @param {Object} data - A JSON object representing the serialized geometry.
+   * @return {LatheGeometry} A new instance.
+   */
+  static fromJSON(data) {
+    return new _LatheGeometry(data.points, data.segments, data.phiStart, data.phiLength);
+  }
+};
 var OctahedronGeometry = class _OctahedronGeometry extends PolyhedronGeometry {
   /**
    * Constructs a new octahedron geometry.
@@ -21847,9 +21963,9 @@ var LightShadow = class {
    * @param {Frustum} frustum - The target frustum.
    * @param {Vector4} [viewport] - The viewport within the shadow atlas.
    */
-  _updateMatrix(shadowCamera, shadowMatrix, frustum2, viewport) {
+  _updateMatrix(shadowCamera, shadowMatrix, frustum, viewport) {
     _projScreenMatrix.multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse);
-    frustum2.setFromProjectionMatrix(_projScreenMatrix, shadowCamera.coordinateSystem, shadowCamera.reversedDepth);
+    frustum.setFromProjectionMatrix(_projScreenMatrix, shadowCamera.coordinateSystem, shadowCamera.reversedDepth);
     const frameExtents = this._frameExtents;
     const scaleX = viewport ? viewport.z / frameExtents.x : 1;
     const scaleY = viewport ? viewport.w / frameExtents.y : 1;
@@ -34549,8 +34665,8 @@ var WebGLRenderer = class {
             currentRenderState.pushShadow(object);
           }
         } else if (object.isSprite) {
-          const frustum2 = camera2.isArrayCamera ? _frustumArray : _frustum;
-          if (!object.frustumCulled || object.intersectsFrustum(frustum2)) {
+          const frustum = camera2.isArrayCamera ? _frustumArray : _frustum;
+          if (!object.frustumCulled || object.intersectsFrustum(frustum)) {
             if (sortObjects) {
               _vector42.setFromMatrixPosition(object.matrixWorld).applyMatrix4(_projScreenMatrix3);
             }
@@ -34561,8 +34677,8 @@ var WebGLRenderer = class {
             }
           }
         } else if (object.isMesh || object.isLine || object.isPoints) {
-          const frustum2 = camera2.isArrayCamera ? _frustumArray : _frustum;
-          if (!object.frustumCulled || object.intersectsFrustum(frustum2)) {
+          const frustum = camera2.isArrayCamera ? _frustumArray : _frustum;
+          if (!object.frustumCulled || object.intersectsFrustum(frustum)) {
             const geometry = objects.update(object);
             const material = object.material;
             if (sortObjects) {
@@ -36822,23 +36938,23 @@ var TransformControls = class extends Controls {
    * @param {number|Color|string} zAxis - The z-axis color.
    * @param {number|Color|string} active - The color for active elements.
    */
-  setColors(xAxis, yAxis, zAxis, active) {
+  setColors(xAxis, yAxis, zAxis2, active) {
     const materialLib = this._gizmo.materialLib;
     materialLib.xAxis.color.set(xAxis);
     materialLib.yAxis.color.set(yAxis);
-    materialLib.zAxis.color.set(zAxis);
+    materialLib.zAxis.color.set(zAxis2);
     materialLib.active.color.set(active);
     materialLib.xAxisTransparent.color.set(xAxis);
     materialLib.yAxisTransparent.color.set(yAxis);
-    materialLib.zAxisTransparent.color.set(zAxis);
+    materialLib.zAxisTransparent.color.set(zAxis2);
     materialLib.activeTransparent.color.set(active);
     if (materialLib.xAxis._color) materialLib.xAxis._color.set(xAxis);
     if (materialLib.yAxis._color) materialLib.yAxis._color.set(yAxis);
-    if (materialLib.zAxis._color) materialLib.zAxis._color.set(zAxis);
+    if (materialLib.zAxis._color) materialLib.zAxis._color.set(zAxis2);
     if (materialLib.active._color) materialLib.active._color.set(active);
     if (materialLib.xAxisTransparent._color) materialLib.xAxisTransparent._color.set(xAxis);
     if (materialLib.yAxisTransparent._color) materialLib.yAxisTransparent._color.set(yAxis);
-    if (materialLib.zAxisTransparent._color) materialLib.zAxisTransparent._color.set(zAxis);
+    if (materialLib.zAxisTransparent._color) materialLib.zAxisTransparent._color.set(zAxis2);
     if (materialLib.activeTransparent._color) materialLib.activeTransparent._color.set(active);
   }
 };
@@ -38905,7 +39021,7 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
     var opt = deo[lvl - 1];
     var n = opt >> 13, c = opt & 8191;
     var msk_1 = (1 << plvl) - 1;
-    var prev2 = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
+    var prev = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
     var bs1_1 = Math.ceil(plvl / 3), bs2_1 = 2 * bs1_1;
     var hsh = function(i4) {
       return (dat[i4] ^ dat[i4 + 1] << bs1_1 ^ dat[i4 + 2] << bs2_1) & msk_1;
@@ -38916,7 +39032,7 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
     for (; i3 + 2 < s; ++i3) {
       var hv = hsh(i3);
       var imod = i3 & 32767, pimod = head[hv];
-      prev2[imod] = pimod;
+      prev[imod] = pimod;
       head[hv] = imod;
       if (wi <= i3) {
         var rem = s - i3;
@@ -38946,14 +39062,14 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
                 var md = 0;
                 for (var j = 0; j < mmd; ++j) {
                   var ti = i3 - dif + j & 32767;
-                  var pti = prev2[ti];
+                  var pti = prev[ti];
                   var cd = ti - pti & 32767;
                   if (cd > md)
                     md = cd, pimod = ti;
                 }
               }
             }
-            imod = pimod, pimod = prev2[imod];
+            imod = pimod, pimod = prev[imod];
             dif += imod - pimod & 32767;
           }
         }
@@ -38979,7 +39095,7 @@ var dflt = function(dat, lvl, plvl, pre, post, st) {
     if (!lst) {
       st.r = pos & 7 | w[pos / 8 | 0] << 3;
       pos -= 7;
-      st.h = head, st.p = prev2, st.i = i3, st.w = wi;
+      st.h = head, st.p = prev, st.i = i3, st.w = wi;
     }
   } else {
     for (var i3 = st.w || 0; i3 < s + lst; i3 += 65535) {
@@ -40322,7 +40438,7 @@ function writeGlobalSettings(root, settings) {
   elemDataSingleInt32(gs, "Version", 1e3);
   const axisKey = `${settings.axisUp ?? "Y"}|${settings.axisForward ?? "Z"}`;
   const axes = RIGHT_HAND_AXES[axisKey] ?? RIGHT_HAND_AXES["Y|Z"];
-  const unitScale = settings.unitScale ?? 1;
+  const unitScale2 = settings.unitScale ?? 1;
   const fps = settings.fps ?? 24;
   const props = elemProperties(gs);
   elemPropsSet(props, "p_integer", "UpAxis", axes.up[0]);
@@ -40333,8 +40449,8 @@ function writeGlobalSettings(root, settings) {
   elemPropsSet(props, "p_integer", "CoordAxisSign", axes.coord[1]);
   elemPropsSet(props, "p_integer", "OriginalUpAxis", -1);
   elemPropsSet(props, "p_integer", "OriginalUpAxisSign", 1);
-  elemPropsSet(props, "p_double", "UnitScaleFactor", unitScale);
-  elemPropsSet(props, "p_double", "OriginalUnitScaleFactor", unitScale);
+  elemPropsSet(props, "p_double", "UnitScaleFactor", unitScale2);
+  elemPropsSet(props, "p_double", "OriginalUnitScaleFactor", unitScale2);
   elemPropsSet(props, "p_color_rgb", "AmbientColor", [0, 0, 0]);
   elemPropsSet(props, "p_string", "DefaultCamera", "Producer Perspective");
   elemPropsSet(props, "p_enum", "TimeMode", fpsToMode(fps));
@@ -40457,11 +40573,11 @@ function buildAxisMatrix(axisUp, axisForward) {
 function buildTransformContext(settings) {
   const axisUp = settings.axisUp ?? "Y";
   const axisForward = settings.axisForward ?? "Z";
-  const unitScale = settings.unitScale ?? 1;
+  const unitScale2 = settings.unitScale ?? 1;
   const bake = settings.bakeSpaceTransform === true;
   const globalMatrix = buildAxisMatrix(axisUp, axisForward);
-  if (bake && unitScale !== 1) {
-    const scaled = new Matrix4().makeScale(unitScale, unitScale, unitScale);
+  if (bake && unitScale2 !== 1) {
+    const scaled = new Matrix4().makeScale(unitScale2, unitScale2, unitScale2);
     globalMatrix.premultiply(scaled);
   }
   const inv = new Matrix4().copy(globalMatrix).invert();
@@ -40470,7 +40586,7 @@ function buildTransformContext(settings) {
   return {
     axisUp,
     axisForward,
-    unitScale,
+    unitScale: unitScale2,
     bake,
     globalMatrix,
     globalMatrixInvTransposed: invT,
@@ -41243,25 +41359,25 @@ function bakeQuaternionToEulerDegrees(quatValues) {
   const xs = new Array(n);
   const ys = new Array(n);
   const zs = new Array(n);
-  let prev2 = [0, 0, 0];
+  let prev = [0, 0, 0];
   for (let i3 = 0; i3 < n; i3++) {
     _quat2.set(quatValues[i3 * 4], quatValues[i3 * 4 + 1], quatValues[i3 * 4 + 2], quatValues[i3 * 4 + 3]);
     _euler2.setFromQuaternion(_quat2, "ZYX");
     const triple = [_euler2.x * RAD_TO_DEG2, _euler2.y * RAD_TO_DEG2, _euler2.z * RAD_TO_DEG2];
     if (i3 > 0)
-      unrollEuler(prev2, triple);
+      unrollEuler(prev, triple);
     xs[i3] = triple[0];
     ys[i3] = triple[1];
     zs[i3] = triple[2];
-    prev2 = triple;
+    prev = triple;
   }
   return [xs, ys, zs];
 }
-function unrollEuler(prev2, curr) {
+function unrollEuler(prev, curr) {
   for (let k = 0; k < 3; k++) {
-    while (curr[k] - prev2[k] > 180)
+    while (curr[k] - prev[k] > 180)
       curr[k] -= 360;
-    while (curr[k] - prev2[k] < -180)
+    while (curr[k] - prev[k] < -180)
       curr[k] += 360;
   }
 }
@@ -41489,9 +41605,9 @@ function writeCameraAttribute({ parent, camera: camera2, attrUid, templates, set
   templateSet(tmpl, props, "p_fov_y", "FieldOfViewY", fovY, { animatable: true });
   const focalLength = camera2.getFocalLength ? camera2.getFocalLength() : 35;
   templateSet(tmpl, props, "p_double", "FocalLength", focalLength, { animatable: true });
-  const unitScale = settings.unitScale ?? 1;
-  const near = (camera2.near ?? 0.1) * unitScale;
-  const far = (camera2.far ?? 2e3) * unitScale;
+  const unitScale2 = settings.unitScale ?? 1;
+  const near = (camera2.near ?? 0.1) * unitScale2;
+  const far = (camera2.far ?? 2e3) * unitScale2;
   templateSet(tmpl, props, "p_double", "NearPlane", near);
   templateSet(tmpl, props, "p_double", "FarPlane", far);
   templateSet(tmpl, props, "p_enum", "BackPlaneDistanceMode", 1);
@@ -42252,7 +42368,7 @@ function writeFBX(sceneData) {
   rootInput.traverse((object) => {
     if (object.isScene)
       return;
-    const meshEntry = meshes.find((mm) => mm.object === object);
+    const meshEntry = meshes.find((mm2) => mm2.object === object);
     const emptyEntry = empties.find((ee) => ee.object === object);
     const lightEntry = lights.find((le) => le.object === object);
     const cameraEntry = cameras.find((ce) => ce.object === object);
@@ -43714,8 +43830,8 @@ async function parse3MF(buffer, onProgress = () => {
     }
   }
   const unit = (xml.match(/<model\b[^>]*\bunit="([^"]+)"/) || [])[1] || "millimeter";
-  const unitScale = UNIT_MM[unit] || 1;
-  const unitM = new Matrix4().makeScale(unitScale, unitScale, unitScale);
+  const unitScale2 = UNIT_MM[unit] || 1;
+  const unitM = new Matrix4().makeScale(unitScale2, unitScale2, unitScale2);
   const items = scanBuild(xml);
   const parts = [];
   const usedNames = /* @__PURE__ */ new Set();
@@ -43763,10 +43879,10 @@ async function parse3MF(buffer, onProgress = () => {
   if (!parts.length) throw new Error("3MF \u91CC\u6CA1\u6709\u53EF\u7528\u7684\u7F51\u683C");
   parts.palette = palette;
   parts.unit = unit;
-  parts.unitScale = unitScale;
+  parts.unitScale = unitScale2;
   parts.unitFixed = true;
   parts.itemCount = items.length;
-  return { parts, palette, unit, unitScale, unitFixed: true, itemCount: items.length };
+  return { parts, palette, unit, unitScale: unitScale2, unitFixed: true, itemCount: items.length };
 }
 
 // node_modules/three/examples/jsm/utils/BufferGeometryUtils.js
@@ -46412,7 +46528,7 @@ function computeBounds(geometry, primitiveDef, parser) {
   const targets = primitiveDef.targets;
   if (targets !== void 0) {
     const maxDisplacement = new Vector3();
-    const vector = new Vector3();
+    const vector2 = new Vector3();
     for (let i3 = 0, il = targets.length; i3 < il; i3++) {
       const target = targets[i3];
       if (target.POSITION !== void 0) {
@@ -46420,14 +46536,14 @@ function computeBounds(geometry, primitiveDef, parser) {
         const min = accessor.min;
         const max2 = accessor.max;
         if (min !== void 0 && max2 !== void 0) {
-          vector.setX(Math.max(Math.abs(min[0]), Math.abs(max2[0])));
-          vector.setY(Math.max(Math.abs(min[1]), Math.abs(max2[1])));
-          vector.setZ(Math.max(Math.abs(min[2]), Math.abs(max2[2])));
+          vector2.setX(Math.max(Math.abs(min[0]), Math.abs(max2[0])));
+          vector2.setY(Math.max(Math.abs(min[1]), Math.abs(max2[1])));
+          vector2.setZ(Math.max(Math.abs(min[2]), Math.abs(max2[2])));
           if (accessor.normalized) {
             const boxScale = getNormalizedComponentScale(WEBGL_COMPONENT_TYPES[accessor.componentType]);
-            vector.multiplyScalar(boxScale);
+            vector2.multiplyScalar(boxScale);
           }
-          maxDisplacement.max(vector);
+          maxDisplacement.max(vector2);
         } else {
           console.warn("THREE.GLTFLoader: Missing min/max properties for accessor POSITION.");
         }
@@ -49695,6 +49811,26 @@ function slice(a, b, from, to) {
 }
 
 // src/loaders.js
+var SUPPORTED = /* @__PURE__ */ new Set(["stl", "obj", "3mf", "glb", "gltf", "fbx"]);
+function reasonLine(msg) {
+  return String(msg == null ? "" : msg).split("\n")[0].trim().slice(0, 200) || "\u539F\u56E0\u4E0D\u660E";
+}
+function externalGltfRef(buf) {
+  let json = null;
+  try {
+    json = JSON.parse(new TextDecoder().decode(buf));
+  } catch (e) {
+    return null;
+  }
+  const lists = [json.buffers || [], json.images || []];
+  for (const arr of lists) {
+    for (const item of arr) {
+      const uri = item && item.uri;
+      if (typeof uri === "string" && uri && !/^data:/i.test(uri)) return uri;
+    }
+  }
+  return null;
+}
 function collectMeshes(root, baseName) {
   const out = [];
   root.updateMatrixWorld(true);
@@ -49719,12 +49855,35 @@ function collectMeshes(root, baseName) {
 async function parseFiles(files, onProgress = () => {
 }) {
   const parts = [];
+  const diagnostics = [];
   for (let i3 = 0; i3 < files.length; i3++) {
     const file = files[i3];
     onProgress(`\u8BFB\u53D6 ${file.name}`, (i3 + 0.5) / files.length);
-    const ext = file.name.toLowerCase().split(".").pop();
-    const buf = await file.arrayBuffer();
-    const base = file.name.replace(/\.[^.]+$/, "");
+    const ext = String(file.name || "").toLowerCase().split(".").pop();
+    const base = String(file.name || "part").replace(/\.[^.]+$/, "");
+    const diag = { name: file.name, ext, ok: false, reason: "", meshes: 0, tris: 0 };
+    diagnostics.push(diag);
+    if (!SUPPORTED.has(ext)) {
+      diag.reason = `\u4E0D\u652F\u6301\u7684\u683C\u5F0F .${ext || "(\u65E0\u6269\u5C55\u540D)"}\uFF08\u53EA\u8BA4 stl / obj / 3mf / glb / gltf / fbx\uFF09`;
+      onProgress(`\u8DF3\u8FC7 ${file.name}\uFF1A${diag.reason}`, (i3 + 1) / files.length);
+      continue;
+    }
+    let buf = null;
+    try {
+      buf = await file.arrayBuffer();
+    } catch (e) {
+      diag.reason = `\u8BFB\u6587\u4EF6\u5931\u8D25\uFF1A${reasonLine(e && e.message)}`;
+      onProgress(`\u8DF3\u8FC7 ${file.name}\uFF1A${diag.reason}`, (i3 + 1) / files.length);
+      continue;
+    }
+    if (ext === "gltf") {
+      const ref = externalGltfRef(buf);
+      if (ref) {
+        diag.reason = `glTF \u5F15\u7528\u4E86\u5916\u90E8\u8D44\u6E90\u300C${ref}\u300D\uFF0C\u6D4F\u89C8\u5668\u53EA\u8BFB\u5F97\u5230\u4F60\u62D6\u8FDB\u6765\u7684\u8FD9\u4E00\u4E2A\u6587\u4EF6\uFF1B\u8BF7\u5728\u5EFA\u6A21\u8F6F\u4EF6\u91CC\u5BFC\u51FA\u6210 .glb\uFF08\u5355\u6587\u4EF6\u5185\u5D4C\uFF09\u518D\u62D6\u8FDB\u6765`;
+        onProgress(`\u8DF3\u8FC7 ${file.name}\uFF1A\u5F15\u7528\u4E86\u5916\u90E8\u8D44\u6E90`, (i3 + 1) / files.length);
+        continue;
+      }
+    }
     let list = [];
     const upFix = ext === "fbx" || ext === "glb" || ext === "gltf";
     try {
@@ -49752,9 +49911,17 @@ async function parseFiles(files, onProgress = () => {
       }
     } catch (e) {
       console.error("parse failed", file.name, e);
-      onProgress(`\u8DF3\u8FC7 ${file.name}\uFF1A${e.message}`, (i3 + 1) / files.length);
+      diag.reason = `\u89E3\u6790\u5931\u8D25\uFF1A${reasonLine(e && e.message)}`;
+      onProgress(`\u8DF3\u8FC7 ${file.name}\uFF1A${diag.reason}`, (i3 + 1) / files.length);
       continue;
     }
+    if (!list.length) {
+      diag.reason = "\u6587\u4EF6\u91CC\u6CA1\u6709\u53EF\u7528\u7684\u7F51\u683C\uFF08\u53EF\u80FD\u662F\u7A7A\u6587\u4EF6\uFF0C\u6216\u53EA\u6709\u70B9 / \u7EBF\uFF09";
+      onProgress(`\u8DF3\u8FC7 ${file.name}\uFF1A${diag.reason}`, (i3 + 1) / files.length);
+      continue;
+    }
+    diag.ok = true;
+    diag.meshes = list.length;
     for (const item of list) {
       const geo = item.geometry;
       if (!geo.attributes.position) continue;
@@ -49766,6 +49933,7 @@ async function parseFiles(files, onProgress = () => {
         geo.setIndex(new BufferAttribute(idx, 1));
       }
       geo.computeBoundingBox();
+      diag.tris += geo.index.count / 3;
       parts.push(item);
     }
     onProgress(`\u5DF2\u52A0\u8F7D ${file.name}`, (i3 + 1) / files.length);
@@ -49797,7 +49965,374 @@ async function parseFiles(files, onProgress = () => {
     seen[p.name] = (seen[p.name] || 0) + 1;
     if (seen[p.name] > 1) p.name = `${p.name}_${seen[p.name]}`;
   }
+  parts.diagnostics = diagnostics;
   return parts;
+}
+
+// src/core/colors.js
+var COL_A = 15026253;
+var COL_A_EM = 3803660;
+var COL_B = 3900150;
+var COL_B_EM = 663354;
+var COL_CUT = 16098851;
+
+// src/ui/semantic.js
+var ROLES = Object.freeze({
+  a: Object.freeze({ letter: "A", shape: "circle", name: "A \u4EF6", colorName: "\u7EA2", cls: "a" }),
+  b: Object.freeze({ letter: "B", shape: "square", name: "B \u4EF6", colorName: "\u84DD", cls: "b" }),
+  cut: Object.freeze({ letter: "\u2702", shape: "bar", name: "\u5207\u524A", colorName: "\u7425\u73C0", cls: "cut" })
+});
+var STATUS_ICONS = Object.freeze({
+  ok: "\u2714",
+  warn: "\u26A0",
+  bad: "\u2715",
+  unknown: "?"
+});
+function roleOf(key2) {
+  const r = ROLES[key2];
+  if (!r) throw new Error(`\u672A\u77E5\u89D2\u8272\uFF1A${key2}\uFF08\u53EA\u8BA4 a / b / cut\uFF09`);
+  return r;
+}
+function badgeHtml(key2) {
+  const r = roleOf(key2);
+  return `<i class="cdot ${r.cls}" aria-hidden="true">${r.letter}</i>`;
+}
+function roleLabel(key2) {
+  const r = roleOf(key2);
+  return `${r.name}\uFF08${r.colorName}\uFF09`;
+}
+function roleName(key2) {
+  return roleOf(key2).name;
+}
+
+// src/core/text.js
+function safeName(s) {
+  return String(s == null ? "" : s).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60);
+}
+function exportStem(name) {
+  let n = String(name == null ? "model" : name).replace(/^.*[\\/]/, "");
+  n = n.replace(/\.[^.]+$/, "").trim();
+  n = n.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80);
+  if (!n) n = "model";
+  return `${n}+\u9500\u9489\u7248`;
+}
+function fmtTris(n) {
+  const v = Number(n) || 0;
+  return v >= 1e4 ? (v / 1e4).toFixed(1) + " \u4E07" : v.toLocaleString("en-US");
+}
+
+// src/io/download.js
+function saveBlob(blob, filename, opts = {}) {
+  const doc = opts.doc || (typeof document !== "undefined" ? document : null);
+  const urlApi = opts.urlApi || (typeof URL !== "undefined" ? URL : null);
+  const timers = opts.timers || { setTimeout: typeof setTimeout !== "undefined" ? setTimeout : null };
+  const delay = opts.delay == null ? 4e3 : opts.delay;
+  if (!doc || !urlApi) throw new Error("\u5F53\u524D\u73AF\u5883\u4E0D\u80FD\u4E0B\u8F7D\u6587\u4EF6\uFF08\u7F3A\u5C11 document / URL\uFF09");
+  const url = urlApi.createObjectURL(blob);
+  const a = doc.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.rel = "noopener";
+  (doc.body || doc.documentElement).appendChild(a);
+  a.click();
+  if (a.parentNode) a.parentNode.removeChild(a);
+  else if (a.remove) a.remove();
+  if (timers.setTimeout) timers.setTimeout(() => urlApi.revokeObjectURL(url), delay);
+  return { url, filename };
+}
+
+// src/workflow/state.js
+function createState() {
+  return {
+    /* ---------- 模型级 ---------- */
+    parts: [],
+    // THREE.Mesh[]，当前模型的所有零件
+    srcName: "",
+    // 导入的文件名（导出拼「原名+销钉版」）
+    dowels: [],
+    // 生成的销钉网格
+    a: null,
+    // 挖孔件（红）
+    b: null,
+    // 配合件（蓝）
+    info: null,
+    // 接口信息：count / rms / area / center / normal / u / v
+    overlap: null,
+    // 当前 A/B 互嵌体积（mm³，负值表示反向），null = 没算
+    history: [],
+    // 已完成的关节（含 oldA/oldB 快照，撤销用）
+    staleJoints: [],
+    // v2.26 会话恢复出来的关节（只有参数、没有几何，点「重算」才变成 history）
+    splitHistory: [],
+    // 切割撤销栈（含被替换零件的几何，换模型时必须 dispose）
+    lastPegs: [],
+    // 最近一次布点结果（预览/复算用）
+    lastRes: null,
+    // 最近一次 generate() 的完整返回，结果卡与 __dowel 读它
+    assemble: null,
+    // 最近一次可装性检查（三态）
+    palette: [],
+    // 3MF 调色板（彩色件导出用）
+    /* ---------- 选择与让位 ---------- */
+    multiFit: /* @__PURE__ */ new Set(),
+    // 一起让位的额外零件（除 A、B 外）
+    placeMode: "auto",
+    // 'auto' | 'manual'
+    manual: [],
+    // 手动布点：Vector3[]
+    autoPlan: null,
+    // 自动布点的中间结果
+    autoPegs: [],
+    // 自动布点的销钉预览数据
+    /* v2.27.1：默认改成「按需打通」。贴形只削在位重叠，倒扣（球窝 / 箍 / 唇边）
+       削完照样装不进；按需打通在贴形之后多查一次直线能不能扣进去，只有真挡才拉直，
+       本来就是直筒的接口仍停在贴形这一步，不会多削。宁可默认多算一次，不让用户
+       自己发现「削完了还是装不上」。 */
+    carveMode: "wall",
+    // 'shape' 贴形让位 | 'wall' 按需打通（默认）
+    wallDepth: 0,
+    // 0 = 自动
+    wallFlip: false,
+    // 插入方向翻转 180°
+    /* ---------- 视图开关 ---------- */
+    exploded: false,
+    explodedObj: null,
+    xray: false,
+    xrayParts: [],
+    isolate: false,
+    section: false,
+    xrayPref: true,
+    // 用户偏好：换模型也保留
+    panelCollapsed: false,
+    // v2.20 侧栏收起（会话级偏好，换模型也保留；真相在 prefs 里）
+    sceneRadius: 30,
+    // 相机基线，frameModel() 里更新
+    /* ---------- 步骤与模式 ---------- */
+    step: 1,
+    maxStep: 1,
+    cutMode: "none",
+    // 'none' | 'plane' | 'whole' | ...
+    splitViewAdjusted: false,
+    /* ---------- 悬停（瞬时） ---------- */
+    hoverPoint: null,
+    hoverPlan: null,
+    hoverReason: "",
+    /* ---------- 标记与圈线 ---------- */
+    markers: [],
+    rings: [],
+    genRings: [],
+    autoRings: [],
+    autoMeshes: [],
+    // v2.25 多位置自动布点的幽灵销钉（每根一个，clearAutoPreview 统一释放）
+    autoPlans: [],
+    // v2.25 多位置方案（锚点 + 轴向），生成时照它来
+    plans: [],
+    lassoNote: null,
+    /* ---------- 切割（局部/整件共用） ---------- */
+    split: {
+      mesh: null,
+      normal: new Vector3(1, 0, 0),
+      point: new Vector3(),
+      size: 20,
+      // 直径（兼容旧字段，= radius * 2）
+      radius: 10,
+      // 作用半径
+      kerf: 0.2,
+      // 锯缝
+      shape: "disc",
+      // 'disc' | 'square' | 'hex'
+      flow: null,
+      // null 未选 | 'custom' | 'ring'
+      mode: "local",
+      // 'local' | 'whole'
+      cutterShown: false,
+      orient: "auto",
+      basePos: new Vector3(),
+      baseNormal: new Vector3(1, 0, 0),
+      baseQuat: new Quaternion(),
+      diag: 100
+    },
+    /* ---------- 异步令牌与预览缓存（瞬时） ---------- */
+    splitPreviewTimer: null,
+    splitPreviewToken: 0,
+    splitPreview: null,
+    splitPreviewMeshes: [],
+    autoPreviewTimer: null,
+    autoPreviewToken: 0,
+    cutPreviewMeshes: [],
+    cutPreviewTimer: null,
+    cutPreviewToken: 0,
+    analyzeToken: 0,
+    perfSkipped: false,
+    // 面数过多时预览降级过
+    /* ---------- 锁 ---------- */
+    busy: false
+  };
+}
+var STATE_KEYS = Object.freeze(Object.keys(createState()));
+function resetModelFields(state2) {
+  state2.parts = [];
+  state2.dowels = [];
+  state2.a = null;
+  state2.b = null;
+  state2.info = null;
+  state2.overlap = null;
+  state2.history = [];
+  state2.staleJoints = [];
+  state2.splitHistory = [];
+  state2.lastPegs = [];
+  state2.lastRes = null;
+  state2.assemble = null;
+  state2.palette = [];
+  state2.multiFit = /* @__PURE__ */ new Set();
+  state2.manual = [];
+  state2.autoPlan = null;
+  state2.autoPegs = [];
+  state2.markers = [];
+  state2.rings = [];
+  state2.genRings = [];
+  state2.autoRings = [];
+  state2.autoMeshes = [];
+  state2.autoPlans = [];
+  state2.plans = [];
+  state2.lassoNote = null;
+  state2.hoverPoint = null;
+  state2.hoverPlan = null;
+  state2.hoverReason = "";
+  state2.exploded = false;
+  state2.explodedObj = null;
+  state2.xray = false;
+  state2.xrayParts = [];
+  state2.isolate = false;
+  state2.section = false;
+  state2.step = 1;
+  state2.maxStep = 1;
+  state2.cutMode = "none";
+  state2.splitViewAdjusted = false;
+  state2.splitPreview = null;
+  state2.splitPreviewMeshes = [];
+  state2.cutPreviewMeshes = [];
+  state2.perfSkipped = false;
+  return state2;
+}
+
+// src/workflow/refresh.js
+var REFRESH_ORDER = Object.freeze([
+  "colors",
+  "markers",
+  "parts",
+  "slots",
+  "multiFit",
+  "stats",
+  "interface",
+  "assembly",
+  "manual",
+  "history",
+  "splitUndo",
+  "stepButtons"
+]);
+var ORDER_INDEX = (() => {
+  const m = /* @__PURE__ */ new Map();
+  REFRESH_ORDER.forEach((n, i3) => m.set(n, i3));
+  return m;
+})();
+function assertName(name) {
+  if (!ORDER_INDEX.has(name)) {
+    throw new Error(`\u672A\u77E5\u5237\u65B0\u9879\u300C${name}\u300D\u2014\u2014 \u53EF\u7528\u7684\u6709\uFF1A${REFRESH_ORDER.join(" / ")}`);
+  }
+}
+function createRefresher(handlers = {}, opts = {}) {
+  for (const k of Object.keys(handlers)) assertName(k);
+  const dirty = /* @__PURE__ */ new Set();
+  let flushing = false;
+  const stats = { flushes: 0, runs: 0, errors: 0, skipped: 0 };
+  function pending() {
+    return [...dirty].sort((x3, y) => ORDER_INDEX.get(x3) - ORDER_INDEX.get(y));
+  }
+  return {
+    /** 标脏。可传单个名字或名字数组；返回本次**新增**的项（已标过的不算）。 */
+    mark(names) {
+      const list = Array.isArray(names) ? names : [names];
+      const added = [];
+      for (const n of list) {
+        assertName(n);
+        if (!handlers[n]) throw new Error(`\u5237\u65B0\u9879\u300C${n}\u300D\u6CA1\u6709\u63A5\u51FD\u6570 \u2014\u2014 \u522B\u8BA9\u5B83\u6807\u810F\u540E\u4EC0\u4E48\u90FD\u4E0D\u505A`);
+        if (!dirty.has(n)) {
+          dirty.add(n);
+          added.push(n);
+        }
+      }
+      return added;
+    },
+    /** 当前待刷项，已按契约顺序排好。 */
+    pending,
+    /** 是否还有没刷的。 */
+    get dirty() {
+      return dirty.size > 0;
+    },
+    /**
+     * 按契约顺序一次刷完。
+     * 返回 { ran, errors, skipped, nested }：
+     *   - ran     实际跑过的项（按顺序）
+     *   - errors  [{ name, error }]，默认不影响其它项
+     *   - skipped 标过脏但没接函数的项（正常应为空，mark() 已经拦了）
+     *   - nested  =true 表示在刷新过程中又被调用，这次直接返回，留给外层收尾
+     */
+    flush() {
+      if (flushing) return { ran: [], errors: [], skipped: [], nested: true };
+      const batch = pending();
+      dirty.clear();
+      flushing = true;
+      const ran = [], errors = [], skipped = [];
+      try {
+        for (const name of batch) {
+          const fn = handlers[name];
+          if (!fn) {
+            skipped.push(name);
+            stats.skipped++;
+            continue;
+          }
+          try {
+            fn();
+            ran.push(name);
+            stats.runs++;
+          } catch (error2) {
+            errors.push({ name, error: error2 });
+            stats.errors++;
+            try {
+              if (typeof console !== "undefined" && console.error) console.error(`[\u5237\u65B0\u5931\u8D25] ${name}`, error2);
+            } catch (e2) {
+            }
+          }
+        }
+      } finally {
+        flushing = false;
+        stats.flushes++;
+      }
+      if (errors.length && opts.throwOnError) throw errors[0].error;
+      return { ran, errors, skipped, nested: false };
+    },
+    /** 清空待刷队列与统计（测试用；换模型时不需要，因为界面本来就会重刷一遍）。 */
+    reset() {
+      dirty.clear();
+      stats.flushes = 0;
+      stats.runs = 0;
+      stats.errors = 0;
+      stats.skipped = 0;
+    },
+    /** 只读快照，给调试与测试看。 */
+    get stats() {
+      return { ...stats };
+    },
+    /** 契约现状：哪些项接了函数、哪些还空着。 */
+    describe() {
+      return {
+        order: [...REFRESH_ORDER],
+        wired: REFRESH_ORDER.filter((n) => !!handlers[n]),
+        unwired: REFRESH_ORDER.filter((n) => !handlers[n])
+      };
+    }
+  };
 }
 
 // node_modules/three-mesh-bvh/src/core/Constants.js
@@ -56976,6 +57511,40 @@ async function Module(moduleArg = {}) {
 }
 var manifold_default = Module;
 
+// src/boolean/resources.js
+var GeometryScope = class {
+  constructor() {
+    this.resources = /* @__PURE__ */ new Set();
+  }
+  own(resource) {
+    this.resources.add(resource);
+    return resource;
+  }
+  take(resource) {
+    this.resources.delete(resource);
+    return resource;
+  }
+  drop(resource) {
+    if (!this.resources.delete(resource)) return;
+    if (resource.delete) resource.delete();
+    else resource.dispose();
+  }
+  close() {
+    for (const resource of this.resources) this.drop(resource);
+  }
+};
+function volumeOf(solid, label) {
+  const status = solid.status();
+  if (String(status) !== "NoError") throw new Error(label + "\u5931\u8D25\uFF08" + status + "\uFF09");
+  const volume = solid.volume();
+  if (!Number.isFinite(volume)) throw new Error(label + "\u4F53\u79EF\u8BA1\u7B97\u5931\u8D25");
+  return volume;
+}
+
+// src/pins/machine.js
+var zAxis = new Vector3(0, 0, 1);
+var unitScale = new Vector3(1, 1, 1);
+
 // src/geom.js
 var wasm = null;
 async function initManifold(wasmUrl = "./manifold.wasm") {
@@ -57074,7 +57643,7 @@ function distToPoly(x3, y, h) {
   return best;
 }
 function buildBVH(geometry) {
-  return new MeshBVH(geometry);
+  return bvhOf({ geometry });
 }
 function contactPointsFrom(srcGeo, otherBvh, otherGeo, tol, cap) {
   srcGeo.computeBoundingBox();
@@ -57151,7 +57720,10 @@ function analyzeContact(meshA, meshB, tol = 0.8, maxSamples = 3e3) {
     return { x: d.dot(u), y: d.dot(v) };
   });
   const hull = hull2d(uv);
-  return { count: pts.length, center: c, normal: n, u, v, rms, area: polyArea(hull), hull };
+  const strideP = Math.max(1, Math.ceil(pts.length / 240));
+  const samples = [];
+  for (let i3 = 0; i3 < pts.length; i3 += strideP) samples.push(pts[i3].clone());
+  return { count: pts.length, center: c, normal: n, u, v, rms, area: polyArea(hull), hull, pts: samples };
 }
 function interfaceFromPlane(geoA, geoB, point, normal, radius = Infinity, tol = 0.8) {
   const n = normal.clone().normalize();
@@ -57216,7 +57788,7 @@ function bvhOf(mesh) {
   const g = mesh.geometry;
   let b = bvhCache.get(g);
   if (!b) {
-    b = new MeshBVH(g);
+    b = new MeshBVH(g, { indirect: true });
     bvhCache.set(g, b);
   }
   return b;
@@ -57261,10 +57833,13 @@ function lateralOk(bvh, p, n, u, v, r, sign2, depthMid) {
 function planPeg(bvhA, bvhB, p, n, params) {
   const { size, sizeTol, depth, depthTol } = params;
   const probe = probeAxis(bvhA, bvhB, p, n);
-  if (probe.aA === null || probe.aB === null) return { ok: false, reason: "\u8F74\u7EBF\u4E0A\u627E\u4E0D\u5230\u4E24\u4EF6\u7684\u8868\u9762" };
-  const wall = Math.min(1.4, Math.max(0.9, size * 0.45));
-  if (!(probe.tA > wall + 0.6)) return { ok: false, reason: "A \u4EF6\u5728\u8FD9\u4E2A\u4F4D\u7F6E\u592A\u8584" };
-  if (!(probe.tB > wall + 0.6)) return { ok: false, reason: "B \u4EF6\u5728\u8FD9\u4E2A\u4F4D\u7F6E\u592A\u8584" };
+  if (probe.aA === null && probe.aB === null) return { ok: false, reason: "\u8FD9\u6761\u8F74\u7EBF\u4E0A\u4E24\u4EF6\u90FD\u6CA1\u78B0\u5230\uFF0C\u4F4D\u7F6E\u504F\u4E86" };
+  if (probe.aA === null) return { ok: false, reason: "\u8FD9\u6761\u8F74\u7EBF\u4E0A\u6CA1\u78B0\u5230 A \u7684\u8868\u9762" };
+  if (probe.aB === null) return { ok: false, reason: "\u8FD9\u6761\u8F74\u7EBF\u4E0A\u6CA1\u78B0\u5230 B \u7684\u8868\u9762\uFF08\u8FD9\u91CC\u53EF\u80FD\u662F\u7A7A\u7684\u6216\u6709\u6D1E\uFF09" };
+  const wall = params.wallReserve != null ? params.wallReserve : Math.min(1.4, Math.max(0.7, size * 0.35));
+  const reserve = wall + 0.35;
+  if (!(probe.tA > reserve)) return { ok: false, reason: "A \u4EF6\u5728\u8FD9\u4E2A\u4F4D\u7F6E\u592A\u8584" };
+  if (!(probe.tB > reserve)) return { ok: false, reason: "B \u4EF6\u5728\u8FD9\u4E2A\u4F4D\u7F6E\u592A\u8584" };
   const wantHole = depth + depthTol;
   const holeA = Math.min(wantHole, Math.max(0.6, probe.tA - wall));
   const holeB = Math.min(wantHole, Math.max(0.6, probe.tB - wall));
@@ -57287,54 +57862,199 @@ function planPeg(bvhA, bvhB, p, n, params) {
     limited: holeA < wantHole - 1e-6 || holeB < wantHole - 1e-6
   };
 }
-function placePegs(meshA, meshB, info, d, L, count, tol) {
-  const r = d / 2;
-  const n = info.normal, u = info.u, v = info.v, c = info.center, hull = info.hull;
-  if (hull.length < 3) return [];
-  const bvhA = bvhOf(meshA), bvhB = bvhOf(meshB);
-  const params = {
-    size: d,
-    depth: L,
-    sizeTol: tol && tol.sizeTol != null ? tol.sizeTol : 0.2,
-    depthTol: tol && tol.depthTol != null ? tol.depthTol : 0.1
-  };
-  const margin = r + 0.9;
-  const valid = (p) => {
-    const uv = { x: p.clone().sub(c).dot(u), y: p.clone().sub(c).dot(v) };
-    if (!insidePoly(uv.x, uv.y, hull)) return false;
-    if (distToPoly(uv.x, uv.y, hull) < margin) return false;
-    const plan = planPeg(bvhA, bvhB, p, n, params);
-    if (!plan.ok) return false;
-    if (Math.abs(plan.probe.gap) > 2.5) return false;
-    if (!lateralOk(bvhA, plan.probe.sA, n, u, v, r, -1, L * 0.5)) return false;
-    if (!lateralOk(bvhB, plan.probe.sB, n, u, v, r, 1, L * 0.5)) return false;
-    return true;
-  };
-  if (valid(c)) return [{ p: c.clone(), edge: 999 }];
-  for (let rr = 0.4; rr <= 10; rr += 0.4) {
-    for (let k = 0; k < 16; k++) {
-      const a = k * Math.PI / 8;
-      const p = c.clone().addScaledVector(u, Math.cos(a) * rr).addScaledVector(v, Math.sin(a) * rr);
-      if (valid(p)) return [{ p, edge: 999 - rr }];
-    }
-  }
-  let best = null, bestD = Infinity;
-  const us = hull.map((q) => q[0]), vs = hull.map((q) => q[1]);
-  for (let x3 = Math.min(...us); x3 <= Math.max(...us); x3 += 0.5) {
-    for (let y = Math.min(...vs); y <= Math.max(...vs); y += 0.5) {
-      if (!insidePoly(x3, y, hull)) continue;
-      if (distToPoly(x3, y, hull) < margin) continue;
-      const dd = x3 * x3 + y * y;
-      if (dd >= bestD) continue;
-      const p = c.clone().addScaledVector(u, x3).addScaledVector(v, y);
-      if (!valid(p)) continue;
-      bestD = dd;
-      best = { p, edge: 0 };
-    }
-  }
-  return best ? [best] : [];
+function perpBasis(n) {
+  const helper = Math.abs(n.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+  const u = new Vector3().crossVectors(n, helper).normalize();
+  const v = new Vector3().crossVectors(n, u).normalize();
+  return { u, v };
 }
-function geoToManifold(geometry) {
+function nearestFace(bvh, p) {
+  const t = {};
+  const hit = bvh.closestPointToPoint(p, t);
+  if (!hit || hit.faceIndex == null) return null;
+  const g = bvh.geometry, pos = g.attributes.position, idx = g.index;
+  const vi = (i3) => new Vector3(pos.getX(i3), pos.getY(i3), pos.getZ(i3));
+  const f = hit.faceIndex * 3;
+  const a = idx ? vi(idx.getX(f)) : vi(f);
+  const b = idx ? vi(idx.getX(f + 1)) : vi(f + 1);
+  const c = idx ? vi(idx.getX(f + 2)) : vi(f + 2);
+  const n = new Vector3().crossVectors(b.sub(a), c.sub(a));
+  if (n.lengthSq() < 1e-12) return null;
+  n.normalize();
+  return { point: hit.point.clone(), normal: n, dist: hit.distance };
+}
+function localNormalAt(bvhA, bvhB, p, fallback) {
+  const fa = nearestFace(bvhA, p), fb = nearestFace(bvhB, p);
+  if (!fa || !fb) return fallback ? fallback.clone() : null;
+  const dir = fb.point.clone().sub(fa.point);
+  const na = fa.normal.clone(), nb = fb.normal.clone();
+  if (dir.lengthSq() > 1e-9) {
+    dir.normalize();
+    if (na.dot(dir) < 0) na.negate();
+    if (nb.dot(dir) > 0) nb.negate();
+  }
+  let m = na.clone().add(nb);
+  if (m.lengthSq() < 0.04) m = na.clone();
+  if (m.lengthSq() < 1e-9) return fallback ? fallback.clone() : null;
+  return m.normalize();
+}
+function straddleOk(plan, tol = 1.5) {
+  if (!plan || !plan.ok || !plan.probe) return false;
+  const { aA, aB } = plan.probe;
+  if (aA === null || aB === null || aA === void 0 || aB === void 0) return false;
+  if (Math.abs(aA) > tol || Math.abs(aB) > tol) return false;
+  if (Math.abs(aB - aA) > 2.5) return false;
+  if (!(plan.aEnd <= 0.2 && plan.bEnd >= -0.2)) return false;
+  if (!(plan.len >= 1)) return false;
+  return true;
+}
+function probeCutPlane(bvhA, bvhB, p, n, clearance = 0) {
+  const segs = (hits, toCoord) => {
+    const cs = hits.map(toCoord).sort((a2, b2) => a2 - b2);
+    const out = [];
+    for (let i3 = 0; i3 + 1 < cs.length; i3 += 2) out.push([cs[i3], cs[i3 + 1]]);
+    return out;
+  };
+  const sA = segs(
+    hitsFrom(bvhA, p.clone().addScaledVector(n, FAR), n.clone().negate()),
+    (h) => FAR - h.distance
+  );
+  const sB = segs(
+    hitsFrom(bvhB, p.clone().addScaledVector(n, -FAR), n.clone()),
+    (h) => h.distance - FAR
+  );
+  function nearest(intervals, sign2, face) {
+    let best = null;
+    for (const [lo, hi] of intervals) {
+      const start = sign2 < 0 ? Math.min(hi, face) : Math.max(lo, face);
+      const avail = sign2 < 0 ? start - lo : hi - start;
+      if (avail <= 0) continue;
+      const gap = Math.abs(start - face);
+      if (!best || gap < best.gap) best = { gap, avail, start };
+    }
+    return best;
+  }
+  const a = nearest(sA, -1, 0);
+  const b = nearest(sB, 1, clearance);
+  return { a, b, sA, sB };
+}
+function planPegOnCutPlane(bvhA, bvhB, p, n, params) {
+  const { size, sizeTol, depth, depthTol } = params;
+  const clearance = Math.max(0, Math.min(1, params.clearance ?? 0.2));
+  const pc = probeCutPlane(bvhA, bvhB, p, n, clearance);
+  if (!pc.a || pc.a.avail <= 0.05) return { ok: false, reason: "A \u4EF6\u5728\u5207\u9762\u8FD9\u4E00\u4FA7\u6CA1\u6709\u6750\u6599" };
+  if (!pc.b || pc.b.avail <= 0.05) return { ok: false, reason: "B \u4EF6\u5728\u5207\u9762\u8FD9\u4E00\u4FA7\u6CA1\u6709\u6750\u6599" };
+  if (pc.a.gap > 0.35) return { ok: false, reason: "\u5207\u9762\u6CA1\u5207\u8FDB A \u4EF6\uFF08\u8FD8\u5DEE " + pc.a.gap.toFixed(1) + " mm\uFF09" };
+  if (pc.b.gap > 0.35) return { ok: false, reason: "\u5207\u9762\u6CA1\u5207\u8FDB B \u4EF6\uFF08\u8FD8\u5DEE " + pc.b.gap.toFixed(1) + " mm\uFF09" };
+  const availA = pc.a.avail, availB = pc.b.avail;
+  const wall = params.wallReserve != null ? params.wallReserve : Math.min(1.4, Math.max(0.7, size * 0.35));
+  if (!(availA > wall + 0.35)) return { ok: false, reason: "A \u4EF6\u5728\u8FD9\u4E2A\u4F4D\u7F6E\u592A\u8584\uFF08" + availA.toFixed(1) + " mm\uFF09" };
+  if (!(availB > wall + 0.35)) return { ok: false, reason: "B \u4EF6\u5728\u8FD9\u4E2A\u4F4D\u7F6E\u592A\u8584\uFF08" + availB.toFixed(1) + " mm\uFF09" };
+  const wantHole = depth + depthTol;
+  const holeA = Math.min(wantHole, Math.max(0.6, availA - wall));
+  const holeB = Math.min(wantHole, Math.max(0.6, availB - wall));
+  const clear = Math.min(Math.max(depthTol, 0.05), 0.3);
+  const aEnd = pc.a.start - (holeA - clear);
+  const bEnd = pc.b.start + (holeB - clear);
+  const len = bEnd - aEnd;
+  if (!(len > 0.8)) return { ok: false, reason: "\u4E24\u4EF6\u76F8\u8DDD\u592A\u8FDC\uFF0C\u9500\u9489\u8FDE\u4E0D\u4E0A" };
+  return {
+    ok: true,
+    axis: n.clone(),
+    /* 切完之后配合面就是切面：A 在 0，B 让出 clearance 之后在 c，销钉从这里穿过去 */
+    probe: {
+      aA: pc.a.start,
+      aB: pc.b.start,
+      tA: availA,
+      tB: availB,
+      gap: pc.b.start - pc.a.start,
+      sA: p.clone().addScaledVector(n, pc.a.start),
+      sB: p.clone().addScaledVector(n, pc.b.start)
+    },
+    holeA,
+    holeB,
+    len,
+    aEnd,
+    bEnd,
+    clear,
+    r: size / 2,
+    hr: size / 2 + sizeTol / 2,
+    limited: holeA < wantHole - 1e-6 || holeB < wantHole - 1e-6,
+    onCutPlane: true
+  };
+}
+function planPegOnSurface(bvhA, bvhB, p, params, opts = {}) {
+  const m = localNormalAt(bvhA, bvhB, p, opts.fallback || null);
+  if (!m) return { ok: false, reason: "\u8FD9\u91CC\u6478\u4E0D\u5230\u914D\u5408\u9762" };
+  const stage = opts.stage || 3;
+  const axes = [];
+  const push = (ax) => {
+    const a = ax.clone();
+    if (a.lengthSq() < 1e-9) return;
+    a.normalize();
+    if (!axes.some((b) => a.dot(b) > 0.999)) axes.push(a);
+  };
+  push(m);
+  push(m.clone().negate());
+  if (stage >= 2) {
+    const { u, v } = perpBasis(m);
+    for (const tiltDeg of stage >= 3 ? [20, 35] : [20]) {
+      const ct = Math.cos(tiltDeg * Math.PI / 180), st = Math.sin(tiltDeg * Math.PI / 180);
+      for (let k = 0; k < 4; k++) {
+        const ang = k * Math.PI / 2;
+        const side = u.clone().multiplyScalar(Math.cos(ang)).addScaledVector(v, Math.sin(ang));
+        const base = m.clone().multiplyScalar(ct).addScaledVector(side, st);
+        push(base);
+        push(base.clone().negate());
+      }
+    }
+  }
+  const wantDeep = Math.min(params.size, (params.depth || params.size) + (params.depthTol || 0)) * 0.9;
+  const better = (k1, k2) => {
+    if (!k2) return true;
+    for (let i3 = 0; i3 < k1.length; i3++) {
+      if (Math.abs(k1[i3] - k2[i3]) > 1e-9) return k1[i3] > k2[i3];
+    }
+    return false;
+  };
+  let best = null, bestKey = null, firstFail = null;
+  for (const reserve of [null, 0.5]) {
+    const ps = reserve == null ? params : Object.assign({}, params, { wallReserve: reserve });
+    for (const ax of axes) {
+      const plan = planPeg(bvhA, bvhB, p, ax, ps);
+      if (!plan.ok) {
+        if (!firstFail) firstFail = plan;
+        continue;
+      }
+      if (!straddleOk(plan)) {
+        if (!firstFail) firstFail = { ok: false, reason: "\u8FD9\u4E2A\u4F4D\u7F6E\u9500\u9489\u7A7F\u4E0D\u8FC7\u914D\u5408\u9762" };
+        continue;
+      }
+      const s = Math.min(plan.holeA, plan.holeB);
+      const deep = s >= wantDeep;
+      const tilt = Math.acos(Math.min(1, Math.abs(ax.dot(m)))) * 180 / Math.PI;
+      const { u: uu, v: vv } = perpBasis(ax);
+      const lateral = lateralOk(bvhA, plan.probe.sA, ax, uu, vv, plan.r, -1, plan.len * 0.5) && lateralOk(bvhB, plan.probe.sB, ax, uu, vv, plan.r, 1, plan.len * 0.5);
+      const key2 = [deep ? 1 : 0, lateral ? 1 : 0, -tilt, s];
+      if (better(key2, bestKey)) {
+        bestKey = key2;
+        best = Object.assign({}, plan, {
+          axis: ax,
+          tilt,
+          lateral,
+          deep,
+          onSurface: true,
+          thinWall: reserve != null
+        });
+      }
+    }
+    if (best && best.deep) break;
+  }
+  const out = best || firstFail || { ok: false, reason: "\u8FD9\u4E2A\u4F4D\u7F6E\u653E\u4E0D\u4E0B\u9500\u9489" };
+  out.localNormal = m;
+  return out;
+}
+function toManifold(geometry) {
   const pos = geometry.attributes.position.array;
   let triVerts;
   if (geometry.index) triVerts = new Uint32Array(geometry.index.array);
@@ -57348,10 +58068,151 @@ function geoToManifold(geometry) {
   const status = man.status();
   if (String(status) !== "NoError") {
     man.delete();
-    throw new Error("\u7F51\u683C\u4E0D\u662F\u5C01\u95ED\u5B9E\u4F53\uFF08manifold status " + status + "\uFF09\uFF0C\u8BF7\u5148\u4FEE\u590D\u7834\u9762/\u975E\u6D41\u5F62\u8FB9");
+    throw new NotSolidError("\u8FD9\u4EF6\u6A21\u578B\u4E0D\u662F\u5C01\u95ED\u5B9E\u4F53\uFF08" + status + "\uFF09", null);
+  }
+  if (!(man.volume() > 1e-6)) {
+    man.delete();
+    throw new NotSolidError("\u8FD9\u4EF6\u6CA1\u6709\u539A\u5EA6\uFF08\u5355\u5C42\u7247\uFF09\uFF0C\u5207\u4E0D\u51FA\u9500\u9489\u5B54", null);
   }
   return man;
 }
+function geoToManifold(geometry) {
+  try {
+    return toManifold(geometry);
+  } catch (e) {
+    const r = repairedOf(geometry);
+    if (r.added > 0) {
+      try {
+        const man = toManifold(r.geo);
+        lastRepair = { source: geometry, geo: r.geo, holes: r.holes, added: r.added };
+        return man;
+      } catch (e2) {
+        if (e2 instanceof NotSolidError) {
+          throw new NotSolidError(e2.message + "\uFF08\u5DF2\u81EA\u52A8\u8865\u4E86 " + r.holes + " \u4E2A\u5F00\u53E3\u4ECD\u7136\u4E0D\u884C\uFF09", e2);
+        }
+      }
+    }
+    throw new NotSolidError("\u8FD9\u4EF6\u6A21\u578B\u662F\u7A7A\u5FC3\u7684 / \u6709\u7834\u9762\uFF0C\u8865\u6D1E\u540E\u4ECD\u7136\u4E0D\u662F\u5C01\u95ED\u5B9E\u4F53\uFF0C\u5207\u4E0D\u51FA\u9500\u9489\u5B54", e);
+  }
+}
+var lastRepair = null;
+function repairShell(geometry) {
+  const src = geometry.attributes.position;
+  if (!src) return { geo: geometry, added: 0, holes: 0, welded: 0 };
+  const n = src.count;
+  const idxArr = geometry.index ? geometry.index.array : null;
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  const diag = bb ? bb.max.clone().sub(bb.min).length() : 1;
+  const q = Math.max(1e-9, diag * 1e-7);
+  const map = /* @__PURE__ */ new Map();
+  const remap = new Uint32Array(n);
+  const outPos = [];
+  for (let i3 = 0; i3 < n; i3++) {
+    const x3 = src.getX(i3), y = src.getY(i3), z = src.getZ(i3);
+    const k = `${Math.round(x3 / q)}_${Math.round(y / q)}_${Math.round(z / q)}`;
+    let v = map.get(k);
+    if (v === void 0) {
+      v = map.size;
+      map.set(k, v);
+      outPos.push(x3, y, z);
+    }
+    remap[i3] = v;
+  }
+  const V = outPos.length / 3;
+  const triCount = (idxArr ? idxArr.length : n) / 3;
+  const tri = new Uint32Array(triCount * 3);
+  for (let t = 0; t < triCount; t++) {
+    tri[t * 3] = remap[idxArr ? idxArr[t * 3] : t * 3];
+    tri[t * 3 + 1] = remap[idxArr ? idxArr[t * 3 + 1] : t * 3 + 1];
+    tri[t * 3 + 2] = remap[idxArr ? idxArr[t * 3 + 2] : t * 3 + 2];
+  }
+  const dir = /* @__PURE__ */ new Map();
+  for (let t = 0; t < triCount; t++) {
+    const a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2];
+    if (a === b || b === c || c === a) continue;
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const k = u * V + v;
+      dir.set(k, (dir.get(k) || 0) + 1);
+    }
+  }
+  const boundary = [];
+  for (const [k, c] of dir) {
+    const u = Math.floor(k / V), v = k % V;
+    const rc = dir.get(v * V + u) || 0;
+    if (c > rc) for (let i3 = rc; i3 < c; i3++) boundary.push(u, v);
+  }
+  if (!boundary.length) return { geo: geometry, added: 0, holes: 0, welded: n - V };
+  const outgoing = /* @__PURE__ */ new Map();
+  for (let i3 = 0; i3 < boundary.length; i3 += 2) {
+    const u = boundary[i3], v = boundary[i3 + 1];
+    if (!outgoing.has(u)) outgoing.set(u, []);
+    outgoing.get(u).push(v);
+  }
+  const loops = [];
+  for (const [u0] of outgoing) {
+    let u = u0;
+    while (outgoing.has(u) && outgoing.get(u).length) {
+      const loop = [u];
+      let cur = u;
+      let guard = 0;
+      while (guard++ < 1e6) {
+        const list = outgoing.get(cur);
+        if (!list || !list.length) break;
+        const nxt = list.pop();
+        if (nxt === loop[0]) break;
+        loop.push(nxt);
+        cur = nxt;
+      }
+      if (loop.length >= 3) loops.push(loop);
+    }
+  }
+  if (!loops.length) return { geo: geometry, added: 0, holes: 0, welded: n - V };
+  const addTri = [];
+  for (const loop of loops) {
+    let cx = 0, cy = 0, cz = 0;
+    for (const i3 of loop) {
+      cx += outPos[i3 * 3];
+      cy += outPos[i3 * 3 + 1];
+      cz += outPos[i3 * 3 + 2];
+    }
+    cx /= loop.length;
+    cy /= loop.length;
+    cz /= loop.length;
+    const ci = outPos.length / 3;
+    outPos.push(cx, cy, cz);
+    for (let k = 0; k < loop.length; k++) {
+      const u = loop[k], v = loop[(k + 1) % loop.length];
+      addTri.push(v, u, ci);
+    }
+  }
+  const newTri = new Uint32Array(tri.length + addTri.length);
+  newTri.set(tri, 0);
+  newTri.set(addTri, tri.length);
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(outPos), 3));
+  geo.setIndex(new BufferAttribute(newTri, 1));
+  geo.computeVertexNormals();
+  geo.userData = { ...geometry.userData || {}, repaired: true };
+  return { geo, added: addTri.length / 3, holes: loops.length, welded: n - V };
+}
+var repairCache = /* @__PURE__ */ new WeakMap();
+function repairedOf(geometry) {
+  const c = repairCache.get(geometry);
+  if (c) return c;
+  const r = repairShell(geometry);
+  repairCache.set(geometry, r);
+  repairCache.set(r.geo, { geo: r.geo, added: 0, holes: 0, welded: 0 });
+  return r;
+}
+var NotSolidError = class extends Error {
+  constructor(msg, cause) {
+    super(msg);
+    this.name = "NotSolidError";
+    this.notSolid = true;
+    this.cause = cause;
+  }
+};
 var manCache = { geo: null, man: null };
 function clearManifoldCache() {
   if (manCache.man) {
@@ -57477,24 +58338,10 @@ function manifoldToGeometry(man) {
   geo.computeVertexNormals();
   return geo;
 }
-function segmentsFor(shape) {
-  if (shape === "square") return 4;
-  if (shape === "hex") return 6;
-  if (shape === "triangle") return 3;
-  return 32;
-}
 function cylinder(radius, height, segments, base, axis, angle = 0) {
   const c = wasm.Manifold.cylinder(height, radius, radius, segments, false);
   const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), axis.clone().normalize());
   if (angle) q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), angle));
-  const m = new Matrix4().compose(base, q, new Vector3(1, 1, 1));
-  const out = c.transform(m.elements);
-  c.delete();
-  return out;
-}
-function frustum(rLow, rHigh, height, segments, base, axis) {
-  const c = wasm.Manifold.cylinder(height, rLow, rHigh, segments, false);
-  const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), axis.clone().normalize());
   const m = new Matrix4().compose(base, q, new Vector3(1, 1, 1));
   const out = c.transform(m.elements);
   c.delete();
@@ -57508,18 +58355,6 @@ function cutNormal(info, params) {
   const q1 = new Quaternion().setFromAxisAngle(info.u, MathUtils.degToRad(tu));
   const q2 = new Quaternion().setFromAxisAngle(info.v, MathUtils.degToRad(tv));
   return n.applyQuaternion(q1).applyQuaternion(q2).normalize();
-}
-function planeCutter(center, u, v, n, d, size, keepAbove, depth) {
-  const W = Math.max(3, size);
-  const D = Math.max(depth, W * 3);
-  const basis = new Matrix4().makeBasis(u, v, n);
-  basis.setPosition(center);
-  const cube = wasm.Manifold.cube([W, W, D], true);
-  const box = cube.transform(basis.elements);
-  cube.delete();
-  const cut = keepAbove ? box.trimByPlane([n.x, n.y, n.z], d) : box.trimByPlane([-n.x, -n.y, -n.z], -d);
-  box.delete();
-  return cut;
 }
 var EXPAND_DIRS = (() => {
   const d = [];
@@ -57544,6 +58379,274 @@ function clearanceTool(man, n, center, c, R, dir = 1) {
   out.delete();
   return moved;
 }
+function plugSilhouette(mesh, info, d, c = 0, opts = {}) {
+  const scope = new GeometryScope();
+  try {
+    const { u, v } = perpBasis(d);
+    const frame = new Matrix4().makeBasis(u, v, d).setPosition(info.center);
+    const plug = opts.solid || scope.own(geoToManifold(mesh.geometry));
+    const local = scope.own(plug.transform(frame.clone().invert().elements));
+    let radius = 6;
+    for (const [x3, y] of info.hull || []) radius = Math.max(radius, Math.hypot(x3, y));
+    const radial = opts.radial ?? radius + 10;
+    const window2 = scope.own(wasm.Manifold.cylinder(2 * (opts.win ?? 14), radial, radial, 64, true));
+    const region = scope.own(local.intersect(window2));
+    if (volumeOf(region, "\u63A5\u53E3\u6295\u5F71") <= 1e-6) return null;
+    const projection = scope.own(region.project());
+    const outline = c > 0 ? scope.own(projection.offset(c, "Round", 2, 32)) : projection;
+    const contours = outline.toPolygons();
+    if (!contours.length) return null;
+    const poly = contours.reduce((a, b) => polyArea(a) >= polyArea(b) ? a : b);
+    let rMax = 0, count = 0;
+    for (const loop of contours) for (const [x3, y] of loop) {
+      rMax = Math.max(rMax, Math.hypot(x3, y));
+      count++;
+    }
+    return { poly, contours, u, v, rMax, count };
+  } finally {
+    scope.close();
+  }
+}
+function sampleSurface(mesh, maxN) {
+  const g = mesh && mesh.geometry;
+  const pos = g && g.attributes.position;
+  if (!pos || pos.count < 3) return null;
+  const idx = g.index;
+  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+  if (!triCount) return null;
+  const gi = (t2, k) => idx ? idx.getX(t2 * 3 + k) : t2 * 3 + k;
+  const areas = new Float64Array(triCount);
+  let total = 0;
+  const va = new Vector3(), vb = new Vector3(), vc = new Vector3();
+  const ab = new Vector3(), ac = new Vector3();
+  for (let t2 = 0; t2 < triCount; t2++) {
+    va.fromBufferAttribute(pos, gi(t2, 0));
+    vb.fromBufferAttribute(pos, gi(t2, 1));
+    vc.fromBufferAttribute(pos, gi(t2, 2));
+    ab.subVectors(vb, va);
+    ac.subVectors(vc, va);
+    const ar = 0.5 * ab.cross(ac).length();
+    areas[t2] = ar > 0 ? ar : 0;
+    total += areas[t2];
+  }
+  if (!(total > 0)) return null;
+  const N = Math.max(24, Math.min(maxN, triCount * 2));
+  const pts = [];
+  let acc = 0, t = 0;
+  for (let i3 = 0; i3 < N; i3++) {
+    const target = (i3 + 0.5) / N * total;
+    while (t < triCount - 1 && acc + areas[t] < target) {
+      acc += areas[t];
+      t++;
+    }
+    let u = i3 * 0.6180339887498949 % 1;
+    let v = i3 * 0.7548776662466927 % 1;
+    if (u + v > 1) {
+      u = 1 - u;
+      v = 1 - v;
+    }
+    const w = 1 - u - v;
+    const p = new Vector3();
+    p.addScaledVector(va.fromBufferAttribute(pos, gi(t, 0)), w);
+    p.addScaledVector(vb.fromBufferAttribute(pos, gi(t, 1)), u);
+    p.addScaledVector(vc.fromBufferAttribute(pos, gi(t, 2)), v);
+    pts.push(p);
+  }
+  return { pts, total, triCount };
+}
+function checkResult(status, patch = {}) {
+  return {
+    status,
+    ok: status === "pass" ? true : status === "blocked" ? false : null,
+    blocked: 0,
+    inside: 0,
+    checked: 0,
+    reach: 0,
+    worstAt: null,
+    method: "surface-area",
+    reason: "",
+    ...patch
+  };
+}
+function assemblyCheck(hostMesh, plugMesh, d, opts = {}) {
+  const maxN = opts.maxN ?? 900;
+  if (!d || !isFinite(d.x + d.y + d.z) || d.lengthSq() < 1e-12) {
+    return checkResult("unknown", { reason: "\u63D2\u5165\u65B9\u5411\u6CA1\u5B9A\u4E0B\u6765" });
+  }
+  const dN = d.clone().normalize();
+  let bvhHost;
+  try {
+    bvhHost = bvhOf(hostMesh);
+  } catch (e) {
+    return checkResult("unknown", { reason: "\u5BF9\u9762\u90A3\u4EF6\u7684\u7F51\u683C\u8BFB\u4E0D\u51FA\u6765\uFF1A" + (e.message || e) });
+  }
+  const s = sampleSurface(plugMesh, maxN);
+  if (!s) return checkResult("unknown", { reason: "\u63D2\u5934\u4EF6\u6CA1\u6709\u53EF\u91C7\u6837\u7684\u8868\u9762\uFF08\u7A7A\u7F51\u683C\uFF1F\uFF09" });
+  let hb = bvhHost.geometry && bvhHost.geometry.boundingBox;
+  if (!hb) {
+    try {
+      bvhHost.geometry.computeBoundingBox();
+      hb = bvhHost.geometry.boundingBox;
+    } catch (e) {
+      hb = null;
+    }
+  }
+  if (!hb) return checkResult("unknown", { reason: "\u5BF9\u9762\u90A3\u4EF6\u6CA1\u6709\u5305\u56F4\u76D2" });
+  let far = 0, pMin = Infinity;
+  for (let i3 = 0; i3 < 8; i3++) {
+    const x3 = i3 & 1 ? hb.max.x : hb.min.x;
+    const y = i3 & 2 ? hb.max.y : hb.min.y;
+    const z = i3 & 4 ? hb.max.z : hb.min.z;
+    far = Math.max(far, x3 * dN.x + y * dN.y + z * dN.z);
+  }
+  for (const p of s.pts) pMin = Math.min(pMin, p.dot(dN));
+  if (!isFinite(pMin) || !isFinite(far)) return checkResult("unknown", { reason: "\u7B97\u4E0D\u51FA\u5C04\u7A0B" });
+  const len = Math.max(4, far - pMin + 4);
+  let blocked = 0, inside = 0, checked = 0, reach = len, worstAt = null;
+  for (const p of s.pts) {
+    checked++;
+    const o = p.clone().addScaledVector(dN, 0.03);
+    const hits = hitsFrom(bvhHost, o, dN);
+    if (!hits.length) continue;
+    const startsInside = hits.length % 2 === 1;
+    if (startsInside) inside++;
+    const hit = hits[startsInside ? 1 : 0];
+    if (!hit) continue;
+    if (hit.distance <= len) {
+      blocked++;
+      const r = hit.distance + 0.03;
+      if (r < reach) {
+        reach = r;
+        worstAt = p.clone();
+      }
+    }
+  }
+  if (checked === 0) return checkResult("unknown", { reason: "\u4E00\u4E2A\u91C7\u6837\u70B9\u90FD\u6CA1\u6253\u51FA\u53BB" });
+  const status = blocked > 0 ? "blocked" : "pass";
+  return checkResult(status, {
+    blocked,
+    inside,
+    checked,
+    reach: +reach.toFixed(2),
+    worstAt,
+    reason: status === "blocked" ? `${blocked} \u4E2A\u70B9\u76F4\u7EBF\u8D70\u4E0D\u901A\uFF08\u6700\u8FD1\u88AB\u6321\u5728 ${(+reach).toFixed(2)} mm \u5904\uFF09` : ""
+  });
+}
+function carveStraightWall(hostMan, plugMesh, info, params = {}, plugSolid = null) {
+  const n = cutNormal(info, params);
+  const side = params.carveSide === "A" ? "A" : "B";
+  const d = side === "B" ? n.clone().negate() : n.clone();
+  if (params.wallFlip) d.negate();
+  d.normalize();
+  const c = Math.max(0, Math.min(1.5, params.clearance ?? 0.2));
+  const sil = plugSilhouette(plugMesh, info, d, c, { solid: plugSolid });
+  if (!sil) throw new Error("\u8FD9\u4E00\u7247\u63A5\u53E3\u4E0A\u53D6\u4E0D\u5230\u63D2\u4EF6\u7684\u8F6E\u5ED3\uFF0C\u6362\u4E2A\u4F4D\u7F6E\u518D\u8BD5\u3002");
+  const hb = hostMan.boundingBox();
+  let far = 0;
+  for (let i3 = 0; i3 < 8; i3++) {
+    const x3 = i3 & 1 ? hb.max[0] : hb.min[0];
+    const y = i3 & 2 ? hb.max[1] : hb.min[1];
+    const z = i3 & 4 ? hb.max[2] : hb.min[2];
+    far = Math.max(far, x3 * d.x + y * d.y + z * d.z);
+  }
+  const sC = info.center.dot(d);
+  const s0 = sC - 1.5;
+  const sAuto = far + 2;
+  const s1 = params.wallDepth > 0 ? Math.min(sAuto, sC + params.wallDepth) : sAuto;
+  if (s1 - s0 < 1) throw new Error("\u8BA9\u4F4D\u6DF1\u5EA6\u592A\u5C0F\uFF0C\u67F1\u4F53\u62C9\u4E0D\u51FA\u6765\uFF0C\u8C03\u5927\u4E00\u70B9\u518D\u8BD5\u3002");
+  const scope = new GeometryScope();
+  try {
+    const local = scope.own(wasm.Manifold.extrude(sil.contours, s1 - s0));
+    const base = info.center.clone().addScaledVector(d, s0 - sC);
+    const frame = new Matrix4().makeBasis(sil.u, sil.v, d).setPosition(base);
+    const tool = scope.own(local.transform(frame.elements));
+    const [removedMan, next] = hostMan.split(tool).map((m) => scope.own(m));
+    const removed = volumeOf(removedMan, "\u76F4\u58C1\u8BA9\u4F4D");
+    if (volumeOf(next, "\u76F4\u58C1\u8BA9\u4F4D") <= 1e-6) throw new Error("\u8FD9\u4E2A\u65B9\u5411\u4F1A\u524A\u5149\u6574\u4EF6\uFF0C\u8BF7\u7FFB\u8F6C\u63D2\u5165\u65B9\u5411");
+    return { man: scope.take(next), removedMan: scope.take(removedMan), removed, d, poly: sil.poly, s0, s1, rMax: sil.rMax };
+  } finally {
+    scope.close();
+  }
+}
+function carveByNeed(hostMan, plugMan, plugMesh, info, params = {}) {
+  const n = cutNormal(info, params);
+  const side = params.carveSide === "A" ? "A" : "B";
+  const d = side === "B" ? n.clone().negate() : n.clone();
+  if (params.wallFlip) d.negate();
+  d.normalize();
+  const c = Math.max(0, Math.min(1.5, params.clearance ?? 0.2));
+  const scope = new GeometryScope();
+  try {
+    const before = hostMan.volume();
+    const tool = scope.own(fitTool(plugMan, info, n, c, side));
+    const [first, fitted] = hostMan.split(tool).map((m) => scope.own(m));
+    volumeOf(first, "\u63A5\u53E3\u8BA9\u4F4D");
+    if (volumeOf(fitted, "\u63A5\u53E3\u8BA9\u4F4D") <= 1e-6) throw new Error("\u8BA9\u4F4D\u4F1A\u524A\u5149\u6574\u4EF6\uFF0C\u8BF7\u68C0\u67E5\u6240\u9009\u96F6\u4EF6");
+    const check = (solid) => {
+      const geo = scope.own(manifoldToGeometry(solid));
+      try {
+        return assemblyCheck({ geometry: geo }, plugMesh, d);
+      } finally {
+        scope.drop(geo);
+      }
+    };
+    let host = fitted;
+    let assemble = check(host);
+    let stage = assemble.status === "unknown" ? "unknown" : "shape";
+    let wall = { s0: 0, s1: 0, rMax: 0, poly: [] };
+    const pieces = [first];
+    if (assemble.status === "blocked") {
+      wall = carveStraightWall(fitted, plugMesh, info, params, plugMan);
+      host = scope.own(wall.man);
+      pieces.push(scope.own(wall.removedMan));
+      stage = "wall";
+      assemble = check(host);
+    }
+    const removed = Math.max(0, before - host.volume());
+    const removedPct = +(removed / before * 100).toFixed(1);
+    if (stage === "wall" && removedPct > 60)
+      throw new Error("\u6309\u8FD9\u4E2A\u63D2\u5165\u65B9\u5411\u8981\u524A\u6389 " + removedPct + "%\uFF0C\u8BF7\u68C0\u67E5\u8BA9\u4F4D\u65B9\u5411");
+    return {
+      man: scope.take(host),
+      pieces: pieces.map((m) => scope.take(m)),
+      d,
+      side,
+      before,
+      removed,
+      removedPct,
+      suspect: removedPct > 35,
+      skipped: stage === "shape",
+      stage,
+      assemble,
+      s0: wall.s0,
+      s1: wall.s1,
+      rMax: wall.rMax,
+      poly: wall.poly
+    };
+  } finally {
+    scope.close();
+  }
+}
+function fitTool(plug, info, n, clearance, side) {
+  let radius = 4;
+  for (const [x3, y] of info.hull || []) radius = Math.max(radius, Math.hypot(x3, y));
+  const offset = clearanceTool(plug, n, info.center, clearance, radius, side === "B" ? 1 : -1);
+  if (clearance === 0) return offset;
+  try {
+    return offset.add(plug);
+  } finally {
+    offset.delete();
+  }
+}
+function autoCutSize(info) {
+  let mx = 0, my = 0;
+  for (const [x3, y] of info && info.hull || []) {
+    mx = Math.max(mx, Math.abs(x3));
+    my = Math.max(my, Math.abs(y));
+  }
+  const size = Math.ceil(2 * Math.max(mx, my, 4) + 6);
+  return Math.max(6, Math.min(60, size));
+}
 function measureOverlap(meshA, meshB) {
   let A, B;
   try {
@@ -57566,306 +58669,6 @@ function measureOverlap(meshA, meshB) {
   A.delete();
   B.delete();
   return v;
-}
-function previewCarve(meshA, meshB, info, params) {
-  const n = cutNormal(info, params);
-  let A, B;
-  try {
-    A = geoToManifold(meshA.geometry);
-    B = geoToManifold(meshB.geometry);
-  } catch (e) {
-    return { items: [], error: e.message };
-  }
-  const items = [];
-  const push = (man, kind) => {
-    if (!man) return;
-    try {
-      if (String(man.status()) !== "NoError") return;
-      const v = man.volume();
-      if (v > 0.05) items.push({ geo: manifoldToGeometry(man), volume: v, kind });
-    } finally {
-      man.delete();
-    }
-  };
-  try {
-    if (params.cutMode === "plane") {
-      const size = Math.max(3, params.cutSize || 16);
-      const point = info.center.clone().addScaledVector(info.normal, params.cutOffset || 0);
-      const d = point.dot(n);
-      const c = Math.max(0, Math.min(1, params.clearance ?? 0.2));
-      const cA = planeCutter(point, info.u, info.v, n, d, size, true, size * 4);
-      push(A.intersect(cA), "A");
-      cA.delete();
-      const cB = planeCutter(point, info.u, info.v, n, d + c, size, false, size * 4);
-      push(B.intersect(cB), "B");
-      cB.delete();
-      const vol = items.reduce((s, it) => s + it.volume, 0);
-      return { items, mode: "plane", volume: vol };
-    }
-    if (params.clearInterference) {
-      const c = Math.max(0, Math.min(1, params.clearance ?? 0.2));
-      const side = params.carveSide === "A" ? "A" : "B";
-      let R = 4;
-      if (info.hull && info.hull.length) {
-        for (const [hx, hy] of info.hull) R = Math.max(R, Math.hypot(hx, hy));
-      }
-      const tool = clearanceTool(side === "B" ? A : B, n, info.center, c, R, side === "B" ? 1 : -1);
-      const removed = (side === "B" ? B : A).intersect(tool);
-      tool.delete();
-      push(removed, side);
-      const vol = items.reduce((s, it) => s + it.volume, 0);
-      return { items, mode: "carve", side, volume: vol };
-    }
-    return { items, mode: "none", volume: 0 };
-  } catch (e) {
-    items.forEach((it) => it.geo.dispose());
-    return { items: [], error: e.message };
-  } finally {
-    A.delete();
-    B.delete();
-  }
-}
-function generate(meshA, meshB, info, params) {
-  const { type, style, shape, depth, size, depthTol, sizeTol, count } = params;
-  const seg = segmentsFor(shape);
-  const n = cutNormal(info, params);
-  const picked = params.positions && params.positions.length ? params.positions.map((p) => ({ p: p.clone() })) : placePegs(meshA, meshB, info, size, depth, count, { sizeTol, depthTol });
-  let A = geoToManifold(meshA.geometry);
-  let B = geoToManifold(meshB.geometry);
-  const clearance0 = Math.max(0, Math.min(1, params.clearance ?? 0.2));
-  let cutApplied = false, cutArea = 0;
-  if (params.cutMode === "plane") {
-    const size2 = Math.max(3, params.cutSize || 16);
-    const point = info.center.clone().addScaledVector(info.normal, params.cutOffset || 0);
-    const d = point.dot(n);
-    const cA = planeCutter(point, info.u, info.v, n, d, size2, true, size2 * 4);
-    const nA = A.subtract(cA);
-    cA.delete();
-    if (String(nA.status()) !== "NoError") {
-      const st = nA.status();
-      nA.delete();
-      A.delete();
-      B.delete();
-      throw new Error("\u5E73\u9762\u5207\u5272\u5931\u8D25\uFF08" + st + "\uFF09\uFF0C\u628A\u5207\u9762\u8C03\u5C0F\u6216\u632A\u4E00\u4E0B\u4F4D\u7F6E\u518D\u8BD5\u3002");
-    }
-    const cB = planeCutter(point, info.u, info.v, n, d + clearance0, size2, false, size2 * 4);
-    const nB = B.subtract(cB);
-    cB.delete();
-    if (String(nB.status()) !== "NoError") {
-      const st = nB.status();
-      nB.delete();
-      nA.delete();
-      A.delete();
-      B.delete();
-      throw new Error("\u5E73\u9762\u5207\u5272\u5931\u8D25\uFF08" + st + "\uFF09\uFF0C\u628A\u5207\u9762\u8C03\u5C0F\u6216\u632A\u4E00\u4E0B\u4F4D\u7F6E\u518D\u8BD5\u3002");
-    }
-    A.delete();
-    B.delete();
-    A = nA;
-    B = nB;
-    cutApplied = true;
-    cutArea = size2 * size2;
-  }
-  let overlapBefore = 0, carved = 0, clearance = clearance0;
-  if (params.clearInterference && !cutApplied) {
-    const side = params.carveSide === "A" ? "A" : "B";
-    const inter = A.intersect(B);
-    overlapBefore = inter.volume();
-    inter.delete();
-    const vBefore = (side === "B" ? B : A).volume();
-    let R = 4;
-    if (info.hull && info.hull.length) {
-      for (const [hx, hy] of info.hull) R = Math.max(R, Math.hypot(hx, hy));
-    }
-    const tool = clearanceTool(side === "B" ? A : B, n, info.center, clearance, R, side === "B" ? 1 : -1);
-    const target = side === "B" ? B : A;
-    const next = target.subtract(tool);
-    tool.delete();
-    if (String(next.status()) !== "NoError") {
-      const st = next.status();
-      next.delete();
-      A.delete();
-      B.delete();
-      throw new Error("\u6D88\u9664\u4E92\u5D4C\u5931\u8D25\uFF08" + st + "\uFF09\uFF0C\u53EF\u4EE5\u628A\u95F4\u9699\u6539\u5C0F\u4E00\u70B9\u518D\u8BD5\u3002");
-    }
-    const vAfter = next.volume();
-    carved = Math.max(0, vBefore - vAfter);
-    target.delete();
-    if (side === "B") B = next;
-    else A = next;
-  }
-  const geoAtmp = manifoldToGeometry(A);
-  const geoBtmp = manifoldToGeometry(B);
-  const bvhA = bvhOf({ geometry: geoAtmp });
-  const bvhB = bvhOf({ geometry: geoBtmp });
-  const plans = [];
-  const rejected = [];
-  for (const { p } of picked) {
-    const plan = planPeg(bvhA, bvhB, p, n, params);
-    if (plan.ok) plans.push({ p, plan });
-    else rejected.push(plan.reason);
-  }
-  if (!plans.length) {
-    A.delete();
-    B.delete();
-    throw new Error("\u8FD9\u4E2A\u4F4D\u7F6E\u5207\u4E0D\u51FA\u9500\u9489\uFF1A" + (rejected[0] || "\u63A5\u89E6\u9762\u592A\u5C0F") + "\u3002\u8BD5\u8BD5\u6362\u4F4D\u7F6E\u3001\u51CF\u5C0F\u76F4\u5F84\u6216\u6DF1\u5EA6\u3002");
-  }
-  const kept = [];
-  let Ah = A, Bh = B;
-  const nseg = segmentsFor(shape);
-  const shift = Math.PI / Math.max(3, nseg);
-  for (const { p, plan } of plans) {
-    const aA = plan.probe.aA, aB = plan.probe.aB;
-    const mkA = (mode) => cylinder(
-      plan.hr,
-      plan.holeA + 0.6,
-      mode === 2 ? 32 : nseg,
-      p.clone().addScaledVector(n, aA + 0.6),
-      n.clone().negate(),
-      mode === 1 ? shift : 0
-    );
-    const mkB = (mode) => cylinder(
-      plan.hr,
-      plan.holeB + 0.6,
-      mode === 2 ? 32 : nseg,
-      p.clone().addScaledVector(n, aB - 0.6),
-      n.clone(),
-      mode === 1 ? shift : 0
-    );
-    const trySub = (acc, maker) => {
-      for (const mode of [0, 1, 2]) {
-        const tool = maker(mode);
-        if (String(tool.status()) !== "NoError") {
-          tool.delete();
-          continue;
-        }
-        const out = acc.subtract(tool);
-        tool.delete();
-        if (String(out.status()) === "NoError") return out;
-        out.delete();
-      }
-      return null;
-    };
-    const nextA = trySub(Ah, mkA);
-    if (!nextA) {
-      rejected.push("A \u4EF6\u5E03\u5C14\u5931\u8D25\uFF08\u5DF2\u8DF3\u8FC7\u8BE5\u4F4D\u7F6E\uFF09");
-      continue;
-    }
-    const nextB = type === "plug" ? Bh : trySub(Bh, mkB);
-    if (!nextB) {
-      nextA.delete();
-      rejected.push("B \u4EF6\u5E03\u5C14\u5931\u8D25\uFF08\u5DF2\u8DF3\u8FC7\u8BE5\u4F4D\u7F6E\uFF09");
-      continue;
-    }
-    if (Ah !== A) Ah.delete();
-    if (nextB !== Bh) {
-      if (Bh !== B) Bh.delete();
-    }
-    Ah = nextA;
-    Bh = nextB;
-    const pegLen = type === "plug" ? plan.probe.aB + 0.7 - plan.aEnd : plan.len;
-    kept.push({ p, plan, pegLen });
-  }
-  if (!kept.length) {
-    if (Ah !== A) Ah.delete();
-    if (Bh !== B) Bh.delete();
-    A.delete();
-    B.delete();
-    throw new Error("\u8FD9\u4E2A\u4F4D\u7F6E\u5207\u4E0D\u51FA\u9500\u9489\uFF1A" + (rejected[0] || "\u5E03\u5C14\u5931\u8D25") + "\u3002\u8BD5\u8BD5\u6362\u4E2A\u4F4D\u7F6E\uFF0C\u6216\u628A\u76F4\u5F84/\u6DF1\u5EA6\u6539\u5C0F\u3002");
-  }
-  const dowels = [], pegs = [];
-  for (const { p, plan, pegLen } of kept) {
-    const aB = plan.probe.aB;
-    if (type === "dowel") {
-      const base = p.clone().addScaledVector(n, plan.aEnd);
-      dowels.push(dowelSolid(plan.r, plan.len, seg, base, n, style));
-    } else {
-      const len = Math.max(0.8, pegLen);
-      const base = p.clone().addScaledVector(n, plan.aEnd);
-      const peg = style === "frustum" ? frustum(plan.r * 0.72, plan.r, len, seg, base, n) : cylinder(plan.r, len, seg, base, n);
-      pegs.push(peg);
-    }
-  }
-  for (const peg of pegs) {
-    const next = Bh.add(peg);
-    if (Bh !== B) Bh.delete();
-    Bh = next;
-  }
-  for (const solid of [Ah, Bh]) {
-    if (String(solid.status()) !== "NoError") {
-      const st = solid.status();
-      del(Ah);
-      del(Bh);
-      del(A);
-      del(B);
-      dowels.forEach((d) => d.delete());
-      pegs.forEach((x3) => x3.delete());
-      throw new Error("\u5E03\u5C14\u8FD0\u7B97\u5931\u8D25\uFF08" + st + "\uFF09\uFF1A\u8FD9\u4E2A\u4F4D\u7F6E\u8868\u9762\u5171\u9762\u6216\u592A\u8584\uFF0C\u6362\u4F4D\u7F6E\u6216\u628A\u76F4\u5F84\u6539\u5C0F\u4E00\u70B9\u3002");
-    }
-  }
-  const colored = !!(meshA.geometry.attributes.color || meshB.geometry.attributes.color || meshA.geometry.userData && meshA.geometry.userData.faceMaskId || meshB.geometry.userData && meshB.geometry.userData.faceMaskId);
-  const geoA = colored ? transferColors(manifoldToGeometry(Ah), meshA) : manifoldToGeometry(Ah);
-  const geoB = colored ? transferColors(manifoldToGeometry(Bh), meshB) : manifoldToGeometry(Bh);
-  const dowelGeos = dowels.map(manifoldToGeometry);
-  del(A);
-  del(B);
-  del(Ah);
-  del(Bh);
-  dowels.forEach((d) => d.delete());
-  pegs.forEach((x3) => x3.delete());
-  const stats = kept.map(({ p, plan, pegLen }) => ({
-    pos: p.toArray(),
-    aA: +plan.probe.aA.toFixed(3),
-    aB: +plan.probe.aB.toFixed(3),
-    hr: +plan.hr.toFixed(3),
-    holeA: +plan.holeA.toFixed(2),
-    holeB: type === "plug" ? 0 : +plan.holeB.toFixed(2),
-    pegLen: +pegLen.toFixed(2),
-    gap: +plan.probe.gap.toFixed(2),
-    limited: plan.limited
-  }));
-  return {
-    geoA,
-    geoB,
-    dowelGeos,
-    positions: kept.map((x3) => x3.p),
-    count: kept.length,
-    stats,
-    rejected,
-    cutApplied,
-    cutArea: +cutArea.toFixed(1),
-    overlapBefore: +overlapBefore.toFixed(2),
-    carved: +carved.toFixed(2),
-    clearance
-  };
-}
-function dowelSolid(r, len, seg, base, n, style) {
-  const ch = Math.min(0.45, len * 0.12, r * 0.35);
-  if (style === "frustum") {
-    const mid = len / 2;
-    const low = frustum(r * 0.78, r, mid, seg, base, n);
-    const high = frustum(r, r * 0.78, mid, seg, base.clone().addScaledVector(n, mid), n);
-    const out2 = low.add(high);
-    low.delete();
-    high.delete();
-    return out2;
-  }
-  const body = cylinder(
-    r,
-    Math.max(0.2, len - 2 * ch),
-    seg,
-    base.clone().addScaledVector(n, ch),
-    n
-  );
-  const lead = frustum(r * 0.72, r, ch, seg, base, n);
-  const tail = frustum(r, r * 0.72, ch, seg, base.clone().addScaledVector(n, len - ch), n);
-  const bl = body.add(lead);
-  const out = bl.add(tail);
-  bl.delete();
-  body.delete();
-  lead.delete();
-  tail.delete();
-  return out;
 }
 var KERF_MIN = 0.05;
 function del(m) {
@@ -58413,8 +59216,8 @@ function sectionContours(segs, tol) {
     const o = i3 * 6;
     for (let k = 0; k < 2; k++) {
       const kk = keyOf(segs[o + k * 3], segs[o + k * 3 + 1], segs[o + k * 3 + 2]);
-      const prev2 = grid2.get(kk);
-      if (prev2 !== void 0) union(i3, prev2);
+      const prev = grid2.get(kk);
+      if (prev !== void 0) union(i3, prev);
       else grid2.set(kk, i3);
       cellCount.set(kk, (cellCount.get(kk) || 0) + 1);
     }
@@ -58953,8 +59756,8 @@ function sectionContourCount(segs, opts = {}) {
     for (let k = 0; k < 2; k++) {
       const idx = i3 * 2 + k;
       const key2 = keyOf(segs[o + k * 3], segs[o + k * 3 + 1], segs[o + k * 3 + 2]);
-      const prev2 = grid2.get(key2);
-      if (prev2 !== void 0) union(prev2, idx);
+      const prev = grid2.get(key2);
+      if (prev !== void 0) union(prev, idx);
       else grid2.set(key2, idx);
     }
   }
@@ -58968,86 +59771,746 @@ function sectionContourCount(segs, opts = {}) {
   return count;
 }
 
+// src/pins/propose.js
+function previewPlanOf(dec, params) {
+  if (!dec || !dec.plan || !dec.plan.ok || !dec.point) return null;
+  const ax = dec.plan.axis || dec.n;
+  return {
+    p: dec.point.clone(),
+    n: ax.clone(),
+    size: params.size,
+    depth: params.depth,
+    offSurface: dec.off
+  };
+}
+
+// src/pins/notes.js
+var esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+var mm = (v) => Number.isFinite(v) ? v.toFixed(1) : "\u2014";
+function previewNote(dec, ctx = {}) {
+  const params = ctx.params || {};
+  const plan = dec && dec.plan || { ok: false, reason: "\u63A5\u89E6\u9762\u592A\u5C0F" };
+  const moved = dec && dec.moved || 0;
+  const off = !!(dec && dec.off);
+  const edge = dec && dec.edge || "center";
+  const planeMode = !!(dec && dec.planeMode);
+  if (!plan.ok) {
+    if (planeMode) {
+      return {
+        cls: "fit-note warn",
+        html: `<span class="warn">\u8FD9\u4E2A\u5207\u9762\u4E0A\u6253\u4E0D\u8FDB\u53BB\uFF1A${esc(plan.reason || "\u4E24\u4EF6\u90FD\u54AC\u4E0D\u4F4F")}</span><br>` + (plan.needSize ? `\u4E2D\u5FC3\u8FD9\u4E00\u5757\u662F\u7A7A\u8154\uFF0C\u80FD\u6253\u7684\u4F4D\u7F6E\u5728\u5207\u9762\u8FB9\u4E0A \u2014\u2014 \u628A\u300C\u5207\u9762\u5927\u5C0F\u300D\u8C03\u5230 <b>${plan.needSize} mm</b> \u4EE5\u4E0A\u5C31\u591F\u5F97\u7740\u4E86\u3002` : `\u5207\u9762\u4E2D\u5FC3\u5F88\u53EF\u80FD\u843D\u5728\u7A7A\u8154\u91CC\uFF08\u4E24\u4EF6\u672C\u6765\u5C31\u662F\u7403\u7A9D/\u5957\u7B52\u7ED3\u6784\uFF0C\u5207\u4E00\u5200\u4E5F\u8865\u4E0D\u51FA\u6750\u6599\uFF09\u3002\u8BD5\u7740\u8C03\u4E00\u4E0B\u5207\u9762\u7684\u5927\u5C0F / \u504F\u79FB / \u503E\u89D2\uFF0C\u8BA9\u5207\u9762\u6B63\u597D\u5207\u8FDB\u4E24\u4EF6\u7684\u8089\u91CC\uFF1B\u6216\u8005\u5148\u5728\u5EFA\u6A21\u8F6F\u4EF6\u91CC\u628A\u63A5\u53E3\u5C01\u5E73 / \u5207\u5F00\uFF0C\u518D\u8FC7\u6765\u52A0\u9500\u9489\u3002`)
+      };
+    }
+    return {
+      cls: "fit-note warn",
+      html: `<span class="warn">\u81EA\u52A8\u4F4D\u7F6E\u4E0D\u53EF\u7528\uFF1A${esc(plan.reason || "\u63A5\u89E6\u9762\u592A\u5C0F")}</span><br>\u628A\u76F4\u5F84 / \u6DF1\u5EA6\u6539\u5C0F\uFF0C\u6216\u5207\u5230\u300C\u624B\u52A8\u653E\u7F6E\u300D\u81EA\u5DF1\u70B9\u4E00\u4E2A\u4F4D\u7F6E\uFF1B\u4E5F\u53EF\u4EE5\u632A\u4E00\u4E0B\u6A21\u578B\u6216\u6362\u4E00\u5BF9\u96F6\u4EF6\u518D\u8BD5\u3002`
+    };
+  }
+  const hole = ` \xB7 \u5B54 \xD8${(params.size + params.sizeTol).toFixed(2)}`;
+  const depth = params.type === "plug" ? ` \xB7 \u5B54\u6DF1 A ${mm(plan.holeA)} mm` : ` \xB7 \u5B54\u6DF1 A ${mm(plan.holeA)} / B ${mm(plan.holeB)}`;
+  const len = ` \xB7 \u9500\u957F ${mm(plan.pegLen ?? plan.len)} mm`;
+  if (planeMode) {
+    return {
+      cls: "fit-note good",
+      html: `\u5E73\u9762\u5207\u5272\uFF1A<b>\u9500\u9489\u5782\u76F4\u4E8E\u5207\u9762</b>` + hole + depth + len + (moved > 0.6 ? `<br><span class="muted">\u951A\u70B9\u5728\u5207\u9762\u4E0A\u79BB\u63A5\u89E6\u4E2D\u5FC3 ${mm(moved)} mm \u2014\u2014 \u4E2D\u5FC3\u90A3\u4E00\u5757\u662F\u7A7A\u8154\uFF0C\u5207\u9762\u4E0A\u6253\u4E0D\u5230\u4E24\u4EF6</span>` : "") + (plan.thinWall ? '<br><span class="warn">\u58C1\u6BD4\u8F83\u8584\uFF0C\u58C1\u539A\u4F59\u91CF\u5DF2\u7ECF\u6536\u5230 0.5 mm\uFF0C\u88C5\u5378\u8981\u8F7B</span>' : "") + (plan.limited ? `<br><span class="warn">\u5B54\u6DF1\u88AB\u6750\u6599\u9650\u5236\uFF0C\u5DF2\u81EA\u52A8\u6536\u77ED\uFF08A ${mm(plan.holeA)} / B ${mm(plan.holeB)} mm\uFF09</span>` : "")
+    };
+  }
+  const where = off ? "\u515C\u5E95\u65B9\u6848" : edge === "center" ? "\u63A5\u89E6\u9762\u4E2D\u5FC3" : edge === "contact" ? `\u5DF2\u632A\u5230\u6700\u8FD1\u7684\u914D\u5408\u70B9\uFF08\u79BB\u4E2D\u5FC3 ${mm(moved)} mm\uFF09` : `\u5DF2\u5916\u79FB ${mm(moved)} mm`;
+  return {
+    cls: off ? "fit-note warn" : "fit-note good",
+    html: `\u81EA\u52A8\u4F4D\u7F6E\uFF1A<b>${where}</b>` + hole + depth + len + (off ? `<br><span class="warn">\u8FD9\u6839\u9500\u9489\u6CA1\u6709\u7A7F\u8FC7\u914D\u5408\u9762\uFF0C\u88C5\u4E0A\u4E5F\u4E0D\u7262 \u2014\u2014 \u8FD9\u4E2A\u63A5\u53E3\u662F\u5F2F\u7684\uFF0C\u81EA\u52A8\u627E\u4E0D\u5230\u80FD\u7A7F\u8FC7\u53BB\u7684\u4F4D\u7F6E\u3002\u5EFA\u8BAE\u5207\u5230\u300C\u624B\u52A8\u653E\u7F6E\u300D\uFF0C\u5728\u4E24\u4EF6\u8D34\u5728\u4E00\u8D77\u7684\u8FB9\u4E0A\u70B9\u4E00\u4E0B\uFF1B\u6216\u6362\u4E00\u5BF9\u96F6\u4EF6\u3001\u51CF\u5C0F\u76F4\u5F84\u518D\u8BD5\u3002</span>` : plan.limited ? `<br><span class="warn">${Math.min(plan.holeA, plan.holeB) < params.size * 0.7 ? `\u8FD9\u91CC\u7684\u58C1\u8584\uFF0C\u9500\u9489\u5728\u4E24\u8FB9\u54AC\u5F97\u6D45\uFF08${plan.holeA < plan.holeB ? "A" : "B"} \u53EA\u6709 ${Math.min(plan.holeA, plan.holeB).toFixed(1)} mm\uFF09\uFF0C\u88C5\u5378\u8981\u8F7B` : "\u90E8\u5206\u5B54\u6DF1\u53D7\u6750\u6599\u58C1\u539A\u9650\u5236\uFF0C\u5DF2\u81EA\u52A8\u6536\u77ED"}</span>` : "") + (ctx.clearFit && ctx.cutMode !== "plane" ? '<br><span class="muted">\u5DF2\u6309\u6D88\u9664\u4E92\u5D4C\u540E\u7684\u914D\u5408\u9762\u8BD5\u653E</span>' : "")
+  };
+}
+
+// src/cutting/gesture.js
+function minEnclosingCircle(pts) {
+  let cx = 0, cy = 0;
+  for (const p of pts) {
+    cx += p.x;
+    cy += p.y;
+  }
+  cx /= pts.length;
+  cy /= pts.length;
+  let r = 0;
+  for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
+  for (let it = 0; it < 24; it++) {
+    let far = null, fd3 = -1;
+    for (const p of pts) {
+      const d = Math.hypot(p.x - cx, p.y - cy);
+      if (d > fd3) {
+        fd3 = d;
+        far = p;
+      }
+    }
+    if (fd3 <= r + 1e-6) break;
+    const t = (fd3 - r) / (2 * fd3);
+    cx += (far.x - cx) * t;
+    cy += (far.y - cy) * t;
+    r = 0;
+    for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
+  }
+  return { x: cx, y: cy, r };
+}
+function thinStrokes(strokes, maxPoints) {
+  const cap = Math.max(2, maxPoints | 0);
+  const total = strokes.reduce((n, s) => n + s.pts.length, 0);
+  if (total <= cap) return strokes.map((s) => ({ ...s, pts: s.pts.slice() }));
+  const step = (total - 1) / (cap - 1);
+  const keep = /* @__PURE__ */ new Set([0, total - 1]);
+  for (let i3 = 1; i3 < cap - 1; i3++) keep.add(Math.round(i3 * step));
+  let gi = 0;
+  return strokes.map((s) => ({ ...s, pts: s.pts.filter(() => keep.has(gi++)) }));
+}
+function verticalNormal(camDir) {
+  const n = new Vector3().crossVectors(camDir, new Vector3(0, 0, 1));
+  if (n.lengthSq() < 1e-8) return new Vector3(1, 0, 0);
+  return n.normalize();
+}
+function pickSign(v, camDir) {
+  const u = v.clone().normalize();
+  return u.dot(camDir) > 0 ? u.negate() : u;
+}
+
+// src/cutting/decide.js
+function acceptSectionRadius(secRadius, baseRadius) {
+  if (!(secRadius > 0) || !(baseRadius > 0)) return false;
+  return secRadius >= 1 && secRadius <= Math.max(baseRadius * 8, 14);
+}
+function acceptRefinedRadius(refRadius, baseRadius, ringRadius) {
+  if (!(refRadius > 0) || !(baseRadius > 0) || !(ringRadius > 0)) return false;
+  return refRadius <= baseRadius * 1.35 && refRadius >= ringRadius * 0.8;
+}
+function adoptSectionNormal(secNormal, normal) {
+  return !!(secNormal && normal && secNormal.dot(normal) > 0);
+}
+function suggestGrowRadius({ preview, check, ringRadius, currentRadius } = {}) {
+  if (!preview || !preview.ok || preview.separated) return null;
+  if (!check || !check.sectionBigger) return null;
+  if (!(ringRadius > 0) || !(currentRadius > 0)) return null;
+  const nr = Math.min((check.maxR2 || 0) * 1.15, ringRadius * 2.2);
+  if (!(nr > currentRadius * 1.05)) return null;
+  return nr;
+}
+
+// src/ui/focus.js
+var FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])'
+].join(",");
+function isVisible(el) {
+  if (!el || el.hidden === true) return false;
+  if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) return false;
+  if (typeof el.getClientRects !== "function") return true;
+  const d = el.ownerDocument;
+  const w = d && d.defaultView;
+  if (w && typeof w.getComputedStyle === "function") {
+    const s = w.getComputedStyle(el);
+    if (s && (s.visibility === "hidden" || s.display === "none")) return false;
+  }
+  return true;
+}
+function focusables(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return [];
+  return Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isVisible);
+}
+function trapFocus(root, opts = {}) {
+  const doc = opts.doc || (typeof document !== "undefined" ? document : null);
+  const noop = () => {
+  };
+  if (!root || !doc || typeof doc.addEventListener !== "function") return noop;
+  const prev = doc.activeElement || null;
+  let released = false;
+  const onKey = (e) => {
+    if (!e || e.key !== "Tab") return;
+    const list = focusables(root);
+    if (!list.length) return;
+    const first = list[0];
+    const last = list[list.length - 1];
+    const active = doc.activeElement;
+    const inside = !!(active && typeof root.contains === "function" && root.contains(active));
+    if (e.shiftKey) {
+      if (!inside || active === first) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (!inside || active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+  doc.addEventListener("keydown", onKey, true);
+  if (opts.moveFocus !== false) {
+    const list = focusables(root);
+    if (list.length) {
+      try {
+        list[0].focus({ preventScroll: true });
+      } catch (e) {
+        try {
+          list[0].focus();
+        } catch (e2) {
+        }
+      }
+    }
+  }
+  return function release(restore = true) {
+    if (released) return;
+    released = true;
+    if (typeof doc.removeEventListener === "function") doc.removeEventListener("keydown", onKey, true);
+    if (restore && prev && typeof prev.focus === "function") {
+      try {
+        prev.focus({ preventScroll: true });
+      } catch (e) {
+        try {
+          prev.focus();
+        } catch (e2) {
+        }
+      }
+    }
+  };
+}
+
+// src/ui/live.js
+var LIVE_IDS = Object.freeze({ polite: "livePolite", urgent: "liveAssertive" });
+function announce(text, opts = {}) {
+  const msg = (text == null ? "" : String(text)).trim();
+  if (!msg) return false;
+  const doc = opts.doc || (typeof document !== "undefined" ? document : null);
+  if (!doc || typeof doc.getElementById !== "function") return false;
+  const el = doc.getElementById(opts.urgent ? LIVE_IDS.urgent : LIVE_IDS.polite);
+  if (!el) return false;
+  el.textContent = "";
+  el.textContent = msg;
+  return true;
+}
+
+// src/workflow/joints.js
+function makeJoint({
+  a,
+  b,
+  oldA,
+  oldB,
+  dowels = [],
+  extras = [],
+  params = null,
+  positions = [],
+  placeMode = "auto",
+  id = "",
+  status = "warn",
+  issues = [],
+  createdAt = 0,
+  disabled = false
+}) {
+  return {
+    a,
+    b,
+    oldA,
+    oldB,
+    dowels,
+    extras,
+    params,
+    positions,
+    placeMode,
+    id,
+    status,
+    issues: issues.slice(),
+    createdAt,
+    disabled
+  };
+}
+function totalPegs(history) {
+  let n = 0;
+  for (const h of history || []) n += h.positions ? h.positions.length : 0;
+  return n;
+}
+function lastPositions(history) {
+  if (!history || !history.length) return [];
+  const h = history[history.length - 1];
+  return h && h.positions || [];
+}
+function extraCount(h) {
+  return h && h.extras ? h.extras.length : 0;
+}
+function findPairIndex(history, a, b) {
+  if (!history) return -1;
+  for (let i3 = history.length - 1; i3 >= 0; i3--) {
+    if (history[i3].a === a && history[i3].b === b) return i3;
+  }
+  return -1;
+}
+function rollbackTo(history, idx) {
+  if (!history || !Number.isInteger(idx) || idx < 0) return { removed: [], extra: 0, ok: false };
+  const extra = Math.max(0, history.length - 1 - idx);
+  const removed = [];
+  while (history.length > idx) removed.push(history.pop());
+  return { removed, extra, ok: true };
+}
+function rollbackPair(history, a, b) {
+  const idx = findPairIndex(history, a, b);
+  if (idx < 0) return { found: false, idx: -1, removed: [], extra: 0 };
+  const r = rollbackTo(history, idx);
+  return { found: true, idx, removed: r.removed, extra: r.extra };
+}
+function recordsTouching(history, mesh) {
+  const out = [];
+  if (!history || !mesh) return out;
+  for (let i3 = history.length - 1; i3 >= 0; i3--) {
+    const h = history[i3];
+    if (h.a === mesh || h.b === mesh) {
+      out.push(i3);
+      continue;
+    }
+    if ((h.extras || []).some((e) => e && e.part === mesh)) out.push(i3);
+  }
+  return out;
+}
+function planRestore(h) {
+  const dispose = [];
+  const assign = [];
+  if (!h) return { dispose, assign, dowels: [] };
+  const curA = h.a ? h.a.geometry : null;
+  const curB = h.b ? h.b.geometry : null;
+  if (curA && curA !== h.oldA && curA !== curB) {
+    dispose.push({ geo: curA, why: "A \u7684\u5F53\u524D\u51E0\u4F55\u5DF2\u7ECF\u4E0D\u662F\u64A4\u9500\u524D\u7684\u539F\u59CB\u51E0\u4F55" });
+  }
+  if (curB && curB !== h.oldB && curB !== curA) {
+    dispose.push({ geo: curB, why: "B \u7684\u5F53\u524D\u51E0\u4F55\u5DF2\u7ECF\u4E0D\u662F\u64A4\u9500\u524D\u7684\u539F\u59CB\u51E0\u4F55" });
+  }
+  if (h.a) assign.push([h.a, h.oldA]);
+  if (h.b) assign.push([h.b, h.oldB]);
+  for (const e of h.extras || []) {
+    if (!e || !e.part) continue;
+    const cur = e.part.geometry;
+    if (cur && cur !== e.oldGeo && cur !== h.oldA && cur !== h.oldB) {
+      dispose.push({ geo: cur, why: `${e.part.name || "\u8BA9\u4F4D\u4EF6"} \u7684\u5F53\u524D\u51E0\u4F55\u5DF2\u7ECF\u4E0D\u662F\u64A4\u9500\u524D\u7684\u539F\u59CB\u51E0\u4F55` });
+    }
+    assign.push([e.part, e.oldGeo]);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const unique = [];
+  for (const s of dispose) {
+    if (seen.has(s.geo)) continue;
+    seen.add(s.geo);
+    unique.push(s);
+  }
+  return { dispose: unique, assign, dowels: (h.dowels || []).slice() };
+}
+function snapshotGeometries(history) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  const add = (g) => {
+    if (g && !seen.has(g)) {
+      seen.add(g);
+      out.push(g);
+    }
+  };
+  for (const h of history || []) {
+    if (!h) continue;
+    add(h.oldA);
+    add(h.oldB);
+    for (const e of h.extras || []) if (e) add(e.oldGeo);
+  }
+  return out;
+}
+function changedParts(history) {
+  const set = /* @__PURE__ */ new Set();
+  for (const h of history || []) {
+    if (h.a) set.add(h.a);
+    if (h.b) set.add(h.b);
+    for (const e of h.extras || []) if (e && e.part) set.add(e.part);
+  }
+  return [...set];
+}
+function dowelsFor(dowels, exportParts, allParts) {
+  const list = dowels || [];
+  if (!exportParts || exportParts === allParts) return list.slice();
+  const set = new Set(exportParts);
+  return list.filter((d) => {
+    const pair = d && d.userData && d.userData.pair;
+    return !!(pair && pair.length && pair.every((p) => set.has(p)));
+  });
+}
+function historyRowsHTML(history, esc3) {
+  const e = esc3 || ((s) => String(s == null ? "" : s));
+  return (history || []).map((h, i3) => {
+    const an = h.a && h.a.name, bn = h.b && h.b.name;
+    const n = h.positions ? h.positions.length : 0;
+    const ex = extraCount(h);
+    return `<div class="history-row"><span>${i3 + 1}. ${e(an)} \u2194 ${e(bn)}${ex ? `<em class="h-sub">\uFF0B${ex} \u4EF6\u8BA9\u4F4D</em>` : ""}</span><b>${n} \u6839</b></div>`;
+  }).join("");
+}
+
+// src/workflow/joint_list.js
+var JOINT_STATUS_TEXT = {
+  ok: "\u5C31\u7EEA",
+  warn: "\u5F85\u6821\u9A8C",
+  blocked: "\u88C5\u4E0D\u8FDB",
+  stale: "\u5F85\u91CD\u7B97"
+};
+var OVERLAP_TOL = 0.5;
+function nextJointId(history) {
+  let max2 = 0;
+  for (const h of history || []) {
+    const m = /^J(\d+)$/.exec(h && h.id ? h.id : "");
+    if (m) max2 = Math.max(max2, parseInt(m[1], 10));
+  }
+  return "J" + (max2 + 1);
+}
+function statusFromResult(res) {
+  const issues = [];
+  if (!res) return { status: "warn", issues: ["\u6CA1\u6709\u751F\u6210\u7ED3\u679C"] };
+  const v = res.verify || {};
+  const asm = res.assemble || {};
+  const asmStatus = v.assemble || asm.status || null;
+  const ov = typeof v.overlapAfter === "number" ? v.overlapAfter : null;
+  if (asmStatus === "blocked") {
+    issues.push(asm.reason || "\u76F4\u7EBF\u88C5\u914D\u68C0\u67E5\u6CA1\u901A\u8FC7\uFF08\u91CC\u9762\u5927\u3001\u53E3\u5B50\u5C0F\uFF09");
+    if (ov != null && ov > OVERLAP_TOL) issues.push(`\u524A\u5B8C\u8FD8\u4E92\u63D2 ${ov.toFixed(1)} mm\xB3`);
+    return { status: "blocked", issues };
+  }
+  if (ov != null && ov > OVERLAP_TOL) {
+    issues.push(`\u524A\u5B8C\u8FD8\u4E92\u63D2 ${ov.toFixed(1)} mm\xB3\uFF0C\u53EF\u80FD\u88C5\u4E0D\u5230\u5E95`);
+    return { status: "warn", issues };
+  }
+  if (ov == null) issues.push("\u6210\u54C1\u4E92\u5D4C\u5C1A\u672A\u6838\u5B9E");
+  if (res.rejected?.length) issues.push(`\u8DF3\u8FC7 ${res.rejected.length} \u4E2A\u9500\u4F4D`);
+  for (const extra of res.extraResults || []) if (extra.error) issues.push(extra.error);
+  if (asmStatus === "pass") return { status: issues.length ? "warn" : "ok", issues };
+  issues.unshift(asmStatus === "unknown" ? "\u88C5\u914D\u68C0\u67E5\u6CA1\u7B97\u6210\uFF1A" + (asm.reason || "\u539F\u56E0\u4E0D\u660E") : "\u53EA\u6D88\u9664\u4E86\u4E92\u5D4C\uFF0C\u6CA1\u505A\u76F4\u7EBF\u88C5\u914D\u68C0\u67E5");
+  return { status: "warn", issues };
+}
+function stampJoint(h, { id, status, issues, createdAt, disabled } = {}) {
+  if (!h) return h;
+  if (!h.id) h.id = id || "J?";
+  if (!h.status) h.status = status || "warn";
+  if (!Array.isArray(h.issues)) h.issues = issues ? issues.slice() : [];
+  if (!h.createdAt) h.createdAt = createdAt || 0;
+  if (typeof h.disabled !== "boolean") h.disabled = !!disabled;
+  return h;
+}
+function jointRow(h, idx) {
+  const pegs = h && h.positions ? h.positions.length : h && h.pegs || 0;
+  const status = h && h.status || "warn";
+  const aName = h && h.a && h.a.name || h && h.aName || "?";
+  const bName = h && h.b && h.b.name || h && h.bName || "?";
+  return {
+    idx,
+    id: h && h.id || "J" + (idx + 1),
+    aName,
+    bName,
+    pegs,
+    extras: h && h.extras ? h.extras.length : 0,
+    status: JOINT_STATUS_TEXT[status] ? status : "warn",
+    statusText: JOINT_STATUS_TEXT[status] || "\u5F85\u6821\u9A8C",
+    issues: h && Array.isArray(h.issues) ? h.issues.slice() : [],
+    disabled: !!(h && h.disabled),
+    createdAt: h && h.createdAt || 0,
+    /* 会话恢复出来的条目没有几何对象（a 是网格），据此区分「还没算」和「算过」 */
+    stale: status === "stale" && !(h && h.a)
+  };
+}
+function jointRows(history) {
+  return (history || []).map((h, i3) => jointRow(h, i3));
+}
+function sortRows(rows, mode = "id") {
+  const out = rows.slice();
+  if (mode === "name") {
+    out.sort((x3, y) => (x3.aName + x3.bName).localeCompare(y.aName + y.bName) || x3.idx - y.idx);
+  } else if (mode === "pegs") {
+    out.sort((x3, y) => y.pegs - x3.pegs || x3.idx - y.idx);
+  } else {
+    out.sort((x3, y) => x3.idx - y.idx);
+  }
+  return out;
+}
+function jointSummary(history) {
+  const s = { total: 0, active: 0, disabled: 0, pegs: 0, ok: 0, warn: 0, blocked: 0, stale: 0, issues: [] };
+  for (const h of history || []) {
+    s.total++;
+    if (h && h.disabled) {
+      s.disabled++;
+      continue;
+    }
+    s.active++;
+    const row = jointRow(h, s.total - 1);
+    s.pegs += row.pegs;
+    s[row.status] = (s[row.status] || 0) + 1;
+    for (const t of row.issues) s.issues.push({ id: row.id, status: row.status, text: t });
+    if (!row.issues.length && row.status !== "ok") {
+      s.issues.push({ id: row.id, status: row.status, text: "\u6CA1\u6709\u88C5\u914D\u7ED3\u8BBA\uFF0C\u5BFC\u51FA\u540E\u8BF7\u5148\u8BD5\u88C5\u4E00\u5BF9" });
+    }
+  }
+  return s;
+}
+function summaryLine(s) {
+  if (!s || !s.total) return "\u8FD8\u6CA1\u6709\u5173\u8282";
+  const bits2 = [];
+  if (s.ok) bits2.push(`${s.ok} \u5C31\u7EEA`);
+  if (s.warn) bits2.push(`${s.warn} \u5F85\u6821\u9A8C`);
+  if (s.blocked) bits2.push(`${s.blocked} \u88C5\u4E0D\u8FDB`);
+  if (s.stale) bits2.push(`${s.stale} \u5F85\u91CD\u7B97`);
+  const dis = s.disabled ? ` \xB7 \u5DF2\u7981\u7528 ${s.disabled} \u4E2A` : "";
+  return `${s.active} \u4E2A\u5173\u8282\uFF08${bits2.join(" / ") || "\u65E0\u72B6\u6001"}\uFF09\xB7 ${s.pegs} \u6839\u9500\u9489${dis}`;
+}
+function toggleDisabled(h) {
+  if (!h) return false;
+  h.disabled = !h.disabled;
+  return h.disabled;
+}
+
+// src/workflow/session.js
+var SESSION_VERSION = 1;
+var SESSION_KEY = "dowel.session.v1";
+var MAX_JOINTS = 40;
+var MAX_CHARS = 512 * 1024;
+var isVec = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n));
+function jointEntryOf(h, id) {
+  const params = h && h.params ? h.params : null;
+  let plain = null;
+  if (params) {
+    plain = {};
+    for (const k of Object.keys(params)) {
+      const v = params[k];
+      if (v && typeof v === "object" && typeof v.x === "number") plain[k] = [v.x, v.y, v.z];
+      else if (Array.isArray(v)) {
+        if (v.every((q) => q && typeof q === "object" && typeof q.x === "number")) plain[k] = v.map((q) => [q.x, q.y, q.z]);
+        else if (v.every((q) => typeof q === "number" || typeof q === "string" || typeof q === "boolean")) plain[k] = v.slice();
+      } else if (typeof v === "number" || typeof v === "string" || typeof v === "boolean" || v == null) plain[k] = v;
+    }
+  }
+  return {
+    id: h && h.id || id || "J?",
+    aName: h && h.a && h.a.name || h && h.aName || "?",
+    bName: h && h.b && h.b.name || h && h.bName || "?",
+    pegs: h && h.positions ? h.positions.length : h && h.pegs || 0,
+    status: h && h.status || "warn",
+    issues: h && Array.isArray(h.issues) ? h.issues.slice(0, 4) : [],
+    params: plain,
+    positions: (h && h.positions || []).map((p) => p && typeof p.x === "number" ? [p.x, p.y, p.z] : p).filter(isVec),
+    placeMode: h && h.placeMode || "auto",
+    createdAt: h && h.createdAt || 0,
+    disabled: !!(h && h.disabled)
+  };
+}
+function snapshotSession({ srcName, joints, savedAt = 0 } = {}) {
+  return {
+    version: SESSION_VERSION,
+    savedAt,
+    srcName: srcName || "",
+    joints: (joints || []).slice(0, MAX_JOINTS).map((h, i3) => jointEntryOf(h, "J" + (i3 + 1)))
+  };
+}
+function validateSession(obj) {
+  if (!obj || typeof obj !== "object") throw new Error("\u4F1A\u8BDD\u5185\u5BB9\u4E0D\u662F\u5BF9\u8C61");
+  if (obj.version !== SESSION_VERSION) {
+    throw new Error(`\u4F1A\u8BDD\u7248\u672C\u662F ${obj.version}\uFF0C\u8FD9\u4E2A\u7248\u672C\u53EA\u8BA4 ${SESSION_VERSION}\uFF08\u53EF\u80FD\u662F\u65B0\u7248\u5B58\u7684\uFF0C\u5148\u5347\u7EA7\uFF09`);
+  }
+  if (!Array.isArray(obj.joints)) throw new Error("\u4F1A\u8BDD\u91CC\u6CA1\u6709\u5173\u8282\u5217\u8868");
+  if (obj.joints.length > MAX_JOINTS) throw new Error(`\u5173\u8282\u592A\u591A\uFF08${obj.joints.length} > ${MAX_JOINTS}\uFF09\uFF0C\u4E0D\u50CF\u662F\u672C\u5DE5\u5177\u5B58\u7684`);
+  obj.joints.forEach((j, i3) => {
+    const at = `\u7B2C ${i3 + 1} \u6761`;
+    if (!j || typeof j !== "object") throw new Error(`${at}\u4E0D\u662F\u5BF9\u8C61`);
+    if (typeof j.aName !== "string" || !j.aName) throw new Error(`${at}\u7F3A A \u4EF6\u540D`);
+    if (typeof j.bName !== "string" || !j.bName) throw new Error(`${at}\u7F3A B \u4EF6\u540D`);
+    if (!Number.isInteger(j.pegs) || j.pegs < 0 || j.pegs > 400) throw new Error(`${at}\u9500\u9489\u6570\u4E0D\u5408\u7406\uFF1A${j.pegs}`);
+    if (j.params != null && typeof j.params !== "object") throw new Error(`${at}\u53C2\u6570\u4E0D\u662F\u5BF9\u8C61`);
+    if (j.positions != null && (!Array.isArray(j.positions) || !j.positions.every(isVec))) {
+      throw new Error(`${at}\u4F4D\u7F6E\u683C\u5F0F\u574F\u4E86\uFF08\u8981\u662F [x,y,z] \u6570\u7EC4\uFF09`);
+    }
+  });
+  return obj;
+}
+function parseSession(text) {
+  let obj;
+  try {
+    obj = JSON.parse(text);
+  } catch (e) {
+    throw new Error("\u4F1A\u8BDD\u6587\u4EF6\u4E0D\u662F\u5408\u6CD5 JSON");
+  }
+  return validateSession(obj);
+}
+function sessionFits(text) {
+  return typeof text === "string" && text.length > 0 && text.length <= MAX_CHARS;
+}
+function restoreJoints(session, partNames) {
+  const have = new Set((partNames || []).map((s) => String(s)));
+  const joints = [], missing = /* @__PURE__ */ new Set();
+  for (const j of session.joints || []) {
+    const aOk = have.has(j.aName), bOk = have.has(j.bName);
+    if (!aOk) missing.add(j.aName);
+    if (!bOk) missing.add(j.bName);
+    joints.push({
+      id: j.id || "J?",
+      aName: j.aName,
+      bName: j.bName,
+      pegs: j.pegs,
+      /* 几何没跑过 —— 哪怕会话里写着「就绪」，恢复出来也只能是待重算 */
+      status: "stale",
+      issues: ["\u4ECE\u4F1A\u8BDD\u6062\u590D\uFF1A\u53C2\u6570\u5728\uFF0C\u51E0\u4F55\u8FD8\u6CA1\u8DD1\u8FC7\uFF0C\u70B9\u300C\u91CD\u7B97\u300D"],
+      params: j.params || null,
+      positions: j.positions || [],
+      placeMode: j.placeMode || "auto",
+      createdAt: j.createdAt || 0,
+      disabled: !!j.disabled,
+      missing: !(aOk && bOk)
+    });
+  }
+  return { joints, missing: [...missing] };
+}
+
+// src/ui/motion.js
+var MOTION = Object.freeze({
+  step: 180,
+  // 步骤卡进场（计划书 160–220）
+  result: 180,
+  // 结果卡进场（同一步的收尾，跟着步骤卡走）
+  drawer: 220,
+  // 导出抽屉滑入（计划书 180–240；style.css 的 .drawer 也是 .22s）
+  backdrop: 200,
+  // 遮罩淡入（计划书 180–240；.drawer-backdrop 也是 .2s）
+  toast: 180,
+  // 提示短淡入（计划书 160–220；.toast 也是 .18s）
+  select: 160
+  // 选中态（计划书 100–160；.segmented button 也是 .16s）
+});
+var KINDS2 = Object.freeze(Object.keys(MOTION));
+function prefersReducedMotion(win) {
+  try {
+    if (!win || typeof win.matchMedia !== "function") return false;
+    const mm2 = win.matchMedia("(prefers-reduced-motion: reduce)");
+    return !!(mm2 && mm2.matches === true);
+  } catch (e) {
+    return false;
+  }
+}
+function className(kind) {
+  if (!KINDS2.includes(kind)) {
+    throw new Error(`\u672A\u77E5\u52A8\u6548\u300C${kind}\u300D\u2014\u2014 \u53EF\u7528\u7684\u6709\uFF1A${KINDS2.join(" / ")}`);
+  }
+  return `enter-${kind}`;
+}
+function enter(el, kind, opts = {}) {
+  const cls = className(kind);
+  if (!el || !el.classList) return false;
+  if (opts.animate === false) return false;
+  const win = opts.win || (typeof window !== "undefined" ? window : null);
+  if (prefersReducedMotion(win)) return false;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  let done = false;
+  let timer = 0;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    el.classList.remove(cls);
+    if (typeof el.removeEventListener === "function") el.removeEventListener("animationend", onEnd);
+    clearTimeout(timer);
+    if (typeof opts.onDone === "function") opts.onDone();
+  };
+  function onEnd(ev) {
+    if (ev && ev.target && ev.target !== el) return;
+    finish();
+  }
+  el.classList.add(cls);
+  if (typeof el.addEventListener === "function") el.addEventListener("animationend", onEnd);
+  timer = setTimeout(finish, MOTION[kind] + 80);
+  return true;
+}
+
+// src/boolean/mesh_data.js
+function packGeometry(geo, transfers) {
+  const attributes = {};
+  for (const name of ["position", "color", "normal"]) {
+    const attr = geo.getAttribute(name);
+    if (!attr || !transfers && name === "normal") continue;
+    attributes[name] = { array: attr.array, itemSize: attr.itemSize, normalized: attr.normalized };
+    transfers?.add(attr.array.buffer);
+  }
+  const index = geo.index?.array;
+  if (index) transfers?.add(index.buffer);
+  const { faceMaskId, maskTable, baseExtruder } = geo.userData;
+  if (faceMaskId) transfers?.add(faceMaskId.buffer);
+  return { attributes, index, userData: { faceMaskId, maskTable, baseExtruder } };
+}
+function unpackGeometry(data) {
+  const geo = new BufferGeometry();
+  for (const [name, a] of Object.entries(data.attributes))
+    geo.setAttribute(name, new BufferAttribute(a.array, a.itemSize, a.normalized));
+  if (data.index) geo.setIndex(new BufferAttribute(data.index, 1));
+  geo.userData = data.userData;
+  return geo;
+}
+var vector = (p) => p && new Vector3(p.x, p.y, p.z);
+
+// src/boolean/client.js
+async function runJoint(operation, a, b, info, params, signal) {
+  signal?.throwIfAborted();
+  const extras = operation !== "generate" ? [] : [...new Set(params.extras || [])].filter((m) => m?.geometry && m !== a && m !== b);
+  const meshes = [a, b, ...extras].map((m) => packGeometry(m.geometry));
+  const worker = new Worker(new URL("./joint-worker.js", import.meta.url), { type: "module" });
+  let abort;
+  try {
+    const result = await new Promise((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal?.addEventListener("abort", abort, { once: true });
+      worker.onerror = (e) => reject(new Error(e.message || "\u51E0\u4F55\u8BA1\u7B97\u7EBF\u7A0B\u542F\u52A8\u5931\u8D25"));
+      worker.onmessageerror = () => reject(new Error("\u8BFB\u53D6\u8BA1\u7B97\u7ED3\u679C\u5931\u8D25"));
+      worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.result);
+      worker.postMessage({ operation, meshes, info, params: { ...params, extras: [] } });
+    });
+    if (operation === "preview") {
+      for (const item of result.items) item.geo = unpackGeometry(item.geo);
+    } else if (operation === "pins") {
+      for (const pl of result.plans) {
+        pl.anchor = vector(pl.anchor);
+        pl.axis = vector(pl.axis);
+        pl.probe.sA = vector(pl.probe.sA);
+        pl.probe.sB = vector(pl.probe.sB);
+      }
+    } else {
+      result.geoA = unpackGeometry(result.geoA);
+      result.geoB = unpackGeometry(result.geoB);
+      result.dowelGeos = result.dowelGeos.map(unpackGeometry);
+      result.positions = result.positions.map(vector);
+      for (const extra of result.extraResults) {
+        extra.part = extras[extra.part];
+        if (extra.geo) extra.geo = unpackGeometry(extra.geo);
+      }
+    }
+    return result;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    worker.terminate();
+  }
+}
+
 // src/main.js
 var $ = (s) => document.querySelector(s);
-var esc = (s) => String(s == null ? "" : s).replace(
+var esc2 = (s) => String(s == null ? "" : s).replace(
   /[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
 );
-var state = {
-  parts: [],
-  srcName: "",
-  // 导入的文件名（导出时拼「原名+销钉版」）
-  dowels: [],
-  a: null,
-  b: null,
-  info: null,
-  history: [],
-  busy: false,
-  placeMode: "auto",
-  manual: [],
-  markers: [],
-  hoverPoint: null,
-  exploded: false,
-  explodedObj: null,
-  xray: false,
-  xrayParts: [],
-  sceneRadius: 30,
-  lastPegs: [],
-  isolate: false,
-  section: false,
-  step: 1,
-  maxStep: 1,
-  xrayPref: true,
-  cutMode: "none",
-  palette: [],
-  split: {
-    mesh: null,
-    normal: new Vector3(1, 0, 0),
-    point: new Vector3(),
-    size: 20,
-    // 直径（兼容旧字段，等于 radius * 2）
-    radius: 10,
-    // 作用半径：切刀只在半径内下刀
-    kerf: 0.2,
-    // 锯缝厚度
-    shape: "disc",
-    // 'disc' 圆 | 'square' 正方形 | 'hex' 六边形
-    flow: null,
-    // null 还没选 | 'custom' 自定义切刀 | 'ring' 画圈切刀
-    mode: "local",
-    // 'local' 局部切刀 | 'whole' 整件两半
-    cutterShown: false,
-    // 切刀（切盘/圆环/手柄）是否已摆出来；进切割时先不显示，避免挡视线
-    orient: "auto",
-    // 圈选朝向：auto / screen / vertical / horizontal / limb
-    basePos: new Vector3(),
-    baseNormal: new Vector3(1, 0, 0),
-    baseQuat: new Quaternion(),
-    diag: 100
-    // 零件包围盒对角线，「覆盖整件」用
-  },
-  splitViewAdjusted: false,
-  splitHistory: [],
-  splitPreviewTimer: null,
-  splitPreviewToken: 0,
-  splitPreview: null,
-  splitPreviewMeshes: [],
-  lassoNote: null,
-  plans: [],
-  rings: [],
-  genRings: [],
-  autoRings: [],
-  autoPreviewTimer: null,
-  autoPreviewToken: 0,
-  cutPreviewMeshes: [],
-  cutPreviewTimer: null,
-  cutPreviewToken: 0,
-  analyzeToken: 0
-};
+var state = createState();
+var refresh = createRefresher({
+  colors: updateColors,
+  markers: refreshMarkers,
+  parts: renderParts,
+  slots: renderSlots,
+  multiFit: renderMultiFit,
+  stats: updateStats,
+  interface: renderInterfaceInfo,
+  assembly: updateAssemblyNote,
+  manual: updateManualUI,
+  history: updateHistoryUI,
+  splitUndo: updateSplitUndoButton,
+  stepButtons: updateStepButtons
+});
 var PREF_KEY = "dowel.ui.prefs";
 var prefs = Object.assign(
-  { guideClosed: false, advOpen: false, exportScope: "all", xray: true },
+  { guideClosed: false, advOpen: false, exportScope: "all", xray: true, panelCollapsed: false },
   (() => {
     try {
       return JSON.parse(localStorage.getItem(PREF_KEY) || "{}");
@@ -59088,11 +60551,6 @@ var fill = new DirectionalLight(16777215, 0.35);
 fill.position.set(-1, 0.8, -0.6);
 scene.add(fill);
 var baseMat = new MeshStandardMaterial({ color: 10134706, roughness: 0.82, metalness: 0.06 });
-var COL_A = 15026253;
-var COL_A_EM = 3803660;
-var COL_B = 3900150;
-var COL_B_EM = 663354;
-var COL_CUT = 16098851;
 var matDowel = new MeshStandardMaterial({ color: 15909198, roughness: 0.5, metalness: 0.2 });
 var grid = null;
 var clipPlane = new Plane(new Vector3(1, 0, 0), 0);
@@ -59105,12 +60563,14 @@ ghost.renderOrder = 1500;
 scene.add(ghost);
 var SEGS = { circle: 32, square: 4, hex: 6, triangle: 3 };
 var prevGeoCache = /* @__PURE__ */ new Map();
-function previewGeo(shape, style) {
-  const key2 = shape + "|" + style;
+function previewGeo(shape, style, plug = false) {
+  const key2 = shape + "|" + style + "|" + plug;
   let g = prevGeoCache.get(key2);
   if (!g) {
     const seg = SEGS[shape] || 32;
-    g = style === "frustum" ? new CylinderGeometry(0.78, 1, 1, seg, 1, false) : new CylinderGeometry(1, 1, 1, seg, 1, false);
+    const profile = plug ? [[style === "frustum" ? 0.72 : 1, -0.5], [1, 0.5]] : style === "frustum" ? [[0.78, -0.5], [1, 0], [0.78, 0.5]] : [[0.72, -0.5], [1, -0.45], [1, 0.45], [0.72, 0.5]];
+    const points = [[0, -0.5], ...profile, [0, 0.5]].map(([r, z]) => new Vector2(r, z));
+    g = new LatheGeometry(points, seg, Math.PI / 2).rotateX(Math.PI / 2);
     prevGeoCache.set(key2, g);
   }
   return g;
@@ -59304,6 +60764,7 @@ function toast(msg, type = "") {
   el.className = "toast " + type;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add("hidden"), type === "err" ? 6e3 : 3200);
+  announce(msg, { urgent: type === "err" });
 }
 function setLoading(on, text = "\u5904\u7406\u4E2D\u2026", progress = null) {
   $("#loading").classList.toggle("hidden", !on);
@@ -59319,9 +60780,6 @@ function setLoading(on, text = "\u5904\u7406\u4E2D\u2026", progress = null) {
     }
   }
 }
-function fmtTris(n) {
-  return n >= 1e4 ? (n / 1e4).toFixed(1) + " \u4E07" : n.toLocaleString();
-}
 function clearModel() {
   exitSplit();
   cancelLasso(true);
@@ -59336,20 +60794,11 @@ function clearModel() {
     if (r.parent) r.parent.remove(r);
     if (r.material) r.material.dispose();
   }
-  state.markers = [];
-  state.rings = [];
-  state.genRings = [];
-  state.manual = [];
-  state.plans = [];
-  for (const h of state.history) {
-    if (h.oldA) h.oldA.dispose();
-    if (h.oldB) h.oldB.dispose();
-  }
+  for (const g of snapshotGeometries(state.history)) g.dispose();
   for (const rec of state.splitHistory) {
     if (rec.prev && rec.prev.geometry) rec.prev.geometry.dispose();
     if (rec.prev && rec.prev.material) rec.prev.material.dispose();
   }
-  state.splitHistory = [];
   updateSplitUndoButton();
   for (const p of state.parts) {
     scene.remove(p);
@@ -59361,23 +60810,7 @@ function clearModel() {
     d.geometry.dispose();
     if (d.material) d.material.dispose();
   }
-  state.parts = [];
-  state.dowels = [];
-  state.a = state.b = null;
-  state.info = null;
-  state.overlap = null;
-  state.history = [];
-  state.lastPegs = [];
-  state.exploded = false;
-  state.explodedObj = null;
-  state.xray = false;
-  state.xrayParts = [];
-  state.isolate = false;
-  state.section = false;
-  state.step = 1;
-  state.maxStep = 1;
-  state.cutMode = "none";
-  state.splitViewAdjusted = false;
+  resetModelFields(state);
   const cg = document.querySelectorAll("#cutGroup button");
   cg.forEach((b) => b.classList.toggle("on", b.dataset.cut === "none"));
   const cp = $("#cutPanel");
@@ -59440,7 +60873,10 @@ async function loadFiles(files) {
       $("#loadingText").textContent = msg;
       setLoading(true, msg, typeof p === "number" ? p : null);
     });
-    if (!parts.length) throw new Error("\u6CA1\u6709\u8BFB\u5230\u53EF\u7528\u7684\u7F51\u683C");
+    const diag = parts.diagnostics || [];
+    const failed = diag.filter((d) => !d.ok);
+    const failText = failed.map((d) => `${d.name}\uFF1A${d.reason}`).slice(0, 3).join("\uFF1B");
+    if (!parts.length) throw new Error(failed.length ? `\u6CA1\u80FD\u8BFB\u5230\u6A21\u578B \u2014\u2014 ${failText}` : "\u6CA1\u6709\u8BFB\u5230\u53EF\u7528\u7684\u7F51\u683C");
     clearModel();
     state.palette = parts.palette || [];
     for (const p of parts) addPart(p);
@@ -59448,10 +60884,12 @@ async function loadFiles(files) {
     const scaleNote = parts.scaleFactor && parts.scaleFactor !== 1 ? ` \xB7 \u5355\u4F4D\xD7${parts.scaleFactor}` : "";
     const fname = files.length > 1 ? `${files[0].name} \u7B49 ${files.length} \u4E2A\u6587\u4EF6` : files[0].name;
     state.srcName = files[0].name;
-    $("#fileInfo").textContent = `${fname} \xB7 ${parts.length} \u4EF6 \xB7 ${fmtTris(totalTris())}\u9762${scaleNote}`;
+    const skipNote = failed.length ? ` \xB7 \u8DF3\u8FC7 ${failed.length} \u4E2A` : "";
+    $("#fileInfo").textContent = `${fname} \xB7 ${parts.length} \u4EF6 \xB7 ${fmtTris(totalTris())}\u9762${scaleNote}${skipNote}`;
+    $("#fileInfo").title = failed.length ? failed.map((d) => `${d.name}\uFF1A${d.reason}`).join("\n") : "";
     $("#partCount").textContent = String(parts.length);
-    renderParts();
-    updateStats();
+    refresh.mark(["parts", "stats"]);
+    refresh.flush();
     updateModelSummary(files, parts, scaleNote);
     $("#viewTools").classList.remove("hidden");
     $("#welcomeCard")?.classList.add("hidden");
@@ -59460,7 +60898,12 @@ async function loadFiles(files) {
     unlockStep(2);
     setStep(2);
     invalidate();
-    toast(`\u5DF2\u52A0\u8F7D ${parts.length} \u4E2A\u96F6\u4EF6 \xB7 \u73B0\u5728\u70B9\u4E24\u4E2A\u76F8\u8FDE\u7684\u96F6\u4EF6`, "ok");
+    autoRestoreSession();
+    if (failed.length) {
+      toast(`\u5DF2\u52A0\u8F7D ${parts.length} \u4E2A\u96F6\u4EF6\uFF0C\u8DF3\u8FC7 ${failed.length} \u4E2A \u2014\u2014 ${failText}`, "err");
+    } else {
+      toast(`\u5DF2\u52A0\u8F7D ${parts.length} \u4E2A\u96F6\u4EF6 \xB7 \u73B0\u5728\u70B9\u4E24\u4E2A\u76F8\u8FDE\u7684\u96F6\u4EF6`, "ok");
+    }
   } catch (e) {
     console.error(e);
     toast(e.message || "\u52A0\u8F7D\u5931\u8D25", "err");
@@ -59539,7 +60982,7 @@ function partRowHTML(p, i3) {
   const cls = "part-row" + (p === state.a ? " a" : p === state.b ? " b" : "");
   return `<div class="${cls}" data-index="${i3}">
     <span class="part-tag">${tag}</span>
-    <span class="part-name" title="${esc(p.name)}">${esc(p.name)}</span>
+    <span class="part-name" title="${esc2(p.name)}">${esc2(p.name)}</span>
     <span class="part-tris">${fmtTris(tris)}</span>
   </div>`;
 }
@@ -59640,7 +61083,106 @@ function updateColors() {
     }
     m.needsUpdate = true;
   }
+  syncSelTags();
   invalidate();
+}
+var selTags = { a: null, b: null };
+function makeLetterSprite(letter, hex) {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 128;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#" + hex.toString(16).padStart(6, "0");
+  g.beginPath();
+  g.arc(64, 64, 60, 0, Math.PI * 2);
+  g.fill();
+  g.lineWidth = 8;
+  g.strokeStyle = "rgba(255,255,255,.92)";
+  g.stroke();
+  g.fillStyle = "#fff";
+  g.font = 'bold 76px system-ui, -apple-system, "Segoe UI", sans-serif';
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(letter, 64, 70);
+  const tex = new CanvasTexture(cv);
+  tex.colorSpace = SRGBColorSpace;
+  const sp = new Sprite(new SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
+  }));
+  sp.renderOrder = 999;
+  sp.userData.isSelTag = true;
+  sp.userData.letter = letter;
+  return sp;
+}
+function dropSelTag(role) {
+  const sp = selTags[role];
+  if (!sp) return;
+  if (sp.parent) sp.parent.remove(sp);
+  if (sp.material) {
+    if (sp.material.map) sp.material.map.dispose();
+    sp.material.dispose();
+  }
+  selTags[role] = null;
+}
+function partFrame(part) {
+  if (!part || !part.geometry) return null;
+  part.updateMatrixWorld(true);
+  if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+  const bb = part.geometry.boundingBox;
+  const c = bb.getCenter(new Vector3());
+  part.localToWorld(c);
+  const size = bb.getSize(new Vector3());
+  return { center: c, tall: Math.max(size.x, size.y, size.z) || 20 };
+}
+function visibleAnchor(part) {
+  const pos = part.geometry.attributes && part.geometry.attributes.position;
+  if (!pos || !pos.count) return null;
+  const step = Math.max(1, Math.floor(pos.count / 4e3));
+  const v = new Vector3();
+  let best = null, bestD = Infinity;
+  for (let i3 = 0; i3 < pos.count; i3 += step) {
+    v.fromBufferAttribute(pos, i3);
+    part.localToWorld(v);
+    const d = v.distanceToSquared(camera.position);
+    if (d < bestD) {
+      bestD = d;
+      best = v.clone();
+    }
+  }
+  return best;
+}
+function syncSelTags() {
+  const want = { a: state.a, b: state.b };
+  const frames = { a: partFrame(want.a), b: partFrame(want.b) };
+  const toCam = new Vector3();
+  for (const k of ["a", "b"]) {
+    const part = want[k];
+    const cur = selTags[k];
+    if (cur && cur.userData.part === part) continue;
+    dropSelTag(k);
+    const fr = frames[k];
+    if (!part || !fr) continue;
+    let sp;
+    try {
+      const anchor = visibleAnchor(part) || fr.center.clone().add(new Vector3(0, fr.tall * 0.62, 0));
+      sp = makeLetterSprite(k === "a" ? "A" : "B", k === "a" ? COL_A : COL_B);
+      toCam.subVectors(camera.position, anchor).normalize();
+      sp.position.copy(anchor).addScaledVector(toCam, fr.tall * 0.08);
+      sp.scale.setScalar(Math.max(2.2, fr.tall * 0.14));
+      sp.userData.part = part;
+      scene.add(sp);
+    } catch (e) {
+      console.warn("\u5B57\u6BCD\u8D34\u7247\u653E\u7F6E\u5931\u8D25\uFF1A" + e.message);
+      if (sp) {
+        if (sp.material.map) sp.material.map.dispose();
+        sp.material.dispose();
+      }
+      continue;
+    }
+    selTags[k] = sp;
+  }
 }
 function selectA(p) {
   if (state.busy) return;
@@ -59669,9 +61211,8 @@ function afterSelection() {
   clearAutoPreview();
   clearCutPreview();
   state.info = null;
-  updateColors();
-  renderParts();
-  updateStats();
+  refresh.mark(["colors", "parts", "multiFit", "stats"]);
+  refresh.flush();
   $("#resultCard").classList.add("hidden");
   if (state.a && state.b) {
     analyze();
@@ -59732,11 +61273,101 @@ function hullUV(p) {
   const { center: c, u, v } = state.info;
   return { x: p.clone().sub(c).dot(u), y: p.clone().sub(c).dot(v) };
 }
+function snapToInterface(p, maxDist = 2.5) {
+  if (!state.a || !state.b) return null;
+  const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
+  const ta = {}, tb = {};
+  const ha = bvhA.closestPointToPoint(p, ta), hb = bvhB.closestPointToPoint(p, tb);
+  if (ha && hb) {
+    const pa = ta.point.clone(), pb = tb.point.clone();
+    if (pa.distanceTo(pb) <= 1.5 && Math.min(ha.distance, hb.distance) <= maxDist) {
+      return { p: pa.add(pb).multiplyScalar(0.5), from: "surface", gap: pa.distanceTo(pb) };
+    }
+  }
+  let best = null, bestD = maxDist;
+  for (const q of state.info && state.info.pts || []) {
+    const dd = q.distanceTo(p);
+    if (dd < bestD) {
+      bestD = dd;
+      best = q;
+    }
+  }
+  if (best) return { p: best.clone(), from: "contact", gap: 0 };
+  return null;
+}
+function nearestContactDist(p) {
+  let bestD = Infinity;
+  for (const q of state.info && state.info.pts || []) bestD = Math.min(bestD, q.distanceTo(p));
+  return bestD;
+}
 function planAt(p) {
   if (!state.info || !state.a || !state.b) return null;
   const params = getParams();
-  const n = cutNormal(state.info, params);
-  return planPeg(bvhOf(state.a), bvhOf(state.b), p, n, params);
+  const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
+  if (state.cutMode === "plane") {
+    const n = cutNormal(state.info, params);
+    const cp = state.info.center.clone().addScaledVector(state.info.normal, params.cutOffset || 0);
+    const dd = cp.dot(n);
+    const q = p.clone().addScaledVector(n, dd - p.dot(n));
+    const pl = planPegOnCutPlane(bvhA, bvhB, q, n, params);
+    if (!pl.ok) return { ok: false, anchor: q, reason: pl.reason || "\u8FD9\u4E2A\u5207\u9762\u4E0A\u6253\u4E0D\u8FDB\u53BB" };
+    pl.anchor = q;
+    pl.nudged = q.distanceTo(p);
+    return pl;
+  }
+  const fallback = cutNormal(state.info, params);
+  let snap = snapToInterface(p, 2.5);
+  if (!snap) {
+    const q = nearestContactWithin(p, 8);
+    if (!q) {
+      const d = nearestContactDist(p);
+      return {
+        ok: false,
+        anchor: p.clone(),
+        reason: Number.isFinite(d) ? `\u8FD9\u91CC\u4E0D\u5728\u914D\u5408\u9762\u4E0A\uFF08\u6700\u8FD1\u7684\u914D\u5408\u70B9\u8FD8\u6709 ${d.toFixed(1)} mm\uFF09` : "\u8FD9\u91CC\u4E0D\u5728\u914D\u5408\u9762\u4E0A"
+      };
+    }
+    snap = { p: q.clone(), from: "contact" };
+  }
+  const here = planPegOnSurface(bvhA, bvhB, snap.p, params, { fallback });
+  if (here.ok && here.deep) {
+    here.anchor = snap.p;
+    here.nudged = snap.p.distanceTo(p);
+    return here;
+  }
+  const near = [];
+  for (const q of state.info.pts || []) {
+    const dd = q.distanceTo(snap.p);
+    if (dd <= 6) near.push({ q, dd });
+  }
+  near.sort((a, b) => a.dd - b.dd);
+  for (const { q } of near.slice(0, 120)) {
+    const pl = planPegOnSurface(bvhA, bvhB, q, params, { fallback, stage: 1 });
+    if (!pl.ok || !pl.deep) continue;
+    pl.anchor = q.clone();
+    pl.nudged = pl.anchor.distanceTo(p);
+    return pl;
+  }
+  if (here.ok) {
+    here.anchor = snap.p;
+    here.nudged = snap.p.distanceTo(p);
+    here.shallow = true;
+    return here;
+  }
+  here.anchor = snap.p;
+  here.reason = "\u8FD9\u4E00\u7247\u90FD\u653E\u4E0D\u4E0B\uFF1A" + (here.reason || "\u63A5\u89E6\u9762\u592A\u5C0F");
+  return here;
+}
+function nearestContactWithin(p, maxDist) {
+  let best = null, bestD = maxDist;
+  for (const q of state.info && state.info.pts || []) {
+    const dd = q.distanceTo(p);
+    if (dd < bestD) {
+      bestD = dd;
+      best = q;
+    }
+  }
+  return best;
 }
 function updateCutPreview() {
   const on = state.cutMode === "plane" && state.info && state.step === 3;
@@ -59755,12 +61386,13 @@ function updateCutPreview() {
   cutEdge.scale.set(p.cutSize, p.cutSize, 1);
 }
 function placeCylinder(mesh, plan, radius, n, p, params) {
-  const len = Math.max(0.2, plan.len);
   const pp = params || getParams();
-  mesh.geometry = previewGeo(pp.shape, pp.style);
-  mesh.position.copy(p).addScaledVector(n, (plan.aEnd + plan.bEnd) / 2);
-  mesh.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), n);
-  mesh.scale.set(radius, len, radius);
+  const plug = pp.type === "plug";
+  const end = plug ? plan.probe.aB + Math.min(0.7, plan.probe.tB / 2) : plan.bEnd;
+  mesh.geometry = previewGeo(pp.shape, pp.style, plug);
+  mesh.position.copy(p).addScaledVector(n, (plan.aEnd + end) / 2);
+  mesh.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
+  mesh.scale.set(radius, radius, end - plan.aEnd);
 }
 canvas.addEventListener("pointermove", (e) => {
   if (ring.active) {
@@ -59777,6 +61409,7 @@ canvas.addEventListener("pointermove", (e) => {
   if (!p) {
     ghost.visible = false;
     state.hoverPoint = null;
+    state.hoverReason = "\u6307\u9488\u4E0D\u5728\u63A5\u53E3\u5E73\u9762\u4E0A";
     return;
   }
   const uv = hullUV(p);
@@ -59785,23 +61418,29 @@ canvas.addEventListener("pointermove", (e) => {
   if (!inside && near > 2.5) {
     ghost.visible = false;
     state.hoverPoint = null;
+    state.hoverReason = "\u79BB\u63A5\u89E6\u9762\u592A\u8FDC";
+    canvas.style.cursor = "not-allowed";
     return;
   }
   const params = getParams();
-  const n = cutNormal(state.info, params);
   const plan = planAt(p);
   if (!plan || !plan.ok) {
     ghost.visible = false;
     state.hoverPoint = null;
+    state.hoverReason = plan && plan.reason || "\u8FD9\u91CC\u653E\u4E0D\u4E0B";
     canvas.style.cursor = "not-allowed";
     return;
   }
-  placeCylinder(ghost, plan, params.size / 2, n, p, params);
-  ghost.material.color.set(inside ? 4176208 : 16273737);
+  const anchor = plan.anchor || p;
+  placeCylinder(ghost, plan, params.size / 2, plan.axis, anchor, params);
+  ghost.material.color.set(plan.shallow ? 15909198 : inside ? 4176208 : 16273737);
   ghost.visible = true;
-  state.hoverPoint = inside ? p : null;
+  state.hoverPoint = anchor;
+  state.hoverReason = "";
+  plan._size = params.size;
+  plan._depth = params.depth;
   state.hoverPlan = plan;
-  canvas.style.cursor = inside ? "crosshair" : "not-allowed";
+  canvas.style.cursor = "crosshair";
 });
 canvas.addEventListener("pointermove", (e) => {
   if (!lasso.drawing) return;
@@ -59823,6 +61462,7 @@ canvas.addEventListener("pointerup", (e) => {
   if (e.button !== 0) return;
   if (state.step === 3 && state.placeMode === "manual") {
     if (state.hoverPoint) addManualPeg(state.hoverPoint);
+    else toast("\u8FD9\u4E2A\u4F4D\u7F6E\u653E\u4E0D\u4E0B\uFF1A" + (state.hoverReason || "\u628A\u9F20\u6807\u505C\u7A33\u5728\u63A5\u89E6\u9762\u4E0A\u518D\u70B9"), "err");
     return;
   }
   if (state.step !== 2) return;
@@ -59876,20 +61516,29 @@ function addManualPeg(p) {
   }
   if (state.info) {
     const uv = hullUV(p);
-    if (!insidePoly(uv.x, uv.y, state.info.hull)) {
-      toast("\u8FD9\u4E2A\u4F4D\u7F6E\u5728\u63A5\u89E6\u9762\u4E4B\u5916\uFF0C\u5F80\u91CC\u632A\u4E00\u70B9", "err");
+    const inside = insidePoly(uv.x, uv.y, state.info.hull);
+    const near = distToPoly(uv.x, uv.y, state.info.hull);
+    if (!inside && near > 2.5) {
+      toast("\u8FD9\u4E2A\u4F4D\u7F6E\u79BB\u63A5\u89E6\u9762\u592A\u8FDC\uFF0C\u5F80\u91CC\u632A\u4E00\u70B9", "err");
       return;
     }
   }
-  const plan = planAt(p);
+  const params = getParams();
+  let plan = null;
+  const hp = state.hoverPlan;
+  if (hp && hp.ok && state.hoverPoint && state.hoverPoint.distanceTo(p) < 1e-6 && Math.abs((hp._size ?? -1) - params.size) < 1e-6 && Math.abs((hp._depth ?? -1) - params.depth) < 1e-6) {
+    plan = hp;
+  } else {
+    plan = planAt(p);
+  }
   if (!plan || !plan.ok) {
     toast("\u8FD9\u4E2A\u4F4D\u7F6E\u653E\u4E0D\u4E0B\uFF1A" + (plan ? plan.reason : "\u65E0\u6CD5\u63A2\u6D4B\u8868\u9762"), "err");
     return;
   }
-  const params = getParams();
-  const n = cutNormal(state.info, params);
+  const anchor = plan.anchor || p;
+  const n = plan.axis || cutNormal(state.info, params);
   const m = new Mesh(previewGeo(params.shape, params.style), markerMat.clone());
-  placeCylinder(m, plan, params.size / 2, n, p, params);
+  placeCylinder(m, plan, params.size / 2, n, anchor, params);
   m.renderOrder = 1001;
   scene.add(m);
   state.markers.push(m);
@@ -59909,11 +61558,11 @@ function addManualPeg(p) {
     (host || scene).add(ring2);
     state.rings.push(ring2);
   }
-  state.manual.push(p.clone());
+  state.manual.push(anchor.clone());
   state.plans.push(plan);
   updateManualUI();
   updateStepButtons();
-  toast(`\u5DF2\u653E\u7B2C ${state.manual.length} \u6839 \xB7 \u5B54\u6DF1 A ${plan.holeA.toFixed(1)} / B ${plan.holeB.toFixed(1)} \xB7 \u9500\u957F ${plan.len.toFixed(1)} mm`);
+  toast(`\u5DF2\u653E\u7B2C ${state.manual.length} \u6839 \xB7 \u5B54\u6DF1 A ${plan.holeA.toFixed(1)} / B ${plan.holeB.toFixed(1)} \xB7 \u9500\u957F ${plan.len.toFixed(1)} mm` + (plan.nudged > 0.05 ? `\uFF08\u5DF2\u632A\u5230\u6700\u8FD1\u7684\u53EF\u7528\u4F4D\u7F6E ${plan.nudged.toFixed(1)} mm\uFF09` : "") + (plan.shallow ? ` \xB7 \u8FD9\u4E00\u5904${plan.holeA < plan.holeB ? "A" : "B"}\u4EF6\u592A\u8584\uFF0C\u9500\u9489\u53EA\u54AC ${Math.min(plan.holeA, plan.holeB).toFixed(1)} mm\uFF0C\u5EFA\u8BAE\u5F80\u65C1\u8FB9\u632A\u4E00\u70B9` : ""));
 }
 function removeManualPeg(i3) {
   state.manual.splice(i3, 1);
@@ -59960,6 +61609,8 @@ function setPlaceMode(mode) {
   document.querySelectorAll("#placeGroup button").forEach((b) => b.classList.toggle("on", b.dataset.place === mode));
   if (mode === "auto") clearManual();
   ghost.visible = false;
+  const acr = $("#autoCountRow");
+  if (acr) acr.classList.toggle("hidden", mode !== "auto");
   state.hoverPoint = null;
   canvas.style.cursor = mode === "manual" ? "crosshair" : "default";
   updateManualUI();
@@ -60091,6 +61742,93 @@ function setXray(on) {
   $("#btnXray").classList.add("on");
   invalidate();
 }
+var mqNarrow = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 1024px)") : null;
+var isNarrow = () => !!(mqNarrow && mqNarrow.matches);
+var panelPrefSet = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREF_KEY) || "{}");
+    return typeof raw.panelCollapsed === "boolean";
+  } catch (e) {
+    return false;
+  }
+})();
+function startsCollapsed() {
+  if (panelPrefSet) return prefs.panelCollapsed === true;
+  return isNarrow();
+}
+function syncPanelButton() {
+  const btn = $("#btnPanelToggle");
+  if (!btn) return;
+  const on = !!state.panelCollapsed;
+  const label = on ? "\u5C55\u5F00\u9762\u677F" : "\u6536\u8D77\u9762\u677F";
+  btn.setAttribute("aria-expanded", on ? "false" : "true");
+  btn.setAttribute("aria-label", label);
+  btn.dataset.tip = label + " \xB7 Ctrl+B";
+  const use = $("#panelToggleIcon use");
+  if (use) use.setAttribute("href", on ? "#i-chevron-right" : "#i-chevron-left");
+}
+if (mqNarrow) {
+  const onNarrowChange = (e) => {
+    if (!e.matches && !panelPrefSet) setPanelCollapsed(false, { silent: true });
+  };
+  if (typeof mqNarrow.addEventListener === "function") mqNarrow.addEventListener("change", onNarrowChange);
+  else if (typeof mqNarrow.addListener === "function") mqNarrow.addListener(onNarrowChange);
+}
+var panelTrap = null;
+var drawerTrap = null;
+var keysTrap = null;
+function releaseTrap(which) {
+  if (which === "panel" && panelTrap) {
+    panelTrap(false);
+    panelTrap = null;
+  }
+  if (which === "drawer" && drawerTrap) {
+    drawerTrap();
+    drawerTrap = null;
+  }
+  if (which === "keys" && keysTrap) {
+    keysTrap();
+    keysTrap = null;
+  }
+}
+function syncPanelTrap(opts = {}) {
+  releaseTrap("panel");
+  if (!isNarrow() || state.panelCollapsed || opts.skip) return;
+  panelTrap = trapFocus($("#panel"), { moveFocus: opts.moveFocus !== false });
+}
+function setPanelCollapsed(on, opts = {}) {
+  const app = $("#app");
+  if (!app) return;
+  if (!on && isNarrow()) {
+    releaseTrap("drawer");
+    releaseTrap("keys");
+    closeDrawer();
+    closeKeys();
+  }
+  state.panelCollapsed = !!on;
+  app.classList.toggle("panel-collapsed", !!on);
+  syncPanelButton();
+  const btn = $("#btnPanelToggle");
+  if (!opts.silent) {
+    panelPrefSet = true;
+    prefs.panelCollapsed = !!on;
+    savePrefs();
+  }
+  if (on && !opts.silent && isNarrow() && btn) {
+    try {
+      btn.focus({ preventScroll: true });
+    } catch (e) {
+      btn.focus();
+    }
+  }
+  syncPanelTrap({ skip: !!opts.silent, moveFocus: !opts.silent });
+  resize();
+  resizeLasso();
+  invalidate();
+}
+function togglePanel() {
+  setPanelCollapsed(!state.panelCollapsed);
+}
 function clearGenRings() {
   for (const r of state.genRings) {
     if (r.parent) r.parent.remove(r);
@@ -60101,8 +61839,8 @@ function clearGenRings() {
 function addGenRings(res) {
   clearGenRings();
   if (!res.stats || !state.info) return;
-  const n = state.info.normal;
   for (const st of res.stats) {
+    const n = st.axis ? new Vector3().fromArray(st.axis) : state.info.normal;
     const p = new Vector3().fromArray(st.pos);
     for (const [a, col] of [[st.aA, COL_A], [st.aB, COL_B]]) {
       const ring2 = new Mesh(ringGeo, new MeshBasicMaterial({
@@ -60122,64 +61860,207 @@ function addGenRings(res) {
     }
   }
 }
+var pinPreviewJob = null;
 function clearAutoPreview() {
+  pinPreviewJob?.abort();
   ghost.visible = false;
+  state.autoPlan = null;
+  state.autoPlans = [];
   for (const r of state.autoRings) {
     if (r.parent) r.parent.remove(r);
     r.material.dispose();
   }
   state.autoRings = [];
+  for (const m of state.autoMeshes) {
+    if (m.parent) m.parent.remove(m);
+    m.material.dispose();
+  }
+  state.autoMeshes = [];
   const el = $("#autoPreviewNote");
   if (el) {
     el.textContent = "";
     el.className = "fit-note hidden";
   }
 }
+function autoCount() {
+  const el = $("#autoCount");
+  const n = el ? parseInt(el.value, 10) : 1;
+  return Number.isFinite(n) ? Math.max(1, Math.min(4, n)) : 1;
+}
+async function renderMultiAuto(params) {
+  clearAutoPreview();
+  const el = $("#autoPreviewNote");
+  const job = new AbortController();
+  pinPreviewJob = job;
+  if (el) {
+    el.className = "fit-note";
+    el.textContent = "\u6B63\u5728\u4FEE\u597D\u7684\u63A5\u53E3\u4E0A\u8BD5\u653E\u9500\u9489\u2026";
+  }
+  let mp;
+  try {
+    mp = await runJoint("pins", state.a, state.b, state.info, { ...params, count: autoCount() }, job.signal);
+  } catch (e) {
+    if (!job.signal.aborted && el) {
+      el.className = "fit-note bad";
+      el.textContent = e.message;
+    }
+    return;
+  }
+  if (job.signal.aborted || state.step !== 3 || state.busy || state.placeMode !== "auto") return;
+  if (!mp.plans.length) {
+    if (el) {
+      el.className = "fit-note bad";
+      el.textContent = mp.reason;
+    }
+    return;
+  }
+  state.autoPlans = mp.plans;
+  const ax0 = cutNormal(state.info, params);
+  for (const pl of mp.plans) {
+    const ax = pl.axis || ax0;
+    const m = new Mesh(previewGeo(params.shape, params.style), ghost.material.clone());
+    m.material.color.set(15909198);
+    m.material.opacity = 0.75;
+    m.material.clippingPlanes = state.section ? [clipPlane] : null;
+    placeCylinder(m, pl, params.size / 2, ax, pl.anchor, params);
+    m.renderOrder = 1001;
+    scene.add(m);
+    state.autoMeshes.push(m);
+    const ringPos = [[pl.probe.sA, COL_A]];
+    if (params.type !== "plug") ringPos.push([pl.probe.sB, COL_B]);
+    for (const [pos, col] of ringPos) {
+      if (!pos) continue;
+      const ring2 = new Mesh(ringGeo, new MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.8,
+        depthTest: false,
+        side: DoubleSide
+      }));
+      ring2.material.clippingPlanes = state.section ? [clipPlane] : null;
+      ring2.position.copy(pos).addScaledVector(ax, 0.06);
+      ring2.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), ax);
+      ring2.scale.setScalar(pl.hr);
+      ring2.renderOrder = 1002;
+      scene.add(ring2);
+      state.autoRings.push(ring2);
+    }
+  }
+  if (el) {
+    const short = mp.reason ? `<span style="color:var(--warn)">${esc2(mp.reason)}</span>` : "";
+    el.className = "fit-note ok";
+    el.innerHTML = `\u81EA\u52A8\u65B9\u6848 <b>${mp.plans.length} \u6839</b>` + (mp.minDist ? ` \xB7 \u6700\u5C0F\u95F4\u8DDD <b>${mp.minDist} mm</b>` : "") + ` \xB7 \u5728 ${mp.candidates} \u4E2A\u53EF\u6253\u70B9\u91CC\u6311\u7684` + (short ? `<br>${short}` : "") + `<br><span style="opacity:.75">\u70B9\u300C\u751F\u6210\u300D\u5C31\u7167\u8FD9\u51E0\u6839\u6765\uFF1B\u60F3\u632A\u4F4D\u7F6E\u5207\u5230\u624B\u52A8\u3002</span>`;
+  }
+}
 function scheduleAutoPreview() {
+  pinPreviewJob?.abort();
   clearTimeout(state.autoPreviewTimer);
   state.autoPreviewTimer = setTimeout(() => updateAutoPreview(), 120);
 }
-function updateAutoPreview() {
+function updateAssemblyNote() {
+  const el = $("#assemblyNote");
+  if (!el) return;
+  if (state.carveMode !== "wall" || !state.a || !state.b || !state.info) {
+    el.className = "note";
+    el.textContent = "\u6309\u9700\u6253\u901A\uFF1A\u5148\u53EA\u524A\u4E92\u63D2\u90A3\u5C42\uFF0C\u771F\u6263\u4E0D\u8FDB\u53BB\u624D\u628A\u5165\u53E3\u62C9\u76F4\u3002";
+    refreshHudFit();
+    return;
+  }
+  try {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const side = $("#carveSide") && $("#carveSide").value === "A" ? "A" : "B";
+    const d = side === "B" ? n.clone().negate() : n.clone();
+    if (state.wallFlip) d.negate();
+    const host = side === "B" ? state.b : state.a;
+    const plug = side === "B" ? state.a : state.b;
+    const r = assemblyCheck(host, plug, d);
+    state.assemble = r;
+    const ov = state.overlap ? Math.abs(state.overlap) : 0;
+    const insideN = r.inside || 0;
+    const st = r.status || (r.ok === true ? "pass" : r.ok === false ? "blocked" : "unknown");
+    if (st === "unknown") {
+      el.className = "fit-note warn";
+      el.innerHTML = `<b>\u8FD9\u6B21\u6CA1\u7B97\u51C6</b>\uFF08${esc2(r.reason || "\u539F\u56E0\u4E0D\u660E")}\uFF09\u2014\u2014 \u4F1A\u53EA\u524A\u6389\u4E92\u63D2\u90A3\u5C42\uFF0C<b>\u4E0D\u4F1A</b>\u8D38\u7136\u628A\u5165\u53E3\u6253\u901A\u3002`;
+    } else if (st === "pass" && !insideN) {
+      el.className = "fit-note good";
+      el.innerHTML = `\u8FD9\u5BF9\u96F6\u4EF6<b>\u672C\u6765\u5C31\u80FD\u76F4\u7EBF\u6263\u8FDB\u53BB</b>\uFF08\u8868\u9762\u62BD\u4E86 ${r.checked} \u4E2A\u70B9\u5168\u901A\uFF09\u2014\u2014 \u6309\u9700\u6253\u901A\u53EA\u4F1A\u524A\u6389\u4E92\u63D2\u90A3\u8584\u8584\u4E00\u5C42\uFF0C\u4E0D\u4F1A\u628A\u5165\u53E3\u62C9\u76F4\u3002`;
+    } else if (st === "pass") {
+      el.className = "fit-note good";
+      el.innerHTML = `\u6709 <b>${insideN} \u4E2A\u70B9</b>\u538B\u5728\u91CC\u9762\uFF08\u4E92\u63D2 ${ov.toFixed(1)} mm\xB3\uFF09\uFF0C\u4F46\u5165\u53E3\u591F\u5BBD \u2014\u2014 \u8D34\u5F62\u524A\u6389\u8FD9\u5C42\u5C31\u80FD\u88C5\uFF0C<b>\u4E0D\u7528\u6253\u901A</b>\u3002`;
+    } else {
+      el.className = "fit-note warn";
+      const why = ov > 0.5 ? `\u4E24\u4EF6\u4E92\u63D2 <b>${ov.toFixed(1)} mm\xB3</b>\uFF08\u8D34\u5F62\u4F1A\u524A\u6389\uFF09\uFF0C\u53E6\u5916\u8FD8\u6709 ${r.blocked} \u4E2A\u70B9\u662F\u771F\u88AB\u6321\u4F4F` : `<b>${r.blocked} \u5904\u771F\u88AB\u6321\u4F4F</b>\uFF08\u6700\u8FDC\u53EA\u80FD\u8D70 ${r.reach.toFixed(1)} mm\uFF09\u2014\u2014 \u5C31\u662F\u300C\u91CC\u9762\u5927\u3001\u53E3\u5B50\u5C0F\u300D\u7684\u5012\u6263`;
+      el.innerHTML = `\u73B0\u5728\u8FD9\u6837\u5206\u5F00\u6253\u5370\uFF1A${why}\u3002\u70B9\u300C\u751F\u6210\u300D\u4F1A\u5148\u628A\u4E92\u63D2\u524A\u6389\uFF0C\u53EA\u6709\u8FD9\u51E0\u5904\u6321\u8DEF\u7684\u624D\u62C9\u76F4\u6253\u901A\u3002<br><span style="opacity:.7">\u8868\u9762\u62BD\u6837 ${r.checked} \u4E2A\u70B9 \xB7 \u53EA\u9A8C\u76F4\u7EBF\u63D2\u5165</span>`;
+    }
+  } catch (e) {
+    el.className = "note";
+    el.textContent = "\u8FD9\u6761\u65B9\u5411\u68C0\u67E5\u5931\u8D25\uFF1A" + (e.message || e);
+  }
+  refreshHudFit();
+}
+function refreshHudFit() {
+  const el = $("#hudFit");
+  if (!el) return;
+  const r = state.assemble;
+  if (state.carveMode !== "wall" || !r || !state.a || !state.b) {
+    el.innerHTML = "";
+    return;
+  }
+  const st = r.status || (r.ok === true ? "pass" : r.ok === false ? "blocked" : "unknown");
+  if (st === "unknown") {
+    el.innerHTML = '<span class="warn">\u88C5\u914D\u6CA1\u7B97\u51C6</span>';
+  } else if (st === "pass") {
+    el.innerHTML = '<span class="ok">\u80FD\u76F4\u7EBF\u6263\u8FDB\u53BB</span>';
+  } else {
+    const reach = typeof r.reach === "number" ? r.reach.toFixed(1) : "?";
+    el.innerHTML = `<span class="warn">\u6709\u5012\u6263\uFF1A\u6700\u8FDC\u53EA\u8FDB ${reach} mm</span>`;
+  }
+}
+async function updateAutoPreview() {
   clearTimeout(state.autoPreviewTimer);
   state.autoPreviewTimer = null;
   const token = ++state.autoPreviewToken;
   const el = $("#autoPreviewNote");
+  updateAssemblyNote();
   if (state.step !== 3 || state.placeMode !== "auto" || !state.a || !state.b || !state.info || state.busy || state.split.mesh) {
     clearAutoPreview();
     return;
   }
   try {
     const params = getParams();
-    const n = cutNormal(state.info, params);
-    const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
-    let point = state.info.center.clone();
-    let plan = planPeg(bvhA, bvhB, point, n, params);
-    let moved = 0;
-    if (!plan.ok) {
-      const arr = placePegs(
-        state.a,
-        state.b,
-        state.info,
-        params.size,
-        params.depth,
-        1,
-        { sizeTol: params.sizeTol, depthTol: params.depthTol }
-      );
-      if (arr.length) {
-        point = arr[0].p.clone();
-        moved = point.distanceTo(state.info.center);
-        plan = planPeg(bvhA, bvhB, point, n, params);
-      }
+    if (autoCount() > 1) {
+      renderMultiAuto(params);
+      return;
     }
-    if (token !== state.autoPreviewToken) return;
     clearAutoPreview();
-    ghost.material.color.set(plan.ok ? 15909198 : 16273737);
+    const job = new AbortController();
+    pinPreviewJob = job;
+    if (el) {
+      el.className = "fit-note";
+      el.textContent = "\u6B63\u5728\u4FEE\u597D\u7684\u63A5\u53E3\u4E0A\u8BD5\u653E\u9500\u9489\u2026";
+    }
+    const result = await runJoint("pins", state.a, state.b, state.info, params, job.signal);
+    if (token !== state.autoPreviewToken || job.signal.aborted || state.step !== 3 || state.busy) return;
+    const plan = result.plans[0], point = plan.anchor, n = plan.axis;
+    const moved = point.distanceTo(state.info.center);
+    const off = false;
+    const dec = {
+      n,
+      plan,
+      point,
+      moved,
+      off,
+      planeMode: params.cutMode === "plane",
+      edge: moved < 0.01 ? "center" : "contact"
+    };
+    ghost.material.color.set(plan.ok ? off ? 16273737 : 15909198 : 16273737);
     ghost.material.opacity = 0.85;
     if (plan.ok) {
-      const bEnd = params.type === "plug" ? plan.probe.aB - 0.7 : plan.bEnd;
-      const display = { aEnd: plan.aEnd, bEnd, len: Math.max(0.2, bEnd - plan.aEnd) };
-      placeCylinder(ghost, display, params.size / 2, n, point, params);
+      placeCylinder(ghost, plan, params.size / 2, plan.axis || n, point, params);
       ghost.visible = true;
+      const ax = plan.axis || n;
+      state.autoPlan = previewPlanOf(dec, params);
       const ringPos = [[plan.probe.sA, COL_A]];
       if (params.type !== "plug") ringPos.push([plan.probe.sB, COL_B]);
       for (const [pos, col] of ringPos) {
@@ -60192,27 +62073,27 @@ function updateAutoPreview() {
           side: DoubleSide
         }));
         ring2.material.clippingPlanes = state.section ? [clipPlane] : null;
-        ring2.position.copy(pos).addScaledVector(n, 0.06);
-        ring2.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
+        ring2.position.copy(pos).addScaledVector(ax, 0.06);
+        ring2.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), ax);
         ring2.scale.setScalar(plan.hr);
         ring2.renderOrder = 1002;
         scene.add(ring2);
         state.autoRings.push(ring2);
       }
-      if (el) {
-        el.className = "fit-note good";
-        el.innerHTML = `\u81EA\u52A8\u4F4D\u7F6E\uFF1A<b>${moved < 0.05 ? "\u63A5\u89E6\u9762\u4E2D\u5FC3" : `\u5DF2\u5916\u79FB ${moved.toFixed(1)} mm`}</b> \xB7 \u5B54 \xD8${(params.size + params.sizeTol).toFixed(2)} \xB7 \u5B54\u6DF1 A ${plan.holeA.toFixed(1)} / B ${plan.holeB.toFixed(1)} \xB7 \u9500\u957F ${plan.len.toFixed(1)} mm` + (plan.limited ? '<br><span class="warn">\u90E8\u5206\u5B54\u6DF1\u53D7\u6750\u6599\u58C1\u539A\u9650\u5236\uFF0C\u5DF2\u81EA\u52A8\u6536\u77ED</span>' : "") + ($("#clearFit") && $("#clearFit").checked && state.cutMode !== "plane" ? '<br><span class="muted">\u751F\u6210\u65F6\u4F1A\u6309\u300C\u6D88\u9664\u4E92\u5D4C\u300D\u540E\u7684\u914D\u5408\u9762\u518D\u5FAE\u8C03\u4E00\u6B21</span>' : "");
-      }
     } else {
-      const fake = { aEnd: -params.depth, bEnd: params.depth, len: params.depth * 2 };
-      placeCylinder(ghost, fake, params.size / 2, n, state.info.center, params);
-      ghost.visible = true;
-      if (el) {
-        el.className = "fit-note warn";
-        el.innerHTML = `<span class="warn">\u81EA\u52A8\u4F4D\u7F6E\u4E0D\u53EF\u7528\uFF1A${esc(plan.reason || "\u63A5\u89E6\u9762\u592A\u5C0F")}</span><br>\u628A\u76F4\u5F84 / \u6DF1\u5EA6\u6539\u5C0F\uFF0C\u6216\u5207\u5230\u300C\u624B\u52A8\u653E\u7F6E\u300D\u81EA\u5DF1\u70B9\u4E00\u4E2A\u4F4D\u7F6E\u3002`;
-      }
+      ghost.visible = false;
+    }
+    const note = previewNote(dec, {
+      params,
+      clearFit: !!($("#clearFit") && $("#clearFit").checked),
+      cutMode: state.cutMode
+    });
+    if (el) {
+      el.className = note.cls;
+      el.innerHTML = note.html;
     }
   } catch (e) {
+    if (e.name === "AbortError" || token !== state.autoPreviewToken) return;
     console.error(e);
     if (el) {
       el.className = "fit-note warn";
@@ -60228,7 +62109,9 @@ function disposeCutPreviewMeshes() {
   }
   state.cutPreviewMeshes = [];
 }
+var previewJob = null;
 function clearCutPreview() {
+  previewJob?.abort();
   clearTimeout(state.cutPreviewTimer);
   state.cutPreviewTimer = null;
   state.cutPreviewToken++;
@@ -60240,10 +62123,13 @@ function clearCutPreview() {
   }
 }
 function scheduleCutPreview(delay = 220) {
+  previewJob?.abort();
+  state.cutPreviewToken++;
   clearTimeout(state.cutPreviewTimer);
   state.cutPreviewTimer = setTimeout(updateCutPreview3D, delay);
 }
 function updateCutPreview3D() {
+  previewJob?.abort();
   clearTimeout(state.cutPreviewTimer);
   const token = ++state.cutPreviewToken;
   disposeCutPreviewMeshes();
@@ -60258,7 +62144,7 @@ function updateCutPreview3D() {
     legend.textContent = "\u8BA1\u7B97\u5207\u524A\u8303\u56F4\u2026";
   }
   const previewA = state.a, previewB = state.b, previewInfo = state.info;
-  state.cutPreviewTimer = setTimeout(() => {
+  state.cutPreviewTimer = setTimeout(async () => {
     if (token !== state.cutPreviewToken) return;
     const valid = state.step === 3 && state.a === previewA && state.b === previewB && state.info === previewInfo && !state.split.mesh && !(box && !box.checked);
     if (!valid) {
@@ -60270,8 +62156,10 @@ function updateCutPreview3D() {
     }
     let res;
     try {
-      res = previewCarve(previewA, previewB, previewInfo, getParams());
+      previewJob = new AbortController();
+      res = await runJoint("preview", previewA, previewB, previewInfo, getParams(), previewJob.signal);
     } catch (e) {
+      if (token !== state.cutPreviewToken || e.name === "AbortError") return;
       console.error(e);
       if (legend) legend.textContent = "\u5207\u524A\u9884\u89C8\u5931\u8D25\uFF1A" + e.message;
       return;
@@ -60285,7 +62173,7 @@ function updateCutPreview3D() {
       return;
     }
     for (const it of res.items) {
-      const color = res.mode === "carve" ? res.side === "B" ? COL_B : COL_A : it.kind === "A" ? COL_B : COL_A;
+      const color = res.mode === "carve" ? res.side === "B" ? COL_B : COL_A : it.kind === "A" ? COL_A : COL_B;
       const m = new Mesh(it.geo, new MeshBasicMaterial({
         color,
         transparent: true,
@@ -60303,13 +62191,19 @@ function updateCutPreview3D() {
       if (res.mode === "carve") {
         const isB = res.side === "B";
         const label = isB ? "\u84DD\u8272\u51CF\u53BB\u7EA2\u8272" : "\u7EA2\u8272\u51CF\u53BB\u84DD\u8272";
-        const cutPart = isB ? "\u7EA2\u8272\u4EF6" : "\u84DD\u8272\u4EF6";
-        const keepPart = isB ? "\u84DD\u8272\u4EF6" : "\u7EA2\u8272\u4EF6";
-        legend.innerHTML = `<i class="cdot ${isB ? "b" : "a"}"></i><b class="${isB ? "b" : "a"}">${label}</b>\uFF1A${cutPart}\u88AB\u524A <b>${res.volume.toFixed(1)} mm\xB3</b>\uFF0C${keepPart} \u4FDD\u6301\u539F\u5F62`;
+        const rk = isB ? "b" : "a";
+        const other = isB ? "a" : "b";
+        legend.innerHTML = `${badgeHtml(rk)}<b class="${rk}">${label}</b>\uFF1A${roleLabel(rk)}\u88AB\u524A <b>${res.volume.toFixed(1)} mm\xB3</b>\uFF0C${roleLabel(other)}\u4FDD\u6301\u539F\u5F62`;
+      } else if (res.mode === "wall") {
+        const isB = res.side === "B";
+        const rk = isB ? "b" : "a";
+        const pct = res.removedPct != null ? `\uFF08\u5360\u8FD9\u4EF6 ${res.removedPct.toFixed(1)}%\uFF09` : "";
+        const tail = res.stage === "shape" ? "\u53EA\u524A\u4E92\u63D2\u90A3\u5C42\uFF0C\u5165\u53E3\u6CA1\u62C9\u76F4" : res.stage === "unknown" ? "\u88C5\u914D\u68C0\u67E5\u672A\u5B8C\u6210\uFF0C\u4EC5\u524A\u4E92\u63D2\u5C42" : "\u5165\u53E3\u5DF2\u62C9\u76F4\u6253\u901A";
+        legend.innerHTML = `${badgeHtml(rk)}<b class="${rk}">${roleName(rk)}</b>\u88AB\u524A <b>${res.volume.toFixed(1)} mm\xB3</b>${pct} \xB7 ${tail} \xB7 \u95F4\u9699 ${(getParams().clearance || 0).toFixed(2)} mm`;
       } else {
         const va = res.items.filter((it) => it.kind === "A").reduce((s, it) => s + it.volume, 0);
         const vb = res.items.filter((it) => it.kind === "B").reduce((s, it) => s + it.volume, 0);
-        legend.innerHTML = `<i class="cdot b"></i><b class="b">\u7EA2\u8272\u4EF6</b>\u88AB\u524A <b>${va.toFixed(1)} mm\xB3</b>\u3000<i class="cdot a"></i><b class="a">\u84DD\u8272\u4EF6</b>\u88AB\u524A <b>${vb.toFixed(1)} mm\xB3</b>\u3000\u95F4\u9699 ${(getParams().clearance || 0).toFixed(2)} mm`;
+        legend.innerHTML = `${badgeHtml("a")}<b class="a">${roleLabel("a")}</b>\u88AB\u524A <b>${va.toFixed(1)} mm\xB3</b>\u3000${badgeHtml("b")}<b class="b">${roleLabel("b")}</b>\u88AB\u524A <b>${vb.toFixed(1)} mm\xB3</b>\u3000\u95F4\u9699 ${(getParams().clearance || 0).toFixed(2)} mm`;
       }
     }
   }, 40);
@@ -60591,10 +62485,10 @@ function renderSplitStatus(pv) {
   }
   const cm3 = (v) => (v / 1e3).toFixed(2) + " cm\xB3";
   const stats = pv.stats || {};
-  let html = `<i class="cdot cut"></i>\u5C06\u88AB\u952F\u6389 <b>${pv.kerfVolume.toFixed(1)} mm\xB3</b>`;
+  let html = `${badgeHtml("cut")}\u5C06\u88AB\u952F\u6389 <b>${pv.kerfVolume.toFixed(1)} mm\xB3</b>`;
   if (pv.separated) {
     st.className = "fit-note good";
-    html += `<br>\u7ED3\u679C\uFF1A\u5207\u6210 <b>${stats.solidCount}</b> \u4EF6\u3000<i class="cdot a"></i>A \u4FA7 <b>${cm3(pv.volA)}</b>\u3000<i class="cdot b"></i>B \u4FA7 <b>${cm3(pv.volB)}</b>`;
+    html += `<br>\u7ED3\u679C\uFF1A\u5207\u6210 <b>${stats.solidCount}</b> \u4EF6\u3000${badgeHtml("a")}${roleName("a")}\u4FA7 <b>${cm3(pv.volA)}</b>\u3000${badgeHtml("b")}${roleName("b")}\u4FA7 <b>${cm3(pv.volB)}</b>`;
     if (stats.groupMode === "main-vs-rest") {
       html += `<br><span class="warn">\u6309\u4F4D\u7F6E\u5206\u4E0D\u51FA\u4E24\u4FA7\uFF0C\u5DF2\u6309\u300C\u4E3B\u4F53 / \u5176\u4F59\u300D\u5F52\u7EC4</span>`;
     }
@@ -60825,18 +62719,13 @@ async function confirmSplit() {
   setLoading(true, "\u5207\u5272\u4E2D\u2026");
   await new Promise((r) => setTimeout(r, 30));
   try {
-    for (let i3 = state.history.length - 1; i3 >= 0; i3--) {
-      const h = state.history[i3];
-      if (h.a === mesh || h.b === mesh) {
-        state.history.splice(i3, 1);
-        restoreGroup(h);
-      }
+    for (const i3 of recordsTouching(state.history, mesh)) {
+      const [h] = state.history.splice(i3, 1);
+      restoreGroup(h);
     }
-    state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
-    clearGenRings();
+    afterRollback();
     clearAutoPreview();
     clearCutPreview();
-    updateHistoryUI();
     const res = splitLocal(mesh, cutter);
     const parentName = mesh.name;
     const mk = (geo, name) => {
@@ -60861,9 +62750,8 @@ async function confirmSplit() {
       exitSplit();
       state.a = A;
       state.b = B;
-      updateColors();
-      renderParts();
-      updateStats();
+      refresh.mark(["colors", "parts", "stats"]);
+      refresh.flush();
       setStep(2);
       await analyze({ point: cutter.point, normal: cutter.normal, radius: cutter.radius, kerf: s.kerf });
       unlockStep(3);
@@ -60882,9 +62770,8 @@ async function confirmSplit() {
       if (state.b === mesh) state.b = m;
       state.splitHistory.push({ name: parentName, prev: mesh, next: [m], kind: "slot" });
       exitSplit();
-      updateColors();
-      renderParts();
-      updateStats();
+      refresh.mark(["colors", "parts", "stats"]);
+      refresh.flush();
       if (res.fake) {
         toast(`\u8FD9\u4E00\u5200\u6CA1\u628A\u6A21\u578B\u5207\u65AD\uFF1A\u5207\u5200\u8303\u56F4\uFF08\u4F5C\u7528\u534A\u5F84 ${s.radius.toFixed(0)} mm\uFF09\u53EA\u76D6\u4F4F\u4E86\u4E00\u90E8\u5206\uFF0C\u53EA\u5F00\u4E86\u4E00\u9053 ${s.kerf.toFixed(2)} mm \u7684\u69FD\u3002\u70B9\u300C\u52A0\u5927\u8303\u56F4\u300D\u6216\u628A\u5708\u753B\u5728\u66F4\u7EC6\u7684\u4F4D\u7F6E\u518D\u8BD5`, "err");
       } else {
@@ -60908,34 +62795,28 @@ function undoSplit() {
   }
   if (state.busy) return;
   for (const m of rec.next) {
-    for (let i3 = state.history.length - 1; i3 >= 0; i3--) {
-      const h = state.history[i3];
-      if (h.a === m || h.b === m) {
-        state.history.splice(i3, 1);
-        restoreGroup(h);
-      }
+    for (const i3 of recordsTouching(state.history, m)) {
+      const [h] = state.history.splice(i3, 1);
+      restoreGroup(h);
     }
     scene.remove(m);
     state.parts = state.parts.filter((p) => p !== m);
     if (m.geometry) m.geometry.dispose();
     if (m.material) m.material.dispose();
   }
-  const prev2 = rec.prev;
-  if (prev2.material) prev2.material.opacity = 1;
-  scene.add(prev2);
-  if (!state.parts.includes(prev2)) state.parts.push(prev2);
-  state.a = prev2;
+  const prev = rec.prev;
+  if (prev.material) prev.material.opacity = 1;
+  scene.add(prev);
+  if (!state.parts.includes(prev)) state.parts.push(prev);
+  state.a = prev;
   state.b = null;
   state.info = null;
-  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
-  clearGenRings();
+  state.overlap = null;
+  afterRollback();
   clearAutoPreview();
   clearCutPreview();
-  updateColors();
-  renderParts();
-  updateStats();
-  updateHistoryUI();
-  updateSplitUndoButton();
+  refresh.mark(["colors", "parts", "stats", "history", "interface", "splitUndo"]);
+  refresh.flush();
   toast(`\u5DF2\u64A4\u9500\u5207\u5272\uFF1A${rec.name} \u6062\u590D\u539F\u6837`);
 }
 var lassoCanvas = $("#lasso");
@@ -60978,34 +62859,6 @@ window.addEventListener("keydown", (e) => {
     cancelLasso();
   }
 });
-function minEnclosingCircle(pts) {
-  let cx = 0, cy = 0;
-  for (const p of pts) {
-    cx += p.x;
-    cy += p.y;
-  }
-  cx /= pts.length;
-  cy /= pts.length;
-  let r = 0;
-  for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
-  for (let it = 0; it < 24; it++) {
-    let far = null, fd3 = -1;
-    for (const p of pts) {
-      const d = Math.hypot(p.x - cx, p.y - cy);
-      if (d > fd3) {
-        fd3 = d;
-        far = p;
-      }
-    }
-    if (fd3 <= r + 1e-6) break;
-    const t = (fd3 - r) / (2 * fd3);
-    cx += (far.x - cx) * t;
-    cy += (far.y - cy) * t;
-    r = 0;
-    for (const p of pts) r = Math.max(r, Math.hypot(p.x - cx, p.y - cy));
-  }
-  return { x: cx, y: cy, r };
-}
 function drawLassoPath(alpha = 1, pts = lasso.pts, circ = null) {
   if (!lctx) return;
   lctx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
@@ -61122,15 +62975,6 @@ function sampleCircleHits(cx, cy, R, mesh, rect) {
     }
   }
   return pts;
-}
-function verticalNormal(camDir) {
-  const n = new Vector3().crossVectors(camDir, new Vector3(0, 0, 1));
-  if (n.lengthSq() < 1e-8) return new Vector3(1, 0, 0);
-  return n.normalize();
-}
-function pickSign(v, camDir) {
-  const u = v.clone().normalize();
-  return u.dot(camDir) > 0 ? u.negate() : u;
 }
 function finishLasso() {
   if (!state.split.mesh) {
@@ -61423,13 +63267,9 @@ function ringAllPoints() {
   return { pts, nrm };
 }
 function ringThin() {
-  const all = [];
-  for (const st of ring.strokes) for (const q of st.pts) all.push(q);
-  if (all.length <= RING_MAX_POINTS) return;
-  const keep = /* @__PURE__ */ new Set([0, all.length - 1]);
-  const step = (all.length - 1) / (RING_MAX_POINTS - 1);
-  for (let i3 = 1; i3 < RING_MAX_POINTS - 1; i3++) keep.add(Math.round(i3 * step));
-  for (const st of ring.strokes) st.pts = st.pts.filter((q) => keep.has(all.indexOf(q)));
+  const total = ring.strokes.reduce((n, st) => n + st.pts.length, 0);
+  if (total <= RING_MAX_POINTS) return;
+  ring.strokes = thinStrokes(ring.strokes, RING_MAX_POINTS);
 }
 function ringBeginStroke(e) {
   const r = canvas.getBoundingClientRect();
@@ -61606,10 +63446,10 @@ function recomputeRing(withPreview) {
     sec = null;
   }
   ring.section = sec;
-  if (sec && sec.radius >= 1 && sec.radius <= Math.max(radius * 8, 14)) {
+  if (acceptSectionRadius(sec && sec.radius, radius)) {
     point = sec.point.clone();
     radius = sec.radius;
-    if (sec.normal && sec.normal.dot(normal) > 0) normal = sec.normal.clone();
+    if (adoptSectionNormal(sec.normal, normal)) normal = sec.normal.clone();
   } else if (sec) {
     refineNote = "section-rejected";
   }
@@ -61622,7 +63462,7 @@ function recomputeRing(withPreview) {
         { point, normal, radius, kerf: s.kerf, shape: s.shape },
         { grow: 1.15, pad: 0.5, minR: 2, passes: 2 }
       );
-      if (ref && ref.radius <= radius * 1.35 && ref.radius >= fit.ringRadius * 0.8) {
+      if (ref && acceptRefinedRadius(ref.radius, radius, fit.ringRadius)) {
         point = ref.point.clone();
         normal = ref.normal.clone();
         radius = ref.radius;
@@ -61667,16 +63507,19 @@ function runRingPreview(force = false) {
   try {
     run();
     const chk = ring.diag && ring.diag.chk;
-    if (pv && pv.ok && !pv.separated && chk && chk.sectionBigger) {
-      const nr = Math.min((chk.maxR2 || 0) * 1.15, ring.fit.ringRadius * 2.2);
-      if (nr > cutter.radius * 1.05) {
-        if (pv.kerf && pv.kerf.geo) pv.kerf.geo.dispose();
-        if (pv.geoSmall) pv.geoSmall.dispose();
-        ringApplyCutter(ring.fit.point, ring.fit.normal, nr);
-        cutter = cutterOf();
-        grown = true;
-        run();
-      }
+    const nr = suggestGrowRadius({
+      preview: pv,
+      check: chk,
+      ringRadius: ring.fit.ringRadius,
+      currentRadius: cutter.radius
+    });
+    if (nr != null) {
+      if (pv.kerf && pv.kerf.geo) pv.kerf.geo.dispose();
+      if (pv.geoSmall) pv.geoSmall.dispose();
+      ringApplyCutter(ring.fit.point, ring.fit.normal, nr);
+      cutter = cutterOf();
+      grown = true;
+      run();
     }
   } catch (e) {
     pv = { ok: false, error: e.message || String(e), stats: null };
@@ -61751,7 +63594,7 @@ function updateRingStatus() {
     html = pv.fake ? `\u8FD9\u4E00\u5200<b>\u6CA1\u5207\u65AD</b>\uFF1A\u5207\u5200\u8303\u56F4\uFF08\u4F5C\u7528\u534A\u5F84 ${state.split.radius.toFixed(0)} mm\uFF09\u53EA\u76D6\u4F4F\u4E86\u4E00\u90E8\u5206\u3002\u70B9\u300C\u52A0\u5927\u8303\u56F4\u300D\uFF0C\u6216\u628A\u5708\u753B\u5728<b>\u66F4\u7EC6</b>\u7684\u4F4D\u7F6E` : "\u8FD9\u4E00\u5200<b>\u6CA1\u5207\u65AD</b>\uFF0C\u53EA\u5F00\u4E86\u4E00\u6761\u69FD\u3002\u628A\u5708\u753B\u5728<b>\u66F4\u7EC6</b>\u7684\u4F4D\u7F6E\uFF0C\u6216\u70B9\u300C\u52A0\u5927\u8303\u56F4\u300D";
   } else if (pv && !pv.ok) {
     cls = "fit-note warn";
-    html = "\u8FD9\u4E00\u5200\u7B97\u4E0D\u51FA\u6765\uFF1A" + esc(pv.error || "\u672A\u77E5\u539F\u56E0") + "\u3002\u70B9\u300C\u64A4\u9500\u4E0A\u4E00\u7B14\u300D\u91CD\u753B";
+    html = "\u8FD9\u4E00\u5200\u7B97\u4E0D\u51FA\u6765\uFF1A" + esc2(pv.error || "\u672A\u77E5\u539F\u56E0") + "\u3002\u70B9\u300C\u64A4\u9500\u4E0A\u4E00\u7B14\u300D\u91CD\u753B";
   } else if (f.warnings.includes("method-line")) {
     cls = "fit-note warn";
     html = "\u8FD9\u4E00\u7B14\u592A\u77ED\u3001\u5224\u65AD\u4E0D\u51FA\u300C\u4E00\u5708\u300D\uFF0C\u5DF2\u6309<b>\u300C\u6CBF\u753B\u7684\u7EBF\u5207\u4E00\u5200\u300D</b>\u5904\u7406\u3002\u60F3\u5207\u4E00\u5708\u8BF7\u56F4\u7740\u90E8\u4F4D\u753B\u4E00\u6574\u5708";
@@ -61849,18 +63692,15 @@ function endRing(keep = true) {
 }
 function restoreCurrentPair() {
   if (!state.a || !state.b) return false;
-  const idx = state.history.findIndex((h) => h.a === state.a && h.b === state.b);
-  if (idx < 0) return false;
-  const extra = state.history.length - 1 - idx;
-  while (state.history.length > idx) restoreGroup(state.history.pop());
-  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
-  clearGenRings();
+  const r = rollbackPair(state.history, state.a, state.b);
+  if (!r.found) return false;
+  for (const h of r.removed) restoreGroup(h);
+  afterRollback();
   updateColors();
-  if (extra > 0) toast(`\u4E3A\u4FDD\u8BC1\u4E00\u81F4\uFF0C\u5DF2\u8FDE\u540C\u540E\u9762\u7684 ${extra} \u7EC4\u4E00\u8D77\u56DE\u9000`);
+  if (r.extra > 0) toast(`\u4E3A\u4FDD\u8BC1\u4E00\u81F4\uFF0C\u5DF2\u8FDE\u540C\u540E\u9762\u7684 ${r.extra} \u7EC4\u4E00\u8D77\u56DE\u9000`);
   state.info = analyzeContact(state.a, state.b);
   state.overlap = state.info ? measureOverlap(state.a, state.b) : null;
   renderInterfaceInfo();
-  updateHistoryUI();
   updateStats();
   return true;
 }
@@ -61877,6 +63717,9 @@ function setStep(n) {
   document.querySelectorAll(".step-card").forEach((c) => {
     c.classList.toggle("hidden", +c.dataset.for !== n);
   });
+  enter(document.querySelector(`.step-card[data-for="${n}"]`), "step");
+  const stepLabel = document.querySelector(`#stepper .step[data-step="${n}"] span`);
+  announce(`\u7B2C ${n} \u6B65 \xB7 ${(stepLabel && stepLabel.textContent || "").trim() || "\u5F53\u524D\u6B65\u9AA4"}`);
   document.querySelectorAll("#hud .hud-step").forEach((el, i3) => {
     el.classList.toggle("on", i3 + 1 === n);
     el.classList.toggle("done", i3 + 1 < n);
@@ -61888,6 +63731,7 @@ function setStep(n) {
     if (state.exploded) setExplode(false);
     restoreCurrentPair();
     if (state.placeMode === "manual" && state.info) focusOnInterface(1.3);
+    renderMultiFit();
   }
   if (n === 3) updateCutPreview();
   else {
@@ -61941,7 +63785,7 @@ function renderInterfaceInfo() {
   const ov = state.overlap;
   const warn2 = ov !== null && ov > 0.5;
   el.className = "fit-note " + (warn2 ? "warn" : "good");
-  el.innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b>` + (warn2 ? `<br><span class="warn">\u4E24\u4EF6\u4E92\u5D4C ${ov.toFixed(1)} mm\xB3</span>\uFF1A\u76F4\u63A5\u6253\u5370\u4F1A\u88C5\u4E0D\u8FDB\u53BB\uFF0C\u7B2C 3 \u6B65\u4F1A\u81EA\u52A8\u76F8\u51CF\u4FEE\u6389\u3002` : `<br><span class="good">\u4E24\u4EF6\u65E0\u4E92\u5D4C\uFF08${(ov || 0).toFixed(1)} mm\xB3\uFF09</span>\uFF0C\u53EF\u76F4\u63A5\u52A0\u9500\u9489\u3002`);
+  el.innerHTML = `<b class="a">A ${esc2(state.a.name)}</b> \u2194 <b class="b">B ${esc2(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b>` + (warn2 ? `<br><span class="warn">\u4E24\u4EF6\u4E92\u5D4C ${ov.toFixed(1)} mm\xB3</span>\uFF1A\u76F4\u63A5\u6253\u5370\u4F1A\u88C5\u4E0D\u8FDB\u53BB\uFF0C\u7B2C 3 \u6B65\u4F1A\u81EA\u52A8\u76F8\u51CF\u4FEE\u6389\u3002` : `<br><span class="good">\u4E24\u4EF6\u65E0\u4E92\u5D4C\uFF08${(ov || 0).toFixed(1)} mm\xB3\uFF09</span>\uFF0C\u53EF\u76F4\u63A5\u52A0\u9500\u9489\u3002`);
 }
 function updateStepButtons() {
   const ready = !!(state.a && state.b && state.info);
@@ -62042,7 +63886,7 @@ async function analyze(cutPlane = null) {
     state.info = info;
     state.overlap = measureOverlap(selA, selB);
     $("#selectionHud").classList.remove("hidden");
-    $("#selectionHud").innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b> \xB7 ${info.count} \u89E6\u70B9 \xB7 RMS ${info.rms.toFixed(2)} \xB7 ${info.area.toFixed(0)} mm\xB2` + (info.fromCut ? ' \xB7 <span class="ok">\u6309\u8FD9\u4E00\u5200\u7684\u5207\u9762</span>' : "") + (state.overlap > 0.5 ? ` \xB7 <span class="warn">\u4E92\u5D4C ${state.overlap.toFixed(1)} mm\xB3</span>` : "");
+    $("#selectionHud").innerHTML = `${badgeHtml("a")}<b class="a">${esc2(state.a.name)}</b> \u2194 ${badgeHtml("b")}<b class="b">${esc2(state.b.name)}</b> \xB7 ${info.count} \u89E6\u70B9 \xB7 RMS ${info.rms.toFixed(2)} \xB7 ${info.area.toFixed(0)} mm\xB2` + (info.fromCut ? ' \xB7 <span class="ok">\u6309\u8FD9\u4E00\u5200\u7684\u5207\u9762</span>' : "") + (state.overlap > 0.5 ? ` \xB7 <span class="warn">\u4E92\u5D4C ${state.overlap.toFixed(1)} mm\xB3</span>` : "") + ' \xB7 <span id="hudFit"></span>';
     renderInterfaceInfo();
     unlockStep(3);
     updateStepButtons();
@@ -62056,7 +63900,7 @@ async function analyze(cutPlane = null) {
     state.info = null;
     updateStepButtons();
     $("#selectionHud").classList.remove("hidden");
-    $("#selectionHud").innerHTML = `<b class="a">A</b> \u2194 <b class="b">B</b><br><span style="color:#ffb4b0">${esc(e.message)}</span>`;
+    $("#selectionHud").innerHTML = `${badgeHtml("a")}A \u2194 ${badgeHtml("b")}B<br><span style="color:#ffb4b0">\u2715 ${esc2(e.message)}</span>`;
     toast(e.message, "err");
   } finally {
     if (token === state.analyzeToken) setLoading(false);
@@ -62081,11 +63925,15 @@ function getParams() {
     clearInterference: $("#clearFit") ? $("#clearFit").checked : true,
     clearance: Math.min(1, Math.max(0, num("#clearance", 0.2))),
     carveSide: $("#carveSide") ? $("#carveSide").value : "B",
+    extras: state.multiFit ? [...state.multiFit] : [],
     cutMode: state.cutMode,
     cutSize: Math.max(3, num("#cutSize", 16)),
     cutTiltU: num("#cutTiltU", 0),
     cutTiltV: num("#cutTiltV", 0),
-    cutOffset: num("#cutOffset", 0)
+    cutOffset: num("#cutOffset", 0),
+    carveMode: state.carveMode === "wall" ? "wall" : "shape",
+    wallDepth: state.wallDepth > 0 ? state.wallDepth : null,
+    wallFlip: !!state.wallFlip
   };
 }
 async function doGenerate() {
@@ -62101,19 +63949,46 @@ async function doGenerate() {
     if (state.placeMode === "manual") {
       if (!state.manual.length) throw new Error("\u624B\u52A8\u6A21\u5F0F\u4E0B\u8BF7\u5148\u5728\u63A5\u53E3\u4E0A\u70B9\u51E0\u6839\u9500\u9489");
       params.positions = state.manual.map((q) => q.clone());
+      params.axes = state.plans.map((pl) => pl && pl.axis ? pl.axis.clone() : null);
       params.count = state.manual.length;
+    } else {
+      params.count = autoCount();
+      pinPreviewJob?.abort();
     }
-    const keepIsolate = state.isolate;
-    const prevIdx = state.history.findIndex((h) => h.a === state.a && h.b === state.b);
-    const prev2 = prevIdx >= 0 ? state.history[prevIdx] : null;
-    if (restoreCurrentPair() && !state.info) {
-      throw new Error("\u56DE\u9000\u65E7\u7ED3\u679C\u540E\u68C0\u6D4B\u4E0D\u5230\u63A5\u89E6\u9762\uFF0C\u8BF7\u91CD\u65B0\u9009\u4E00\u6B21\u5173\u8282");
+    clearCutPreview();
+    const a = state.a, b = state.b, info = state.info;
+    const targets = [a, b, ...params.extras];
+    const current = targets.map((part) => part.geometry);
+    const prevIdx = findPairIndex(state.history, a, b);
+    const original = /* @__PURE__ */ new Map();
+    if (prevIdx >= 0) for (const entry of state.history.slice(prevIdx).reverse()) {
+      original.set(entry.a, entry.oldA);
+      original.set(entry.b, entry.oldB);
+      for (const e of entry.extras || []) original.set(e.part, e.oldGeo);
     }
+    const source = (part) => ({ geometry: original.get(part) || part.geometry });
+    const inputA = source(a), inputB = source(b);
+    const inputInfo = prevIdx >= 0 ? analyzeContact(inputA, inputB) : info;
+    if (!inputInfo) throw new Error("\u539F\u4EF6\u4E0A\u68C0\u6D4B\u4E0D\u5230\u63A5\u89E6\u9762\uFF0C\u8BF7\u91CD\u65B0\u9009\u4E00\u6B21\u5173\u8282");
+    const extras = params.extras.map(source);
+    const res = await runJoint("generate", inputA, inputB, inputInfo, { ...params, extras });
+    if (state.a !== a || state.b !== b || state.info !== info || targets.some((part, i3) => part.geometry !== current[i3])) {
+      throw new Error("\u8BA1\u7B97\u671F\u95F4\u96F6\u4EF6\u5DF2\u66F4\u6362\uFF0C\u8BF7\u91CD\u65B0\u751F\u6210");
+    }
+    for (const item of res.extraResults) item.part = params.extras[extras.indexOf(item.part)];
+    if (prevIdx >= 0) restoreCurrentPair();
     resetView();
-    const res = generate(state.a, state.b, state.info, params);
     const oldA = state.a.geometry, oldB = state.b.geometry;
     state.a.geometry = res.geoA;
     state.b.geometry = res.geoB;
+    const extraOld = [];
+    for (const r of res.extraResults || []) {
+      if (!r || !r.geo || !r.part) continue;
+      extraOld.push({ part: r.part, oldGeo: r.part.geometry });
+      r.part.geometry = r.geo;
+      r.part.geometry.computeBoundingBox?.();
+      r.part.geometry.computeBoundingSphere?.();
+    }
     const added = [];
     res.dowelGeos.forEach((g, i3) => {
       const d = new Mesh(g, matDowel.clone());
@@ -62124,17 +63999,24 @@ async function doGenerate() {
       state.dowels.push(d);
       added.push(d);
     });
-    state.history.push({
+    const vst = statusFromResult(res);
+    const vj = makeJoint({
+      status: vst.status,
+      issues: vst.issues,
       a: state.a,
       b: state.b,
       oldA,
       oldB,
       dowels: added,
+      extras: extraOld,
       params,
       positions: res.positions,
       placeMode: state.placeMode
     });
+    stampJoint(vj, { id: nextJointId(allJoints()), createdAt: Date.now() });
+    state.history.push(vj);
     state.lastPegs = res.positions;
+    state.lastRes = res;
     addGenRings(res);
     showResult(res, params, performance.now() - t0);
     $("#btnExport").disabled = false;
@@ -62153,48 +64035,13 @@ async function doGenerate() {
     clearCutPreview();
     updateColors();
     updateHistoryUI();
-    $("#selectionHud").innerHTML = `<b class="a">A ${esc(state.a.name)}</b> \u2194 <b class="b">B ${esc(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b><br>` + (res.cutApplied ? `<span style="color:var(--info)">\u5DF2\u5E73\u9762\u5207\u5272 ${res.cutArea} mm\xB2 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : res.overlapBefore > 0.5 ? `<span style="color:var(--ok)">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : `<span style="color:var(--ok)">\u63A5\u53E3\u8D34\u5408</span>`);
+    $("#selectionHud").innerHTML = `${badgeHtml("a")}<b class="a">${esc2(state.a.name)}</b> \u2194 ${badgeHtml("b")}<b class="b">${esc2(state.b.name)}</b><br>\u63A5\u89E6\u70B9 <b>${state.info.count}</b> \xB7 \u5E73\u9762\u5EA6 RMS <b>${state.info.rms.toFixed(2)} mm</b> \xB7 \u9762\u79EF <b>${state.info.area.toFixed(0)} mm\xB2</b><br>` + (res.cutApplied ? `<span style="color:var(--info)">\u5DF2\u5E73\u9762\u5207\u5272 ${res.cutArea} mm\xB2 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : res.carveMode === "wall" ? res.wall && res.wall.stage === "shape" ? `<span style="color:var(--ok)">\u53EA\u524A\u4E86\u4E92\u63D2\u90A3\u5C42 ${res.carved.toFixed(1)} mm\xB3\uFF08${(res.wall.removedPct || 0).toFixed(1)}%\uFF09\xB7 \u5165\u53E3\u4E0D\u7528\u653E\u5927 \xB7 \u80FD\u6263\u8FDB\u53BB</span>` : res.wall && res.wall.stage === "unknown" ? `<span style="color:var(--warn,#D97706)">\u53EA\u524A\u4E86\u4E92\u63D2\u90A3\u5C42 ${res.carved.toFixed(1)} mm\xB3 \xB7 \u88C5\u914D\u68C0\u67E5\u6CA1\u7B97\u51C6\uFF0C\u6CA1\u6709\u8D38\u7136\u6253\u901A</span>` : `<span style="color:var(--ok)">\u6309\u9700\u6253\u901A ${res.carved.toFixed(1)} mm\xB3\uFF08${(res.wall && res.wall.removedPct || 0).toFixed(1)}%\uFF09\xB7 \u95F4\u9699 ${res.clearance} mm</span>` + (res.wall && res.wall.suspect ? '<br><span style="color:var(--bad)">\u524A\u5F97\u6709\u70B9\u591A\uFF0C\u516B\u6210\u662F\u8BA9\u4F4D\u65B9\u5411\u9009\u53CD\u4E86 \u2014\u2014 \u70B9\u300C\u63D2\u5165\u65B9\u5411\u300D\u7FFB\u56DE\u6765\u8BD5\u8BD5</span>' : "") + (res.assemble && res.assemble.status === "blocked" ? `<br><span style="color:var(--bad)">\u8FD8\u6709 ${res.assemble.blocked} \u5904\u6321\u7740\uFF08\u6700\u8FDC\u53EA\u80FD\u8D70 ${res.assemble.reach} mm\uFF09\u2014\u2014 \u8FD9\u4EF6\u6A21\u578B\u5165\u53E3\u6BD4\u6700\u7C97\u5904\u8FD8\u7A84\uFF0C\u5F97\u62C6\u4EF6\u6216\u6539\u7528\u5E73\u9762\u5207\u5272</span>` : res.assemble && res.assemble.status === "pass" ? '<br><span style="color:var(--ok)">\u5165\u53E3\u5DF2\u653E\u5F00\uFF1A\u80FD\u76F4\u7EBF\u6263\u8FDB\u53BB</span>' : res.assemble ? `<br><span style="color:var(--warn,#D97706)">\u88C5\u914D\u68C0\u67E5\u6CA1\u7B97\u51C6\uFF1A${esc2(res.assemble.reason || "\u539F\u56E0\u4E0D\u660E")}</span>` : "") : res.overlapBefore > 0.5 ? `<span style="color:var(--ok)">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3 \xB7 \u95F4\u9699 ${res.clearance} mm</span>` : `<span style="color:var(--ok)">\u63A5\u53E3\u8D34\u5408</span>`) + ((res.extraResults || []).filter((r) => r.removed > 0.01).length ? `<br><span style="color:var(--ok)">\u53E6\u6709 ${(res.extraResults || []).filter((r) => r.removed > 0.01).length} \u4EF6\u4E00\u8D77\u8BA9\u4F4D ${res.extrasCarved.toFixed(1)} mm\xB3</span>` : "");
     toast(`\u7B2C ${state.history.length} \u7EC4\u5B8C\u6210\uFF1A${res.count} \u6839\u9500\u9489`, "ok");
+    if (res.repairedHoles) {
+      setTimeout(() => toast(`\u8FD9\u4EF6\u6A21\u578B\u4E0A\u6709 ${res.repairedHoles} \u4E2A\u5F00\u53E3\uFF0C\u5DF2\u81EA\u52A8\u8865\u597D\u518D\u5207\u5B54\uFF08\u5916\u5F62\u770B\u4E0D\u51FA\u6765\uFF09`, "ok"), 400);
+    }
   } catch (e) {
     console.error(e);
-    if (prev && state.a && state.b && state.info) {
-      try {
-        const rparams = { ...prev.params, positions: prev.positions };
-        const rres = generate(state.a, state.b, state.info, rparams);
-        const oldA = state.a.geometry, oldB = state.b.geometry;
-        state.a.geometry = rres.geoA;
-        state.b.geometry = rres.geoB;
-        const added = [];
-        rres.dowelGeos.forEach((g, i3) => {
-          const d = new Mesh(g, matDowel.clone());
-          d.name = `\u9500\u9489 ${i3 + 1}`;
-          d.userData.isDowel = true;
-          d.userData.pair = [state.a, state.b];
-          scene.add(d);
-          state.dowels.push(d);
-          added.push(d);
-        });
-        state.history.push({
-          a: state.a,
-          b: state.b,
-          oldA,
-          oldB,
-          dowels: added,
-          params: rparams,
-          positions: rres.positions
-        });
-        state.lastPegs = rres.positions;
-        addGenRings(rres);
-        updateHistoryUI();
-        showResult(rres, rparams, 0);
-        toast("\u8FD9\u6B21\u751F\u6210\u5931\u8D25\uFF0C\u5DF2\u6062\u590D\u5230\u4E0A\u4E00\u6B21\u7684\u7ED3\u679C", "err");
-        $("#btnGenerate").disabled = false;
-        setGenDone(true);
-        return;
-      } catch (e2) {
-        console.error("\u56DE\u9000\u4E0A\u4E00\u6B21\u7ED3\u679C\u4E5F\u5931\u8D25", e2);
-      }
-    }
     toast(e.message || "\u751F\u6210\u5931\u8D25", "err");
     $("#btnGenerate").disabled = false;
   } finally {
@@ -62206,11 +64053,38 @@ function gapText(g) {
   if (Math.abs(g) < 0.25) return "\u8D34\u5408";
   return g > 0 ? `\u6709\u7F1D ${g.toFixed(2)} mm` : `\u4E92\u7A7F ${Math.abs(g).toFixed(2)} mm`;
 }
+function extraNoteHTML(res) {
+  const list = res.extraResults || [];
+  if (!list.length) return "";
+  const done = list.filter((r) => !r.error && r.removed > 0.01);
+  const empty = list.filter((r) => !r.error && r.removed <= 0.01);
+  const bad = list.filter((r) => r.error);
+  let html = "";
+  if (done.length) {
+    html += `<div class="result-note ok">\u53E6\u6709 ${done.length} \u4E2A\u96F6\u4EF6\u4E00\u8D77\u8BA9\u4F4D\uFF0C\u5171\u524A\u6389 ${res.extrasCarved.toFixed(1)} mm\xB3\uFF08${done.map((r) => esc2(r.part.name)).slice(0, 3).join("\u3001")}${done.length > 3 ? " \u7B49" : ""}\uFF0C\u95F4\u9699 ${res.clearance} mm\uFF09\u3002` + done.filter((r) => r.pct != null).map((r) => ` ${esc2(r.part.name)} ${r.pct}%`).join("\uFF0C") + "</div>";
+    const stillBlocked = done.filter((r) => r.pass && r.pass.status === "blocked");
+    const unknownOne = done.filter((r) => r.pass && r.pass.status === "unknown");
+    if (stillBlocked.length) {
+      html += `<div class="result-note bad">${stillBlocked.map((r) => esc2(r.part.name)).join("\u3001")} \u524A\u5B8C\u8FD8\u6709 ${stillBlocked[0].pass.blocked} \u5904\u6321\u7740\u63D2\u5934\u4EF6\u7684\u76F4\u7EBF\u8DEF\u5F84 \u2014\u2014 \u52FE\u4E0A\u300C\u4E00\u8D77\u8BA9\u4F4D\u300D\u4F46\u6CA1\u524A\u7A7F\uFF0C\u628A\u95F4\u9699\u8C03\u5927\u6216\u8BA9\u4F4D\u5BF9\u8C61\u6362\u4E00\u4EF6\u8BD5\u8BD5\u3002</div>`;
+    }
+    if (unknownOne.length) {
+      html += `<div class="result-note">${unknownOne.map((r) => esc2(r.part.name)).join("\u3001")} \u6CA1\u68C0\u67E5\u6210\uFF08\u7F51\u683C\u592A\u788E\u6216\u6CA1\u6709\u8868\u9762\u53EF\u62BD\u6837\uFF09\uFF0C\u8FD9\u4EF6\u662F\u5426\u6321\u8DEF\u672A\u786E\u8BA4\u3002</div>`;
+    }
+  }
+  if (empty.length) {
+    html += `<div class="result-note">${empty.length} \u4E2A\u52FE\u9009\u7684\u96F6\u4EF6\u548C\u8FD9\u4E00\u4EF6\u6CA1\u6709\u4EA4\u96C6\uFF0C\u5DF2\u8DF3\u8FC7\u3002</div>`;
+  }
+  if (bad.length) {
+    html += `<div class="result-note bad">${bad.length} \u4E2A\u96F6\u4EF6\u8BA9\u4F4D\u5931\u8D25\uFF1A${esc2(bad[0].part.name)} ${esc2(bad[0].error)}</div>`;
+  }
+  return html;
+}
 function showResult(res, params, ms) {
   const trisA = res.geoA.index.count / 3;
   const trisB = res.geoB.index.count / 3;
   const card = $("#resultCard");
   card.classList.remove("hidden");
+  enter(card, "result");
   $("#resultBadge").textContent = `\u7B2C ${state.history.length} \u7EC4`;
   const typeName = { plug: "\u63D2\u9500", dowel: "\u9500\u9489" }[params.type] || "\u9500\u9489";
   const shapeName = { circle: "\u5706", square: "\u65B9", hex: "\u516D\u8FB9", triangle: "\u4E09\u89D2" }[params.shape];
@@ -62227,15 +64101,24 @@ function showResult(res, params, ms) {
     ${res.stats && res.stats.length ? `<div class="log-line"><span class="k">\u5B54\u6DF1</span> A ${holeA} \xB7 B ${holeB} mm</div>
     <div class="log-line"><span class="k">\u63A5\u53E3</span> ${res.stats.map((s2) => gapText(s2.gap)).join(" / ")}</div>` : ""}
     <div class="log-line"><span class="k">\u7ED3\u6784</span> ${typeName} \xB7 ${styleName} \xB7 ${shapeName}</div>
-    <div class="log-line"><span class="k">A</span> ${esc(state.a.name)} \xB7 ${fmtTris(trisA)}\u9762</div>
-    <div class="log-line"><span class="k">B</span> ${esc(state.b.name)} \xB7 ${fmtTris(trisB)}\u9762</div>
+    <div class="log-line"><span class="k">A</span> ${esc2(state.a.name)} \xB7 ${fmtTris(trisA)}\u9762</div>
+    <div class="log-line"><span class="k">B</span> ${esc2(state.b.name)} \xB7 ${fmtTris(trisB)}\u9762</div>
     ${res.dowelGeos.length ? `<div class="log-line"><span class="k">\u72EC\u7ACB\u9500\u9489</span> \u672C\u7EC4 ${res.dowelGeos.length} \u4E2A \xB7 \u7D2F\u8BA1 ${state.dowels.length} \u4E2A</div>` : ""}
-    <div class="log-line"><span class="k">\u8FDB\u5EA6</span> \u5DF2\u5B8C\u6210 ${state.history.length} \u7EC4 / \u5171 ${state.history.reduce((s, h) => s + h.positions.length, 0)} \u6839</div>
+    <div class="log-line"><span class="k">\u8FDB\u5EA6</span> \u5DF2\u5B8C\u6210 ${state.history.length} \u7EC4 / \u5171 ${totalPegs(state.history)} \u6839</div>
     <div class="log-line"><span class="k">\u8017\u65F6</span> ${(ms / 1e3).toFixed(2)} s</div>
 
+    ${res.rejected?.length ? `<div class="result-note bad">\u8DF3\u8FC7 ${res.rejected.length} \u4E2A\u9500\u4F4D\uFF1A${res.rejected.map(esc2).join("\uFF1B")}</div>` : ""}
+    ${res.assemble?.status === "blocked" ? `<div class="result-note bad">\u6210\u54C1\u76F4\u7EBF\u8BD5\u88C5\u53D7\u963B\uFF1A${esc2(res.assemble.reason)}</div>` : ""}
     ${res.stats && res.stats.some((s2) => s2.limited) ? `<div class="result-note bad">\u90E8\u5206\u4F4D\u7F6E\u6750\u6599\u4E0D\u591F\u6DF1\uFF0C\u5B54\u6DF1\u5DF2\u81EA\u52A8\u6536\u5230\u6750\u6599\u5141\u8BB8\u503C\u3002</div>` : ""}
-    ${res.cutApplied ? `<div class="result-note ok">\u5E73\u9762\u5207\u5272\uFF1A\u4E24\u8FB9\u5DF2\u5207\u6210\u5E73\u9762\uFF08\u7EA6 ${res.cutArea} mm\xB2\uFF09\uFF0C\u7559 ${res.clearance} mm \u95F4\u9699\u3002</div>` : ""}
-    ${!res.cutApplied && res.overlapBefore > 0.5 ? `<div class="result-note ok">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3\uFF08${res.clearance} mm \u95F4\u9699\uFF09\uFF0C\u914D\u5408\u9762\u73B0\u5728\u80FD\u5BF9\u63D2\u3002</div>` : ""}
+    ${res.cutApplied ? `<div class="result-note ok">\u5E73\u9762\u5207\u5272\uFF1A\u4E24\u8FB9\u5DF2\u5207\u6210\u5E73\u9762\uFF08\u7EA6 ${res.cutArea} mm\xB2\uFF09\uFF0C\u7559 ${res.clearance} mm \u95F4\u9699\u3002\u4E24\u4EF6\u5BF9\u8D34\uFF0C\u9760\u9500\u9489\u5B9A\u4F4D \u2014\u2014 \u5EFA\u8BAE 2 \u6839\u4EE5\u4E0A\u3002</div>` : ""}
+    ${res.carveMode === "wall" && res.wall && res.wall.stage === "shape" ? `<div class="result-note ok">\u6309\u9700\u6253\u901A\uFF1A\u8FD9\u5BF9\u96F6\u4EF6<b>\u5165\u53E3\u672C\u6765\u5C31\u591F\u5BBD</b>\uFF0C\u53EA\u524A\u6389\u4E86\u4E92\u63D2\u90A3\u5C42 ${res.carved.toFixed(1)} mm\xB3\uFF08\u5360\u8FD9\u4EF6 ${(res.wall.removedPct || 0).toFixed(1)}%\uFF09\uFF0C<b>\u6CA1\u6709\u62C9\u76F4\u6253\u901A</b>\u3002</div>` : ""}
+    ${res.carveMode === "wall" && res.wall && res.wall.stage === "unknown" ? `<div class="result-note bad">\u6309\u9700\u6253\u901A\uFF1A\u8FD9\u6B21<b>\u88C5\u914D\u68C0\u67E5\u6CA1\u7B97\u6210</b>\uFF08${esc2(res.wall.reason || "\u539F\u56E0\u4E0D\u660E")}\uFF09\uFF0C\u6240\u4EE5\u53EA\u524A\u6389\u4E86\u4E92\u63D2\u90A3\u5C42 ${res.carved.toFixed(1)} mm\xB3\uFF0C<b>\u6CA1\u6709</b>\u628A\u5165\u53E3\u62C9\u76F4\u3002\u5148\u628A\u4E24\u4EF6\u9009\u51C6\u3001\u6216\u6362\u4E2A\u63D2\u5165\u65B9\u5411\u518D\u8BD5\u3002</div>` : ""}
+    ${res.carveMode === "wall" && res.wall && res.wall.stage === "wall" ? `<div class="result-note ${res.assemble && res.assemble.status === "blocked" ? "bad" : "ok"}">\u6309\u9700\u6253\u901A\uFF1A\u4E92\u63D2 + \u6321\u6599\u4E00\u5171\u524A ${res.carved.toFixed(1)} mm\xB3\uFF08${(res.wall.removedPct || 0).toFixed(1)}%\uFF09${res.assemble ? res.assemble.status === "pass" ? "\uFF0C\u5165\u53E3\u548C\u8154\u4F53\u4E00\u6837\u5BBD \u2014\u2014 \u5206\u5F00\u6253\u5370\u80FD\u76F4\u63A5\u6263\u8FDB\u53BB\u3002" : res.assemble.status === "blocked" ? `\uFF0C\u4F46\u8FD8\u6709 ${res.assemble.blocked} \u5904\u6321\u7740\uFF08\u6700\u8FDC\u53EA\u80FD\u8D70 ${res.assemble.reach} mm\uFF09\u3002\u8FD9\u4EF6\u6A21\u578B\u7684\u5165\u53E3\u6BD4\u6700\u7C97\u5904\u8FD8\u7A84\uFF0C\u9760\u8BA9\u4F4D\u8865\u4E0D\u51FA\u6765\uFF1A\u628A\u91CC\u9762\u7684\u5507\u8FB9\u5207\u5F00\u505A\u6210\u4E00\u4E2A\u73AF\u3001\u6216\u8005\u6539\u7528\u300C\u5E73\u9762\u5207\u5272\u300D\u5BF9\u8D34\u3002` : `\uFF0C\u590D\u6838\u6CA1\u7B97\u51C6\uFF08${esc2(res.assemble.reason || "\u539F\u56E0\u4E0D\u660E")}\uFF09\u3002` : "\u3002"}</div>` : ""}
+    ${res.verify && res.verify.notes && res.verify.notes.length ? `<div class="result-note">\u68C0\u67E5\u65B9\u5F0F\uFF1A${res.assemble && res.assemble.method === "surface-area" ? `\u6309\u8868\u9762\u9762\u79EF\u62BD ${res.verify.checked} \u4E2A\u70B9\u6CBF\u63D2\u5165\u65B9\u5411\u6253\u5C04\u7EBF` : "\u6210\u54C1\u51E0\u4F55\u590D\u6838"}\uFF1B${res.verify.overlapAfter != null ? `\u524A\u5B8C\u4F59\u4E0B\u4E92\u63D2 ${res.verify.overlapAfter} mm\xB3` : "\u4E92\u5D4C\u590D\u6838\u5931\u8D25"}\u3002<br>${res.verify.notes.map((n) => esc2(n)).join("\uFF1B")}\u3002</div>` : ""}
+    ${res.verify?.pinTravel ? `<div class="result-note">\u4E00\u4F53\u63D2\u9500\u76F4\u7EBF\u884C\u7A0B\uFF1A${res.verify.pinTravel.blocked ? `${res.verify.pinTravel.blocked} \u6839\u4F1A\u78B0\u5230\u5B54\u58C1\uFF0C\u6700\u5148\u5728\u7EA6 ${res.verify.pinTravel.reach} mm \u5904\u53D7\u963B` : "\u5404\u6839\u63D2\u9500\u6CBF\u9009\u5B9A\u65B9\u5411\u5747\u53EF\u9000\u51FA\u5BF9\u5E94\u9500\u5B54"}\u3002</div>` : ""}
+    ${res.wall && res.wall.suspect ? `<div class="result-note bad">\u8FD9\u4E00\u5200\u524A\u6389\u4E86 ${res.wall.removedPct}% \u7684\u6750\u6599 \u2014\u2014 \u591A\u534A\u662F\u300C\u8BA9\u4F4D\u5BF9\u8C61\u300D\u9009\u53CD\u4E86\uFF1A\u5E94\u8BE5\u524A\u51F9\u8FDB\u53BB\u7684\u90A3\u4E00\u4EF6\uFF08\u7A7A\u8154\u4EF6\uFF09\uFF0C\u4E0D\u662F\u51F8\u51FA\u6765\u7684\u90A3\u4EF6\u3002</div>` : ""}
+    ${!res.cutApplied && res.carveMode !== "wall" && res.overlapBefore > 0.5 ? `<div class="result-note ok">\u5DF2\u6D88\u9664\u4E92\u5D4C ${res.overlapBefore.toFixed(1)} mm\xB3\uFF08${res.clearance} mm \u95F4\u9699\uFF09\uFF0C\u914D\u5408\u9762\u73B0\u5728\u80FD\u5BF9\u63D2\u3002</div>` : ""}
+    ${extraNoteHTML(res)}
     <div class="result-note ok">\u7F51\u683C\u5DF2\u95ED\u5408\uFF1B\u89C6\u56FE\u5DF2\u5206\u79BB\u663E\u793A\uFF0C\u70B9\u53F3\u4FA7\u300C\u5206\u79BB\u300D\u6309\u94AE\u53EF\u5408\u62E2\u3002</div>`;
   setTimeout(() => {
     const p = $("#panelScroll");
@@ -62243,17 +64126,38 @@ function showResult(res, params, ms) {
   }, 80);
 }
 function restoreGroup(h) {
-  const curA = h.a.geometry, curB = h.b.geometry;
-  if (curA && curA !== h.oldA && curA !== curB) curA.dispose();
-  if (curB && curB !== h.oldB && curB !== curA) curB.dispose();
-  h.a.geometry = h.oldA;
-  h.b.geometry = h.oldB;
+  const plan = planRestore(h);
+  for (const s of plan.dispose) s.geo.dispose();
+  for (const [part, geo] of plan.assign) part.geometry = geo;
   h.dowels.forEach((d) => {
     scene.remove(d);
     d.geometry.dispose();
     d.material.dispose();
   });
   state.dowels = state.dowels.filter((d) => !h.dowels.includes(d));
+}
+function afterRollback() {
+  state.lastPegs = lastPositions(state.history);
+  clearGenRings();
+  refresh.mark(["history"]);
+  refresh.flush();
+}
+function resyncPairAfterRollback() {
+  if (!state.a || !state.b) {
+    state.info = null;
+    state.overlap = null;
+    return;
+  }
+  try {
+    state.info = analyzeContact(state.a, state.b);
+    state.overlap = state.info ? measureOverlap(state.a, state.b) : null;
+  } catch (e) {
+    console.error("\u64A4\u9500\u540E\u91CD\u65B0\u91CF\u63A5\u89E6\u9762\u5931\u8D25", e);
+    state.info = null;
+    state.overlap = null;
+  }
+  renderInterfaceInfo();
+  updateStepButtons();
 }
 function setGenDone(on) {
   const gen = $("#btnGenerate");
@@ -62265,46 +64169,233 @@ function undoLast() {
   const h = state.history.pop();
   if (!h) return false;
   restoreGroup(h);
+  afterRollback();
   updateColors();
-  state.lastPegs = state.history.length ? state.history[state.history.length - 1].positions : [];
+  resyncPairAfterRollback();
   resetView();
   $("#resultCard").classList.add("hidden");
   $("#btnNextJoint").classList.add("hidden");
   $("#btnGenerate").disabled = !(state.a && state.b && state.info);
   setGenDone(false);
-  updateHistoryUI();
   updateStats();
   toast(`\u5DF2\u64A4\u9500\u7B2C ${state.history.length + 1} \u7EC4`);
   return h;
 }
 $("#btnUndo").addEventListener("click", () => undoLast());
-function changedParts() {
-  const set = /* @__PURE__ */ new Set();
-  for (const h of state.history) {
-    set.add(h.a);
-    set.add(h.b);
+(function bindJointList() {
+  const list = $("#jointList");
+  if (list) {
+    list.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-act]");
+      if (!btn) return;
+      const row = btn.closest(".joint-row");
+      const idx = row ? parseInt(row.dataset.idx, 10) : -1;
+      const act = btn.dataset.act;
+      if (act === "regen") {
+        regenerateStale(row.dataset.id);
+        return;
+      }
+      if (act === "drop") {
+        dropStale(row.dataset.id);
+        return;
+      }
+      const h = state.history[idx];
+      if (!h) return;
+      if (act === "load") {
+        loadJoint(idx);
+        return;
+      }
+      if (act === "undo") {
+        if (idx < state.history.length - 1) {
+          toast(`\u64A4\u9500 ${h.id || "\u8FD9\u4E00\u7EC4"} \u4F1A\u8FDE\u5E26\u5B83\u4E4B\u540E\u7684 ${state.history.length - 1 - idx} \u7EC4\uFF08\u64A4\u9500\u53EA\u80FD\u4ECE\u6700\u65B0\u4E00\u7EC4\u5F80\u56DE\u9000\uFF09`, "warn");
+        }
+        undoToIndex(idx);
+        return;
+      }
+      if (act === "toggle") {
+        const off = toggleDisabled(h);
+        for (const d of h.dowels || []) d.visible = !off;
+        toast(off ? `${h.id || "\u8FD9\u4E00\u7EC4"} \u5DF2\u7981\u7528\uFF1A\u4E0D\u5BFC\u51FA\u3001\u4E0D\u8BA1\u5165\u6C47\u603B` : `${h.id || "\u8FD9\u4E00\u7EC4"} \u5DF2\u542F\u7528`, "ok");
+        updateHistoryUI();
+      }
+    });
   }
-  return [...set];
+  const bs = $("#btnJointSort");
+  if (bs) bs.addEventListener("click", () => {
+    jointSort = jointSort === "id" ? "name" : jointSort === "name" ? "pegs" : "id";
+    renderJointList();
+  });
+  const sv = $("#btnJointSave");
+  if (sv) sv.addEventListener("click", () => saveSessionNow());
+  const rs = $("#btnJointRestore");
+  if (rs) rs.addEventListener("click", () => restoreSessionNow());
+  const cl = $("#btnJointClear");
+  if (cl) cl.addEventListener("click", () => clearSession());
+})();
+function hasSavedSession() {
+  try {
+    return !!localStorage.getItem(SESSION_KEY);
+  } catch (e) {
+    return false;
+  }
 }
-function dowelsFor(exportParts) {
-  if (exportParts === state.parts) return state.dowels;
-  return state.dowels.filter((d) => d.userData && d.userData.pair && d.userData.pair.every((p) => exportParts.includes(p)));
+var sessionTimer = null;
+function sessionText() {
+  return JSON.stringify(snapshotSession({
+    srcName: state.srcName,
+    joints: allJoints(),
+    savedAt: Date.now()
+  }));
+}
+function saveSessionNow(opts = {}) {
+  const silent = !!opts.silent;
+  const n = state.history.length + (state.staleJoints || []).length;
+  if (!n) {
+    if (!silent) toast("\u8FD8\u6CA1\u6709\u5173\u8282\u53EF\u4EE5\u4FDD\u5B58", "err");
+    return false;
+  }
+  const text = sessionText();
+  if (!sessionFits(text)) {
+    if (!silent) toast(`\u4F1A\u8BDD ${(text.length / 1024).toFixed(0)} KB\uFF0C\u8D85\u8FC7 ${MAX_CHARS / 1024 | 0} KB \u4E0A\u9650`, "err");
+    return false;
+  }
+  try {
+    localStorage.setItem(SESSION_KEY, text);
+  } catch (e) {
+    if (!silent) toast("\u672C\u673A\u5B58\u50A8\u5199\u4E0D\u8FDB\u53BB\uFF1A" + (e.message || e), "err");
+    return false;
+  }
+  if (!silent) toast(`\u5DF2\u5B58\u5230\u672C\u673A\uFF1A${n} \u4E2A\u5173\u8282\uFF08\u53EA\u5B58\u53C2\u6570\uFF0C\u4E0B\u6B21\u91CD\u7B97\uFF09`, "ok");
+  const br = $("#btnJointRestore");
+  if (br) br.disabled = false;
+  return true;
+}
+function scheduleSessionSave() {
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(() => {
+    if (state.history.length || (state.staleJoints || []).length) saveSessionNow({ silent: true });
+  }, 500);
+}
+function clearSession() {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch (e) {
+  }
+  state.staleJoints = [];
+  toast("\u672C\u673A\u4F1A\u8BDD\u5DF2\u6E05\u7A7A\uFF08\u5DF2\u7B97\u8FC7\u7684\u5173\u8282\u8FD8\u5728\uFF09");
+  updateHistoryUI();
+}
+function autoRestoreSession() {
+  if (state.history.length || (state.staleJoints || []).length) return;
+  let text = null;
+  try {
+    text = localStorage.getItem(SESSION_KEY);
+  } catch (e) {
+    return;
+  }
+  if (!text) return;
+  let sess;
+  try {
+    sess = parseSession(text);
+  } catch (e) {
+    return;
+  }
+  if (sess.srcName && state.srcName && sess.srcName !== state.srcName) {
+    toast(`\u672C\u673A\u5B58\u8FC7\u300C${sess.srcName}\u300D\u7684\u4F1A\u8BDD\uFF1B\u8981\u6062\u590D\u522B\u7684\u6A21\u578B\u7684\u4F1A\u8BDD\u8BF7\u70B9\u6E05\u5355\u91CC\u7684\u300C\u6062\u590D\u4F1A\u8BDD\u300D`);
+    return;
+  }
+  const r = restoreJoints(sess, state.parts.map((p) => p.name));
+  state.staleJoints = r.joints.filter((j) => !j.missing);
+  if (!state.staleJoints.length) return;
+  updateHistoryUI();
+  toast(`\u63A5\u4E0A\u6B21\u7EE7\u7EED\uFF1A${state.staleJoints.length} \u4E2A\u5173\u8282\u5DF2\u6302\u56DE\u6E05\u5355\uFF0C\u70B9\u300C\u91CD\u7B97\u300D\u5C31\u56DE\u6765\u4E86`, "ok");
+}
+function restoreSessionNow() {
+  let text = null;
+  try {
+    text = localStorage.getItem(SESSION_KEY);
+  } catch (e) {
+    text = null;
+  }
+  if (!text) {
+    toast("\u672C\u673A\u6CA1\u5B58\u8FC7\u4F1A\u8BDD", "err");
+    return false;
+  }
+  let sess;
+  try {
+    sess = parseSession(text);
+  } catch (e) {
+    toast("\u4F1A\u8BDD\u8BFB\u4E0D\u51FA\u6765\uFF1A" + (e.message || e), "err");
+    return false;
+  }
+  if (!state.parts.length) {
+    toast("\u5148\u5BFC\u5165\u6A21\u578B\u518D\u6062\u590D\uFF1A\u4F1A\u8BDD\u91CC\u53EA\u6709\u5173\u8282\u53C2\u6570\uFF0C\u51E0\u4F55\u8981\u7528\u6A21\u578B\u91CD\u7B97", "err");
+    return false;
+  }
+  const r = restoreJoints(sess, state.parts.map((p) => p.name));
+  state.staleJoints = r.joints.filter((j) => !j.missing);
+  const miss = r.missing;
+  toast(
+    `\u6062\u590D ${state.staleJoints.length} \u4E2A\u5173\u8282\uFF08\u5F85\u91CD\u7B97\uFF09` + (miss.length ? `\uFF1B\u8FD9\u5957\u6A21\u578B\u91CC\u6CA1\u6709\uFF1A${miss.slice(0, 2).join(" / ")}` : ""),
+    miss.length ? "warn" : "ok"
+  );
+  updateHistoryUI();
+  return true;
+}
+function dropStale(id) {
+  const i3 = (state.staleJoints || []).findIndex((j) => j.id === id);
+  if (i3 < 0) return;
+  state.staleJoints.splice(i3, 1);
+  updateHistoryUI();
+  toast(`${id} \u5DF2\u4ECE\u6E05\u5355\u79FB\u9664`);
+}
+async function regenerateStale(id) {
+  const s = (state.staleJoints || []).find((j) => j.id === id);
+  if (!s) return false;
+  if (state.busy) {
+    toast("\u6B63\u5728\u7B97\u522B\u7684\uFF0C\u7A0D\u7B49\u4E00\u4E0B");
+    return false;
+  }
+  const a = state.parts.find((p) => p.name === s.aName);
+  const b = state.parts.find((p) => p.name === s.bName);
+  if (!a || !b) {
+    toast(`\u8FD9\u5957\u6A21\u578B\u91CC\u627E\u4E0D\u5230 ${s.aName} / ${s.bName}`, "err");
+    return false;
+  }
+  state.a = a;
+  state.b = b;
+  applyJointParams(s.params);
+  afterSelection();
+  setStep(3);
+  await doGenerate();
+  if (state.history.some((h) => h.a === a && h.b === b)) {
+    const i3 = state.staleJoints.indexOf(s);
+    if (i3 >= 0) state.staleJoints.splice(i3, 1);
+  }
+  updateHistoryUI();
+  return true;
+}
+function changedParts2() {
+  return changedParts(state.history.filter((h) => !h.disabled));
+}
+function dowelsFor2(exportParts) {
+  return dowelsFor(state.dowels.filter((d) => d.visible !== false), exportParts, state.parts);
 }
 function updateHistoryUI() {
   const card = $("#historyCard");
   if (!card) return;
-  const total = state.history.reduce((s, h) => s + h.positions.length, 0);
+  const act = state.history.filter((h) => !h.disabled);
+  const total = totalPegs(act);
   card.classList.toggle("hidden", state.history.length === 0);
-  $("#historyCount").textContent = `${state.history.length} \u7EC4 / ${total} \u6839`;
-  $("#historyList").innerHTML = state.history.map(
-    (h, i3) => `<div class="history-row"><span>${i3 + 1}. ${esc(h.a.name)} \u2194 ${esc(h.b.name)}</span><b>${h.positions.length} \u6839</b></div>`
-  ).join("");
+  const off = state.history.length - act.length;
+  $("#historyCount").textContent = `${act.length} \u7EC4 / ${total} \u6839` + (off ? ` \xB7 \u7981\u7528 ${off}` : "");
+  $("#historyList").innerHTML = historyRowsHTML(state.history, esc2);
   $("#btnUndo").disabled = state.history.length === 0;
-  $("#btnExport").disabled = state.history.length === 0;
-  $("#btnExportFbx").disabled = state.history.length === 0;
+  const has = act.length > 0;
+  $("#btnExport").disabled = !has;
+  $("#btnExportFbx").disabled = !has;
   const b3 = $("#btnExport3mf");
-  if (b3) b3.disabled = state.history.length === 0;
-  const has = state.history.length > 0;
+  if (b3) b3.disabled = !has;
   const ec2 = $("#exportCard");
   if (ec2) ec2.classList.toggle("hidden", !has);
   const ee = $("#exportEmpty");
@@ -62312,6 +64403,90 @@ function updateHistoryUI() {
   const et3 = $("#btnExportTop");
   if (et3) et3.disabled = !has;
   if (!has) closeDrawer();
+  renderJointList();
+  scheduleSessionSave();
+}
+var jointSort = "id";
+function allJoints() {
+  return state.history.concat(state.staleJoints || []);
+}
+function jointRowHTML(r) {
+  const issues = r.issues.length ? `<div class="j-issues">${r.issues.slice(0, 2).map(esc2).join(" \xB7 ")}</div>` : "";
+  const acts = r.stale ? `<button type="button" data-act="regen" title="\u6309\u5B58\u4E0B\u6765\u7684\u53C2\u6570\u91CD\u65B0\u7B97\u8FD9\u4E00\u7EC4">\u91CD\u7B97</button><button type="button" data-act="drop" title="\u4E0D\u8981\u8FD9\u4E00\u7EC4\u4E86">\u79FB\u9664</button>` : `<button type="button" data-act="load" title="\u628A\u8FD9\u4E00\u7EC4\u7684\u96F6\u4EF6\u548C\u53C2\u6570\u8F7D\u56DE\u6765">\u8F7D\u5165</button><button type="button" data-act="undo" title="\u64A4\u9500\u8FD9\u4E00\u7EC4\uFF08\u542B\u5B83\u4E4B\u540E\u7684\u7EC4\uFF09">\u64A4\u9500</button><button type="button" data-act="toggle" title="${r.disabled ? "\u91CD\u65B0\u542F\u7528\uFF1A\u8BA1\u5165\u5BFC\u51FA" : "\u7981\u7528\uFF1A\u4E0D\u5BFC\u51FA\u3001\u4E0D\u53C2\u4E0E\u6C47\u603B"}">${r.disabled ? "\u542F\u7528" : "\u7981\u7528"}</button>`;
+  return `<div class="joint-row${r.disabled ? " off" : ""}${r.stale ? " stale" : ""}" data-idx="${r.idx}" data-id="${esc2(r.id)}"><span class="j-id">${esc2(r.id)}</span><span class="j-name"><b>${esc2(r.aName)}</b> \u2194 <b>${esc2(r.bName)}</b>${r.extras ? ` <em class="h-sub">\uFF0B${r.extras} \u4EF6\u8BA9\u4F4D</em>` : ""}</span><span class="j-pegs">${r.pegs} \u6839</span><span class="j-badge ${r.status}">${esc2(r.statusText)}</span><span class="j-acts">${acts}</span>${issues}</div>`;
+}
+function renderJointList() {
+  const card = $("#jointCard");
+  if (!card) return;
+  const s = jointSummary(allJoints());
+  card.classList.toggle("hidden", s.total === 0);
+  const sum = $("#jointSummary");
+  if (sum) sum.textContent = summaryLine(s);
+  const list = $("#jointList");
+  if (list) list.innerHTML = sortRows(jointRows(allJoints()), jointSort).map(jointRowHTML).join("");
+  const bs = $("#btnJointSort");
+  if (bs) bs.textContent = jointSort === "id" ? "\u6392\u5E8F\uFF1A\u521B\u5EFA" : jointSort === "name" ? "\u6392\u5E8F\uFF1A\u96F6\u4EF6\u540D" : "\u6392\u5E8F\uFF1A\u9500\u9489\u6570";
+  const br = $("#btnJointRestore");
+  if (br) br.disabled = !hasSavedSession();
+  renderDrawerSummary(s);
+}
+function renderDrawerSummary(s) {
+  const el = $("#drawerSummary");
+  if (!el) return;
+  const sum = s || jointSummary(allJoints());
+  if (!sum.total) {
+    el.classList.add("hidden");
+    el.innerHTML = "";
+    return;
+  }
+  el.classList.remove("hidden");
+  const bad = sum.blocked + sum.stale + sum.warn;
+  const lines = sum.issues.slice(0, 3).map((i3) => `<div class="ds-line"><span class="j-badge ${i3.status}">${esc2(JOINT_STATUS_TEXT[i3.status] || "")}</span><span>${esc2(i3.id)}\uFF1A${esc2(i3.text)}</span></div>`).join("");
+  const more = sum.issues.length > 3 ? `<div class="ds-more">\u8FD8\u6709 ${sum.issues.length - 3} \u6761\u6CA1\u5217\u51FA</div>` : "";
+  el.innerHTML = `<b>\u5BFC\u51FA\u524D\u5148\u770B\u4E00\u773C</b><div class="ds-sum">${esc2(summaryLine(sum))}</div>` + lines + more + (bad ? `<div class="ds-warn">\u6709 ${bad} \u4E2A\u5173\u8282\u8FD8\u6CA1\u9A8C\u8FC7\u6216\u88C5\u4E0D\u8FDB\uFF0C\u5BFC\u51FA\u540E\u8BF7\u5148\u6253\u4E00\u5BF9\u8BD5\u88C5\u3002</div>` : `<div class="ds-ok">\u8FD9\u4E00\u5305\u91CC\u6BCF\u4E2A\u5173\u8282\u90FD\u6709\u88C5\u914D\u7ED3\u8BBA\u3002</div>`);
+}
+function applyJointParams(p) {
+  if (!p) return;
+  const set = (sel, v) => {
+    const el = $(sel);
+    if (el != null && v != null) el.value = String(v);
+  };
+  if (p.type) {
+    const btn = document.querySelector(`#typeGroup button[data-type="${p.type}"]`);
+    if (btn) btn.click();
+  }
+  set("#style", p.style);
+  set("#shape", p.shape);
+  set("#depth", p.depth);
+  set("#size", p.size);
+  set("#clearance", p.clearance);
+  set("#cutSize", p.cutSize);
+  const cf = $("#clearFit");
+  if (cf && typeof p.clearInterference === "boolean") cf.checked = p.clearInterference;
+  if (p.carveMode && (p.carveMode === "shape" || p.carveMode === "wall")) state.carveMode = p.carveMode;
+  applyCarveMode(state.carveMode);
+}
+function loadJoint(idx) {
+  const h = state.history[idx];
+  if (!h) return false;
+  applyJointParams(h.params);
+  if (h.a && h.b) {
+    state.a = h.a;
+    state.b = h.b;
+    afterSelection();
+  }
+  setStep(3);
+  toast(`\u5DF2\u8F7D\u5165 ${h.id || "\u8FD9\u4E00\u7EC4"} \u7684\u53C2\u6570\uFF08\u70B9\u300C\u751F\u6210\u300D\u4F1A\u8986\u76D6\u8FD9\u4E00\u7EC4\uFF09`, "ok");
+  return true;
+}
+function undoToIndex(idx) {
+  let n = 0;
+  while (state.history.length > idx && state.history.length) {
+    if (!undoLast()) break;
+    n++;
+  }
+  if (n > 1) toast(`\u5DF2\u64A4\u9500 ${n} \u7EC4`);
+  return n;
 }
 function openDrawer() {
   const d = $("#exportDrawer");
@@ -62321,8 +64496,14 @@ function openDrawer() {
     toast("\u5148\u5728\u7B2C 4 \u6B65\u751F\u6210\u4E00\u7EC4\u9500\u9489\u518D\u5BFC\u51FA", "err");
     return;
   }
+  renderDrawerSummary();
+  releaseTrap("panel");
+  if (isNarrow() && !state.panelCollapsed) setPanelCollapsed(true);
+  closeKeys();
   d.classList.add("open");
   bd.classList.add("show");
+  releaseTrap("drawer");
+  drawerTrap = trapFocus(d);
   invalidate();
 }
 function closeDrawer() {
@@ -62331,10 +64512,27 @@ function closeDrawer() {
   if (!d || !bd) return;
   d.classList.remove("open");
   bd.classList.remove("show");
+  releaseTrap("drawer");
+}
+function openKeys() {
+  const k = $("#keysPanel");
+  if (!k) return;
+  releaseTrap("panel");
+  if (isNarrow() && !state.panelCollapsed) setPanelCollapsed(true);
+  closeDrawer();
+  k.classList.remove("hidden");
+  releaseTrap("keys");
+  keysTrap = trapFocus(k);
+}
+function closeKeys() {
+  const k = $("#keysPanel");
+  if (!k) return;
+  k.classList.add("hidden");
+  releaseTrap("keys");
 }
 async function buildFBX() {
   const scope = $("#exportScope") && $("#exportScope").value || "all";
-  const exportParts = scope === "changed" ? changedParts() : state.parts;
+  const exportParts = scope === "changed" ? changedParts2() : state.parts;
   const root = new Group();
   root.name = "DowelResult";
   for (const p of exportParts) {
@@ -62342,7 +64540,7 @@ async function buildFBX() {
     m.name = p.name;
     root.add(m);
   }
-  for (const d of dowelsFor(exportParts)) {
+  for (const d of dowelsFor2(exportParts)) {
     const m = new Mesh(d.geometry, d.material.clone());
     m.name = d.name.replace(/\s+/g, "_");
     root.add(m);
@@ -62392,28 +64590,21 @@ function meshToSTL(mesh) {
   }
   return buffer;
 }
-function safeName(s) {
-  return s.replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60);
-}
-function exportStem(name) {
-  let n = String(name != null ? name : state.srcName || "model").replace(/^.*[\\/]/, "");
-  n = n.replace(/\.[^.]+$/, "").trim();
-  n = n.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80);
-  if (!n) n = "model";
-  return `${n}+\u9500\u9489\u7248`;
+function exportStem2(name) {
+  return exportStem(name != null ? name : state.srcName || "model");
 }
 async function buildZip() {
   const zip = new import_jszip3.default();
   const folder = zip.folder("parts");
   const manifest = { app: "Dowel Studio", date: (/* @__PURE__ */ new Date()).toISOString(), params: getParams(), parts: [], dowels: [] };
   const scope = $("#exportScope") && $("#exportScope").value || "all";
-  const exportParts = scope === "changed" ? changedParts() : state.parts;
+  const exportParts = scope === "changed" ? changedParts2() : state.parts;
   for (const p of exportParts) {
     const name = safeName(p.name) + ".stl";
     folder.file(name, meshToSTL(p));
     manifest.parts.push({ name: p.name, file: name, tris: p.geometry.index.count / 3 });
   }
-  dowelsFor(exportParts).forEach((d, i3) => {
+  dowelsFor2(exportParts).forEach((d, i3) => {
     const name = `dowel_${i3 + 1}.stl`;
     folder.file(name, meshToSTL(d));
     manifest.dowels.push({ file: name });
@@ -62428,14 +64619,7 @@ $("#btnExportFbx").addEventListener("click", async () => {
   await new Promise((r) => setTimeout(r, 30));
   try {
     const blob = await buildFBX();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = exportStem() + ".fbx";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4e3);
+    saveBlob(blob, exportStem2() + ".fbx");
     toast("\u5DF2\u5BFC\u51FA FBX\uFF08\u96F6\u4EF6\u5206\u5F00\u3001\u539F\u4F4D\uFF09", "ok");
   } catch (e) {
     console.error(e);
@@ -62450,9 +64634,9 @@ $("#btnExport3mf").addEventListener("click", async () => {
   await new Promise((r) => setTimeout(r, 30));
   try {
     const scope = $("#exportScope") && $("#exportScope").value || "all";
-    const list = scope === "changed" ? changedParts() : state.parts;
+    const list = scope === "changed" ? changedParts2() : state.parts;
     const parts = list.map((p) => ({ name: p.name, geometry: p.geometry }));
-    dowelsFor(list).forEach((d, i3) => parts.push({ name: `dowel_${i3 + 1}`, geometry: d.geometry }));
+    dowelsFor2(list).forEach((d, i3) => parts.push({ name: `dowel_${i3 + 1}`, geometry: d.geometry }));
     const tris = parts.reduce((s2, p) => s2 + p.geometry.index.count / 3, 0);
     if (tris > 12e5) {
       toast(`\u8FD9\u6B21\u8981\u5199 ${(tris / 1e6).toFixed(1)}M \u9762\uFF0C\u6587\u4EF6\u4F1A\u5F88\u5927\uFF1B\u5207\u7247\u8F6F\u4EF6\u53EF\u80FD\u5403\u4E0D\u6D88\uFF0C\u5EFA\u8BAE\u5BFC\u51FA\u8303\u56F4\u9009\u300C\u4EC5\u4FEE\u6539\u7684\u96F6\u4EF6\u300D`, "err");
@@ -62461,14 +64645,7 @@ $("#btnExport3mf").addEventListener("click", async () => {
     const { blob } = await build3MF(parts, state.palette, (m) => setLoading(true, m), {
       assembly: $("#exportAssembly") ? $("#exportAssembly").checked : true
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = exportStem() + ".3mf";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4e3);
+    saveBlob(blob, exportStem2() + ".3mf");
     toast("\u5DF2\u5BFC\u51FA 3MF\uFF08\u4FDD\u7559\u989C\u8272\uFF09", "ok");
   } catch (e) {
     console.error(e);
@@ -62482,14 +64659,7 @@ $("#btnExport").addEventListener("click", async () => {
   setLoading(true, "\u6253\u5305 STL\u2026");
   try {
     const blob = await buildZip();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = exportStem() + ".zip";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4e3);
+    saveBlob(blob, exportStem2() + ".zip");
     toast("\u5DF2\u5BFC\u51FA ZIP\uFF08STL + report.json\uFF09", "ok");
   } catch (e) {
     console.error(e);
@@ -62550,6 +64720,15 @@ function applyCutMode(mode) {
     const lab = cf.closest("label");
     if (lab) lab.style.opacity = mode === "plane" ? ".45" : "1";
   }
+  const cg2 = $("#carveModeGroup");
+  if (cg2) {
+    cg2.style.opacity = mode === "plane" ? ".45" : "1";
+    cg2.querySelectorAll("button").forEach((b) => {
+      b.disabled = mode === "plane";
+    });
+    const wp = $("#wallPanel");
+    if (wp) wp.classList.toggle("hidden", mode === "plane" || state.carveMode !== "wall");
+  }
   updateCutPreview();
   refreshMarkers();
   scheduleAutoPreview();
@@ -62574,6 +64753,57 @@ document.querySelectorAll("#cutGroup button").forEach((btn) => {
     scheduleAutoPreview();
     scheduleCutPreview();
   });
+});
+$("#btnAutoCut")?.addEventListener("click", () => {
+  if (!state.info) {
+    toast("\u5148\u5728 \u2461 \u9009\u597D A\u3001B \u4E24\u4EF6");
+    return;
+  }
+  if (state.cutMode !== "plane") applyCutMode("plane");
+  const size = autoCutSize(state.info);
+  const cs = $("#cutSize");
+  cs.value = String(size);
+  $("#cutSizeVal").textContent = size + " mm";
+  $("#cutTiltU").value = "0";
+  $("#cutTiltUVal").textContent = "0\xB0";
+  $("#cutTiltV").value = "0";
+  $("#cutTiltVVal").textContent = "0\xB0";
+  $("#cutOffset").value = "0";
+  $("#cutOffsetVal").textContent = "0.0 mm";
+  updateCutPreview();
+  refreshMarkers();
+  scheduleAutoPreview();
+  scheduleCutPreview();
+  toast(`\u5207\u9762\u5DF2\u6309\u63A5\u53E3\u8303\u56F4\u81EA\u52A8\u8C03\u5230 ${size} mm \xB7 \u4E24\u4EF6\u5BF9\u8D34\u6210\u5E73\u9762`);
+});
+function applyCarveMode(mode) {
+  state.carveMode = mode === "wall" ? "wall" : "shape";
+  document.querySelectorAll("#carveModeGroup button").forEach((b) => b.classList.toggle("on", b.dataset.carve === state.carveMode));
+  $("#wallPanel")?.classList.toggle("hidden", state.carveMode !== "wall");
+  updateAssemblyNote();
+  scheduleCutPreview();
+  scheduleAutoPreview();
+}
+document.querySelectorAll("#carveModeGroup button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applyCarveMode(btn.dataset.carve);
+    if (state.carveMode === "wall") toast("\u6309\u9700\u6253\u901A\uFF1A\u5148\u524A\u4E92\u63D2\uFF0C\u4E0D\u591F\u518D\u62C9\u76F4");
+    else toast("\u8D34\u5F62\u53EA\u524A\u91CD\u53E0\u90A3\u5C42\uFF1B\u5982\u679C\u751F\u6210\u540E\u663E\u793A\u88C5\u4E0D\u8FDB\uFF0C\u56DE\u6765\u5207\u300C\u6309\u9700\u6253\u901A\u300D", "warn");
+  });
+});
+$("#wallDepth")?.addEventListener("input", () => {
+  const v = parseInt($("#wallDepth").value, 10) || 0;
+  state.wallDepth = v;
+  $("#wallDepthVal").textContent = v > 0 ? v + " mm" : "\u81EA\u52A8";
+  scheduleCutPreview();
+  scheduleAutoPreview();
+});
+$("#btnWallFlip")?.addEventListener("click", () => {
+  state.wallFlip = !state.wallFlip;
+  $("#btnWallFlip").textContent = state.wallFlip ? "\u63D2\u5165\u65B9\u5411\uFF1A\u5DF2\u7FFB\u8F6C 180\xB0\uFF08\u70B9\u4E00\u4E0B\u590D\u4F4D\uFF09" : "\u63D2\u5165\u65B9\u5411\uFF1A\u987A\u7740\u63A5\u53E3\u6CD5\u7EBF\uFF08\u70B9\u4E00\u4E0B\u7FFB\u8F6C\uFF09";
+  updateAssemblyNote();
+  scheduleCutPreview();
+  scheduleAutoPreview();
 });
 document.querySelectorAll("#placeGroup button").forEach((btn) => {
   btn.addEventListener("click", () => setPlaceMode(btn.dataset.place));
@@ -62637,14 +64867,151 @@ updateParamNote("dowel");
     scheduleAutoPreview();
   });
 });
-$("#clearFit")?.addEventListener("change", () => scheduleCutPreview());
-$("#carveSide")?.addEventListener("change", () => scheduleCutPreview());
-$("#clearance")?.addEventListener("input", () => scheduleCutPreview());
+{
+  const ac = $("#autoCount");
+  if (ac) ac.addEventListener("change", () => scheduleAutoPreview());
+}
+$("#clearFit")?.addEventListener("change", () => {
+  scheduleCutPreview();
+  scheduleAutoPreview();
+});
+$("#carveSide")?.addEventListener("change", () => {
+  renderMultiFit();
+  scheduleCutPreview();
+  scheduleAutoPreview();
+});
+$("#clearance")?.addEventListener("input", () => {
+  scheduleCutPreview();
+  scheduleAutoPreview();
+});
 $("#cutPrevBox")?.addEventListener("change", (e) => {
   if (e.target.checked) scheduleCutPreview(60);
   else clearCutPreview();
 });
 updateFitNote();
+var MULTI_FIT_WARN_TRIS = 12e5;
+function multiFitParts() {
+  return state.parts.filter((p) => p !== state.a && p !== state.b);
+}
+function multiFitTris() {
+  let n = 0;
+  for (const p of state.multiFit) {
+    const g = p.geometry;
+    n += (g.index ? g.index.count : g.attributes.position.count) / 3;
+  }
+  return n;
+}
+function updateMultiFitSum() {
+  const el = $("#multiFitSum");
+  if (!el) return;
+  const n = state.multiFit.size;
+  const tris = multiFitTris();
+  el.textContent = `\u5DF2\u52FE ${n} \u4EF6` + (n ? ` \xB7 ${fmtTris(tris)}\u9762` : "");
+  el.classList.toggle("warn", tris > MULTI_FIT_WARN_TRIS);
+  el.title = tris > MULTI_FIT_WARN_TRIS ? "\u9762\u6570\u8F83\u591A\uFF0C\u5E03\u5C14\u4F1A\u6162\u5341\u51E0\u79D2" : "";
+}
+var COL_SPOT = 16098851;
+var COL_SPOT_EM = 7029504;
+var spotPart = null;
+var spotSaved = null;
+function clearPartSpot() {
+  if (!spotPart) return;
+  const m = spotPart.material;
+  if (spotSaved) {
+    m.color.setHex(spotSaved.color);
+    m.emissive.setHex(spotSaved.emissive);
+    m.transparent = spotSaved.transparent;
+    m.opacity = spotSaved.opacity;
+    m.depthWrite = spotSaved.depthWrite;
+    m.vertexColors = spotSaved.vertexColors;
+    m.needsUpdate = true;
+  }
+  spotPart = null;
+  spotSaved = null;
+  invalidate();
+}
+function spotPartOf(p) {
+  if (spotPart === p) return;
+  clearPartSpot();
+  if (!p) return;
+  const m = p.material;
+  spotSaved = {
+    color: m.color.getHex(),
+    emissive: m.emissive.getHex(),
+    transparent: m.transparent,
+    opacity: m.opacity,
+    depthWrite: m.depthWrite,
+    vertexColors: m.vertexColors
+  };
+  spotPart = p;
+  m.vertexColors = false;
+  m.color.setHex(COL_SPOT);
+  m.emissive.setHex(COL_SPOT_EM);
+  m.transparent = false;
+  m.opacity = 1;
+  m.depthWrite = true;
+  m.needsUpdate = true;
+  invalidate();
+}
+function renderMultiFit() {
+  clearPartSpot();
+  const on = $("#multiFit") ? $("#multiFit").checked : false;
+  const box = $("#multiFitBox");
+  if (box) box.classList.toggle("hidden", !on);
+  if (!on) return;
+  const avail = multiFitParts();
+  for (const p of [...state.multiFit]) if (!avail.includes(p)) state.multiFit.delete(p);
+  const carved = $("#carveSide") && $("#carveSide").value === "A" ? state.a : state.b;
+  const hint = $("#multiFitHint");
+  if (hint) {
+    hint.innerHTML = carved ? `\u7ED9 <b>${carved === state.a ? "A" : "B"} ${esc2(carved.name)}</b> \u8BA9\u4F4D\uFF1A\u52FE\u4E0A\u7684\u96F6\u4EF6\u4F1A\u8DDF\u5B83\u4E00\u8D77\u88AB\u53E6\u4E00\u4EF6\u524A\u51FA\u7A7A\u4F4D\u3002` : "\u9009\u597D A / B \u540E\uFF0C\u8FD9\u91CC\u4F1A\u5217\u51FA\u5176\u5B83\u96F6\u4EF6\u3002";
+  }
+  const list = $("#multiFitList");
+  if (list) {
+    if (!avail.length) {
+      list.innerHTML = '<div class="multi-empty">\u9664\u4E86 A / B \u6CA1\u6709\u522B\u7684\u96F6\u4EF6</div>';
+    } else {
+      list.innerHTML = avail.map((p, i3) => {
+        const g = p.geometry;
+        const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+        const sel = state.multiFit.has(p);
+        return `<label class="multi-row${sel ? " on" : ""}"><input type="checkbox" data-i="${i3}"${sel ? " checked" : ""}><span class="t" title="${esc2(p.name)}">${esc2(p.name)}</span><span class="n">${fmtTris(tris)}\u9762</span></label>`;
+      }).join("");
+    }
+  }
+  updateMultiFitSum();
+}
+$("#multiFit")?.addEventListener("change", () => renderMultiFit());
+$("#multiFitList")?.addEventListener("mouseover", (e) => {
+  const row = e.target.closest(".multi-row");
+  if (!row) return;
+  const cb = row.querySelector("input[data-i]");
+  if (!cb) return;
+  spotPartOf(multiFitParts()[+cb.dataset.i]);
+});
+$("#multiFitList")?.addEventListener("mouseleave", () => clearPartSpot());
+$("#multiFitList")?.addEventListener("click", (e) => {
+  if (e.target.closest("input[type=checkbox]")) clearPartSpot();
+});
+$("#multiFitList")?.addEventListener("change", (e) => {
+  const cb = e.target.closest("input[type=checkbox]");
+  if (!cb) return;
+  const p = multiFitParts()[+cb.dataset.i];
+  if (!p) return;
+  if (cb.checked) state.multiFit.add(p);
+  else state.multiFit.delete(p);
+  renderMultiFit();
+});
+$("#btnMultiAll")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  multiFitParts().forEach((p) => state.multiFit.add(p));
+  renderMultiFit();
+});
+$("#btnMultiNone")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  state.multiFit.clear();
+  renderMultiFit();
+});
 function refreshMarkers() {
   if (!state.info || !state.manual.length) return;
   const params = getParams();
@@ -62652,7 +65019,7 @@ function refreshMarkers() {
   state.markers.forEach((m, i3) => {
     const plan = state.plans[i3];
     if (!plan || !plan.ok) return;
-    placeCylinder(m, plan, params.size / 2, state.info.normal, state.manual[i3], params);
+    placeCylinder(m, plan, params.size / 2, plan.axis || state.info.normal, state.manual[i3], params);
   });
 }
 $("#btnPickCustom")?.addEventListener("click", () => setSplitFlow("custom"));
@@ -62879,14 +65246,7 @@ $("#btnSavePlan").addEventListener("click", () => {
     return;
   }
   const blob = new Blob([JSON.stringify(plan, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `dowel_plan_${safeName(plan.a)}_${safeName(plan.b)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4e3);
+  saveBlob(blob, `dowel_plan_${safeName(plan.a)}_${safeName(plan.b)}.json`);
   toast(`\u5E03\u70B9\u5DF2\u4FDD\u5B58\uFF1A${plan.positions.length} \u6839`, "ok");
 });
 $("#btnAnalyze").addEventListener("click", () => {
@@ -62902,6 +65262,9 @@ function updateStats() {
   el.dataset.perf = state.perfSkipped && state.step >= 2 ? "\u9884\u89C8\u5DF2\u964D\u7EA7" : "";
 }
 function initUI() {
+  $("#btnPanelToggle")?.addEventListener("click", togglePanel);
+  setPanelCollapsed(startsCollapsed(), { silent: true });
+  $("#panelBackdrop")?.addEventListener("click", () => setPanelCollapsed(true));
   document.querySelectorAll("#stepper .step").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (btn.disabled) return;
@@ -62917,11 +65280,10 @@ function initUI() {
       }
       if (n !== 2 && state.split.mesh) exitSplit();
       setStep(n);
+      if (isNarrow() && state.panelCollapsed) setPanelCollapsed(false);
     });
   });
   const keys = $("#keysPanel");
-  const openKeys = () => keys.classList.remove("hidden");
-  const closeKeys = () => keys.classList.add("hidden");
   $("#btnKeys")?.addEventListener("click", openKeys);
   $("#btnKeysClose")?.addEventListener("click", closeKeys);
   $("#btnKeysOk")?.addEventListener("click", closeKeys);
@@ -63042,12 +65404,21 @@ function initUI() {
         closeDrawer();
         return;
       }
+      if (isNarrow() && !state.panelCollapsed) {
+        setPanelCollapsed(true);
+        return;
+      }
       return;
     }
     if (typing(e.target)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       if (!$("#btnUndo")?.disabled) $("#btnUndo")?.click();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      togglePanel();
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -63132,6 +65503,8 @@ function initUI() {
   }
 })();
 window.__dowel = {
+  /* v2.27：版本号由 build.mjs 从 package.json 注入；发布预检查的就是这个值 */
+  version: true ? "2.27.1" : "dev",
   state,
   renderer,
   invalidate,
@@ -63153,10 +65526,78 @@ window.__dowel = {
     const r = canvas.getBoundingClientRect();
     return { x: (p.x * 0.5 + 0.5) * r.width + r.left, y: (-p.y * 0.5 + 0.5) * r.height + r.top };
   },
+  /* 测试用：接口平面上偏移 (du,dv) 的点投到屏幕坐标 */
+  screenAtUV(du, dv) {
+    if (!state.info) return null;
+    const { center, u, v } = state.info;
+    const p = center.clone().addScaledVector(u, du).addScaledVector(v, dv).project(camera);
+    const r = canvas.getBoundingClientRect();
+    return { x: (p.x * 0.5 + 0.5) * r.width + r.left, y: (-p.y * 0.5 + 0.5) * r.height + r.top };
+  },
   setPlaceMode,
   setIsolate,
   setStep,
   unlockStep,
+  /* v2.6 一起让位：测试里直接按名字勾选 */
+  multiFit(names) {
+    const list = Array.isArray(names) ? names : [names];
+    state.multiFit.clear();
+    for (const n of list) {
+      const p = state.parts.find((x3) => x3.name === n);
+      if (p && p !== state.a && p !== state.b) state.multiFit.add(p);
+    }
+    if ($("#multiFit") && !$("#multiFit").checked) $("#multiFit").checked = true;
+    renderMultiFit();
+    return [...state.multiFit].map((p) => p.name);
+  },
+  get multiFitState() {
+    return {
+      on: $("#multiFit") ? $("#multiFit").checked : false,
+      names: [...state.multiFit].map((p) => p.name),
+      tris: multiFitTris(),
+      hint: $("#multiFitHint") ? $("#multiFitHint").textContent : ""
+    };
+  },
+  /* 悬停高亮（测试用）：spot('part_3') 亮起，spot(null) 收起 */
+  spot(name) {
+    const p = name ? state.parts.find((x3) => x3.name === name) : null;
+    spotPartOf(p || null);
+    return spotPart ? spotPart.name : "";
+  },
+  get spotState() {
+    if (!spotPart) return null;
+    const m = spotPart.material;
+    return { name: spotPart.name, color: m.color.getHex(), opacity: m.opacity, transparent: m.transparent };
+  },
+  /* 两件之间的互嵌体积（测试用） */
+  overlapOf(n1, n2) {
+    const p1 = state.parts.find((x3) => x3.name === n1), p2 = state.parts.find((x3) => x3.name === n2);
+    if (!p1 || !p2) return null;
+    return measureOverlap(p1, p2);
+  },
+  /* 最近一次生成的结果摘要（测试用）：额外让位每件削了多少 */
+  get lastFit() {
+    const r = state.lastRes;
+    if (!r) return null;
+    return {
+      a: state.a ? state.a.name : "",
+      b: state.b ? state.b.name : "",
+      extrasCarved: r.extrasCarved || 0,
+      extras: (r.extraResults || []).map((x3) => ({
+        name: x3.part ? x3.part.name : "",
+        removed: x3.removed || 0,
+        error: x3.error || ""
+      })),
+      count: r.count,
+      carveMode: r.carveMode || "wall",
+      carved: r.carved || 0,
+      assemble: r.assemble || null,
+      wall: r.wall || null,
+      cutApplied: !!r.cutApplied,
+      cutArea: r.cutArea || 0,
+      overlapBefore: r.overlapBefore || 0
+    };
+  },
   get stepInfo() {
     return { step: state.step, max: state.maxStep };
   },
@@ -63338,8 +65779,18 @@ window.__dowel = {
     return {
       meshes: state.cutPreviewMeshes.length,
       legend: $("#cutLegend") && $("#cutLegend").textContent || "",
-      visible: !!($("#cutLegend") && !$("#cutLegend").classList.contains("hidden"))
+      visible: !!($("#cutLegend") && !$("#cutLegend").classList.contains("hidden")),
+      /* v2.23：图例里每个徽章带不带字母、字母是什么 —— 断言「不只靠颜色」就靠它 */
+      badges: [...$("#cutLegend") && $("#cutLegend").querySelectorAll(".cdot") || []].map((el) => el.textContent.trim())
     };
+  },
+  /* v2.23：选中件的字母贴片（A/B 头顶那块），给测试与截图核对用 */
+  get selTags() {
+    const pick = (k) => {
+      const sp = selTags[k];
+      return sp ? { letter: sp.userData.letter, part: sp.userData.part && sp.userData.part.name, visible: sp.visible } : null;
+    };
+    return { a: pick("a"), b: pick("b"), count: scene.children.filter((o) => o.userData && o.userData.isSelTag).length };
   },
   measureCurrentOverlap() {
     if (!state.a || !state.b) return null;
@@ -63350,14 +65801,7 @@ window.__dowel = {
     state.dowels.forEach((d, i3) => list.push({ name: `dowel_${i3 + 1}`, geometry: d.geometry }));
     const res = await build3MF(list, state.palette, () => {
     }, { assembly });
-    const url = URL.createObjectURL(res.blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5e3);
+    saveBlob(res.blob, filename);
     return { size: res.blob.size, objects: res.objects, assembly: res.assembly, paint: res.paint };
   },
   async debugBuild3mf(assembly = true) {
@@ -63436,6 +65880,14 @@ window.__dowel = {
   get splitUndoDepth() {
     return state.splitHistory.length;
   },
+  /* v2.20 侧栏与动效（测试用） */
+  get panelCollapsed() {
+    return !!state.panelCollapsed;
+  },
+  togglePanel: () => {
+    togglePanel();
+    return !!state.panelCollapsed;
+  },
   setCutter(o) {
     if (!state.split.mesh) return false;
     const pt = o.point ? new Vector3(...o.point) : null;
@@ -63450,7 +65902,7 @@ window.__dowel = {
     setSplitFlow(f);
     return state.split.flow;
   },
-  exportStem,
+  exportStem: exportStem2,
   setCutShape: (s) => {
     setCutShape(s);
     return state.split.shape;
@@ -63528,8 +65980,310 @@ window.__dowel = {
     const { center, u, v } = state.info;
     return planAt(center.clone().addScaledVector(u, du).addScaledVector(v, dv));
   },
+  /* 诊断用：沿接口平面偏移一点，看轴线探测到了什么 */
+  probeAtUV(du, dv) {
+    if (!state.info) return null;
+    const { center, u, v } = state.info;
+    const p = center.clone().addScaledVector(u, du).addScaledVector(v, dv);
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const probe = probeAxis(bvhOf(state.a), bvhOf(state.b), p, n);
+    const plan = planPeg(bvhOf(state.a), bvhOf(state.b), p, n, params);
+    return {
+      p: [p.x, p.y, p.z],
+      n: [n.x, n.y, n.z],
+      aA: probe.aA,
+      aB: probe.aB,
+      tA: probe.tA,
+      tB: probe.tB,
+      gap: probe.gap,
+      ok: plan.ok,
+      reason: plan.reason || "",
+      holeA: plan.holeA,
+      holeB: plan.holeB,
+      len: plan.len,
+      wall: Math.min(1.4, Math.max(0.9, params.size * 0.45)),
+      size: params.size,
+      depth: params.depth,
+      sizeTol: params.sizeTol,
+      depthTol: params.depthTol
+    };
+  },
   get hoverInfo() {
     return { mode: state.placeMode, ghost: ghost.visible, hover: !!state.hoverPoint, isolate: state.isolate, xray: state.xray, visible: state.parts.filter((p) => p.visible).length };
+  },
+  /* 测试用：按当前 A/B 重算自动布点预览 */
+  recomputeAuto() {
+    updateAutoPreview();
+    const el = $("#autoPreviewNote");
+    return { pegs: (state.autoPegs || []).length, note: el ? el.innerText : "", hidden: el ? el.classList.contains("hidden") : null, ghost: ghost.visible };
+  },
+  get manualCount() {
+    return state.manual.length;
+  },
+  /* 诊断用：把镜头怼到当前接口上 */
+  frameContact(dist = 22, azDeg = 40, elDeg = 15) {
+    if (!state.info) return null;
+    controls.target.copy(state.info.center);
+    return this.orbitTo(azDeg, elDeg, dist) || state.info.center.toArray();
+  },
+  /* 诊断用：在当前接触点扫一圈方向，看每个方向能打多深 */
+  axisScan(du = 0, dv = 0) {
+    const params = getParams();
+    const bvhA = bvhOf(state.a), bvhB = bvhOf(state.b);
+    const p = state.info.center.clone().addScaledVector(state.info.u, du).addScaledVector(state.info.v, dv);
+    const out = [];
+    for (let deg = 0; deg < 360; deg += 15) {
+      const r = deg * Math.PI / 180;
+      const ax = state.info.u.clone().multiplyScalar(Math.cos(r)).addScaledVector(state.info.v, Math.sin(r)).normalize();
+      const pl = planPeg(bvhA, bvhB, p, ax, params);
+      out.push({
+        deg,
+        tA: pl.probe && pl.probe.tA != null ? +pl.probe.tA.toFixed(2) : null,
+        tB: pl.probe && pl.probe.tB != null ? +pl.probe.tB.toFixed(2) : null,
+        ok: pl.ok,
+        holeA: pl.ok ? +pl.holeA.toFixed(2) : null,
+        holeB: pl.ok ? +pl.holeB.toFixed(2) : null,
+        reason: pl.reason || ""
+      });
+    }
+    return out;
+  },
+  /* 诊断用：点到某一件表面的最近距离 */
+  selfTest(name) {
+    const part = state.parts.find((x3) => x3.name === name);
+    if (!part) return null;
+    const bvh = bvhOf(part);
+    const pos = part.geometry.attributes.position;
+    const t = {};
+    const out = [];
+    for (let k = 0; k < 5; k++) {
+      const i3 = Math.floor((pos.count - 1) * k / 4);
+      const p = new Vector3(pos.getX(i3), pos.getY(i3), pos.getZ(i3));
+      const hit = bvh.closestPointToPoint(p, t);
+      out.push({ p: p.toArray().map((v) => +v.toFixed(2)), d: hit ? +hit.distance.toFixed(3) : null });
+    }
+    bvh.geometry.computeBoundingBox();
+    const bb = bvh.geometry.boundingBox;
+    return { name, out, bvhBox: bb ? { min: bb.min.toArray().map((v) => +v.toFixed(1)), max: bb.max.toArray().map((v) => +v.toFixed(1)) } : null };
+  },
+  closest(name, p) {
+    const part = state.parts.find((x3) => x3.name === name);
+    if (!part) return null;
+    const t = new Vector3();
+    const hit = bvhOf(part).closestPointToPoint(new Vector3(p[0], p[1], p[2]), t);
+    const g = part.geometry;
+    return {
+      name,
+      dist: hit ? +new Vector3(p[0], p[1], p[2]).distanceTo(t).toFixed(3) : null,
+      sameAsA: part === state.a,
+      sameAsB: part === state.b,
+      verts: g.attributes.position.count,
+      indexed: !!g.index,
+      uuid: g.uuid.slice(0, 8)
+    };
+  },
+  /* 诊断用：离 p 最近的那个三角面 —— 点、法线、是不是真的朝向 p
+     （接口到底是平面还是筒面，就看这一圈法线朝哪儿） */
+  surfaceAt(name, p) {
+    const part = state.parts.find((x3) => x3.name === name);
+    if (!part) return null;
+    const bvh = bvhOf(part);
+    const q = new Vector3(p[0], p[1], p[2]);
+    const t = {};
+    const hit = bvh.closestPointToPoint(q, t);
+    if (!hit) return null;
+    const g = part.geometry, pos = g.attributes.position, idx = g.index;
+    const vi = (i3) => new Vector3(pos.getX(i3), pos.getY(i3), pos.getZ(i3));
+    let a, b, c;
+    if (idx) {
+      const f = hit.faceIndex * 3;
+      a = vi(idx.getX(f));
+      b = vi(idx.getX(f + 1));
+      c = vi(idx.getX(f + 2));
+    } else {
+      const f = hit.faceIndex * 3;
+      a = vi(f);
+      b = vi(f + 1);
+      c = vi(f + 2);
+    }
+    const nrm = new Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
+    const toP = q.clone().sub(hit.point);
+    const dist = toP.length();
+    return {
+      name,
+      point: hit.point.toArray().map((v) => +v.toFixed(2)),
+      normal: nrm.toArray().map((v) => +v.toFixed(3)),
+      dist: +dist.toFixed(3),
+      facing: dist > 1e-6 ? +nrm.dot(toP.normalize()).toFixed(3) : null,
+      indexed: !!idx
+    };
+  },
+  /* 诊断用：指定轴线上的单轴方案（不试别的方向） */
+  planAtAxis(p, ax) {
+    const params = getParams();
+    const q = new Vector3(p[0], p[1], p[2]);
+    const a = new Vector3(ax[0], ax[1], ax[2]).normalize();
+    const pl = planPeg(bvhOf(state.a), bvhOf(state.b), q, a, params);
+    const pr = pl.probe || {};
+    return {
+      ok: !!pl.ok,
+      reason: pl.reason || "",
+      aA: pr.aA,
+      aB: pr.aB,
+      gap: pr.gap,
+      tA: pr.tA,
+      tB: pr.tB,
+      holeA: pl.holeA,
+      holeB: pl.holeB,
+      len: pl.len
+    };
+  },
+  /* 诊断用：平面切割模式下切面上某点的方案（p 会先投到切面上） */
+  cutPlanAt(p) {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const cp = state.info.center.clone().addScaledVector(state.info.normal, params.cutOffset || 0);
+    const dd = cp.dot(n);
+    const q = new Vector3(p[0], p[1], p[2]);
+    q.addScaledVector(n, dd - q.dot(n));
+    const pl = planPegOnCutPlane(bvhOf(state.a), bvhOf(state.b), q, n, params);
+    const pr = pl.probe || {};
+    return {
+      ok: !!pl.ok,
+      reason: pl.reason || "",
+      holeA: pl.holeA,
+      holeB: pl.holeB,
+      len: pl.len,
+      aA: pr.aA,
+      aB: pr.aB,
+      tA: pr.tA,
+      tB: pr.tB,
+      p: q.toArray().map((v) => +v.toFixed(2)),
+      center: state.info.center.toArray().map((v) => +v.toFixed(2))
+    };
+  },
+  /* 诊断用：切面上某点沿法线的实体区间（找「切面为什么没切进材料」） */
+  cutProbe(p) {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const cp = state.info.center.clone().addScaledVector(state.info.normal, params.cutOffset || 0);
+    const dd = cp.dot(n);
+    const q = new Vector3(p[0], p[1], p[2]);
+    q.addScaledVector(n, dd - q.dot(n));
+    const r = probeCutPlane(bvhOf(state.a), bvhOf(state.b), q, n);
+    const f = (segs) => segs.slice(0, 6).map(([lo, hi]) => [+lo.toFixed(2), +hi.toFixed(2)]);
+    const bbA = bvhOf(state.a).geometry.boundingBox;
+    return {
+      p: q.toArray().map((v) => +v.toFixed(2)),
+      n: n.toArray().map((v) => +v.toFixed(3)),
+      sA: f(r.sA),
+      sB: f(r.sB),
+      a: r.a,
+      b: r.b,
+      boxA: bbA ? [bbA.min.toArray().map((v) => +v.toFixed(1)), bbA.max.toArray().map((v) => +v.toFixed(1))] : null
+    };
+  },
+  /* 诊断用：这对零件能不能直线扣进去（不传 side 就用界面上的设置） */
+  assemblyCheck(side, flip) {
+    const params = getParams();
+    const n = cutNormal(state.info, params);
+    const sd = side === "A" || side === "B" ? side : params.carveSide === "A" ? "A" : "B";
+    const d = sd === "B" ? n.clone().negate() : n.clone();
+    if (flip === void 0 ? params.wallFlip : flip) d.negate();
+    const host = sd === "B" ? state.b : state.a;
+    const plug = sd === "B" ? state.a : state.b;
+    const r = assemblyCheck(host, plug, d);
+    return {
+      side: sd,
+      d: d.toArray().map((v) => +v.toFixed(3)),
+      status: r.status,
+      ok: r.ok,
+      blocked: r.blocked,
+      inside: r.inside,
+      checked: r.checked,
+      reach: r.reach,
+      method: r.method,
+      reason: r.reason
+    };
+  },
+  /* 诊断用：按需让位削掉多少（不落盘，只报数字和轮廓） */
+  wallCarve(side, depth) {
+    const params = { ...getParams(), carveMode: "wall" };
+    if (side === "A" || side === "B") params.carveSide = side;
+    if (depth > 0) params.wallDepth = depth;
+    const sd = params.carveSide === "A" ? "A" : "B";
+    const hostMesh = sd === "B" ? state.b : state.a;
+    const plugMesh = sd === "B" ? state.a : state.b;
+    const host = geoToManifold(hostMesh.geometry);
+    const plug = geoToManifold(plugMesh.geometry);
+    try {
+      const before = host.volume();
+      const r = carveByNeed(host, plug, plugMesh, state.info, params);
+      const after = r.man.volume();
+      const out = {
+        side: sd,
+        removed: +(before - after).toFixed(2),
+        before: +before.toFixed(1),
+        after: +after.toFixed(1),
+        stage: r.stage,
+        skipped: r.skipped,
+        pct: r.removedPct,
+        assemble: r.assemble ? { ok: r.assemble.ok, blocked: r.assemble.blocked, inside: r.assemble.inside } : null,
+        s0: +r.s0.toFixed(2),
+        s1: +r.s1.toFixed(2),
+        rMax: +r.rMax.toFixed(2),
+        sides: r.poly.length
+      };
+      r.man.delete();
+      r.pieces.forEach((m) => m.delete());
+      return out;
+    } finally {
+      host.delete();
+      plug.delete();
+    }
+  },
+  /* 诊断用：一键切平会自动给多大的切面 */
+  autoCutSize() {
+    return state.info ? autoCutSize(state.info) : null;
+  },
+  /* 诊断用：配合面在 p 处的局部法线 */
+  localNormal(p) {
+    const q = new Vector3(p[0], p[1], p[2]);
+    const m = localNormalAt(bvhOf(state.a), bvhOf(state.b), q, state.info.normal);
+    return m ? m.toArray().map((v) => +v.toFixed(3)) : null;
+  },
+  /* 诊断用：从 p 沿 dir 打射线，取全部命中（带正负号坐标） */
+  rayProbe(name, p, dir) {
+    const part = state.parts.find((x3) => x3.name === name);
+    if (!part) return null;
+    const bvh = bvhOf(part);
+    const ray = new Ray(new Vector3(p[0], p[1], p[2]), new Vector3(dir[0], dir[1], dir[2]).normalize());
+    const hits = bvh.raycast(ray, DoubleSide, 0, 5e3) || [];
+    hits.sort((a, b) => a.distance - b.distance);
+    const g = part.geometry;
+    g.computeBoundingBox();
+    const bb = g.boundingBox;
+    return {
+      name,
+      hits: hits.length,
+      d: hits.slice(0, 6).map((h) => +h.distance.toFixed(3)),
+      bb: { min: bb.min.toArray().map((v) => +v.toFixed(1)), max: bb.max.toArray().map((v) => +v.toFixed(1)) },
+      tris: g.index ? g.index.count / 3 : g.attributes.position.count / 3
+    };
+  },
+  /* 测试用：这件零件能不能当封闭实体参与布尔（不能的话生成必然失败） */
+  testSolid(name) {
+    const p = state.parts.find((x3) => x3.name === name);
+    if (!p) return null;
+    try {
+      const m = geoToManifold(p.geometry);
+      const v = m.volume();
+      m.delete();
+      return { name, ok: true, volume: +v.toFixed(2) };
+    } catch (e) {
+      return { name, ok: false, error: e.message };
+    }
   },
   selectByName(name, asB = false) {
     const p = state.parts.find((x3) => x3.name === name);
@@ -63544,7 +66298,7 @@ window.__dowel = {
   buildZip,
   buildFBX,
   async build3MFBlob() {
-    const parts = changedParts().map((p) => ({ name: p.name, geometry: p.geometry }));
+    const parts = changedParts2().map((p) => ({ name: p.name, geometry: p.geometry }));
     state.dowels.forEach((d, i3) => parts.push({ name: `dowel_${i3 + 1}`, geometry: d.geometry }));
     const out = await build3MF(parts, state.palette, () => {
     });

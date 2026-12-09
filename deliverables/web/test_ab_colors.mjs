@@ -1,7 +1,7 @@
 /* v2.1 A/B 颜色语义回归（自启动静态服务 + headless Edge）
    验证：A 红 / B 蓝、彩色模型选中时关闭顶点色、取消选择恢复原色、
    切割面板红蓝文案、切刀琥珀、生成后保持。运行：node test_ab_colors.mjs */
-import puppeteer from 'puppeteer-core';
+import puppeteer from './edge_launch.mjs';   // v2.12：Edge 156 启动器会自己先退出，改用 connect 方案
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -21,6 +21,7 @@ const PORT = server.address().port;
 const browser = await puppeteer.launch({
   executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   headless: 'new',
+  userDataDir: 'C:/Windows/Temp/dowel-e2e-' + process.pid,   // 用户自己的 Edge 开着时，不加这个新实例会被接管然后退出
   args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1600,1000'],
   defaultViewport: { width: 1440, height: 900 },
 });
@@ -180,3 +181,4 @@ console.log(`\n通过 ${pass} / 失败 ${fail}`);
 if (fail) { console.log(fails.map(f => '  FAIL ' + f).join('\n')); process.exitCode = 1; }
 await browser.close();
 server.close();
+

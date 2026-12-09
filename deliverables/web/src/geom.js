@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { MeshBVH, INTERSECTED, NOT_INTERSECTED } from 'three-mesh-bvh';
 import Module from 'manifold-3d';
+import { GeometryScope, volumeOf } from './boolean/resources.js';
+import { spreadPick, minGapFor } from './pins/spread.js';
+import { machinePin, checkPlugTravel } from './pins/machine.js';
 
 let wasm = null;
 
@@ -100,7 +103,7 @@ export function distToPoly(x, y, h) {
 
 /* ---------------------------------------------------------------- 接触与平面 */
 export function buildBVH(geometry) {
-  return new MeshBVH(geometry);
+  return bvhOf({ geometry });
 }
 
 /* 只在「两件包围盒重叠的一小块」里找接触点。
@@ -193,7 +196,13 @@ export function analyzeContact(meshA, meshB, tol = 0.8, maxSamples = 3000) {
   });
   const hull = hull2d(uv);
 
-  return { count: pts.length, center: c, normal: n, u, v, rms, area: polyArea(hull), hull };
+  /* 接触点也带出去（抽到 ~240 个）：自动布点在「中心正好落在另一件的洞/空腔上」时，
+     要拿一个真实的接触点当锚点，否则轴线上永远探测不到那一件。 */
+  const strideP = Math.max(1, Math.ceil(pts.length / 240));
+  const samples = [];
+  for (let i = 0; i < pts.length; i += strideP) samples.push(pts[i].clone());
+
+  return { count: pts.length, center: c, normal: n, u, v, rms, area: polyArea(hull), hull, pts: samples };
 }
 
 /* 刚切开的两件：直接按「这一刀的切面」做接口，不再靠通用接触检测去猜。
@@ -256,7 +265,7 @@ const bvhCache = new WeakMap();
 export function bvhOf(mesh) {
   const g = mesh.geometry;
   let b = bvhCache.get(g);
-  if (!b) { b = new MeshBVH(g); bvhCache.set(g, b); }
+  if (!b) { b = new MeshBVH(g, { indirect: true }); bvhCache.set(g, b); }
   return b;
 }
 
@@ -309,10 +318,17 @@ function lateralOk(bvh, p, n, u, v, r, sign, depthMid) {
 export function planPeg(bvhA, bvhB, p, n, params) {
   const { size, sizeTol, depth, depthTol } = params;
   const probe = probeAxis(bvhA, bvhB, p, n);
-  if (probe.aA === null || probe.aB === null) return { ok: false, reason: '轴线上找不到两件的表面' };
-  const wall = Math.min(1.4, Math.max(0.9, size * 0.45));
-  if (!(probe.tA > wall + 0.6)) return { ok: false, reason: 'A 件在这个位置太薄' };
-  if (!(probe.tB > wall + 0.6)) return { ok: false, reason: 'B 件在这个位置太薄' };
+  if (probe.aA === null && probe.aB === null) return { ok: false, reason: '这条轴线上两件都没碰到，位置偏了' };
+  if (probe.aA === null) return { ok: false, reason: '这条轴线上没碰到 A 的表面' };
+  if (probe.aB === null) return { ok: false, reason: '这条轴线上没碰到 B 的表面（这里可能是空的或有洞）' };
+  /* 孔底要留住的材料（壁厚余量）：默认 0.7~1.4 mm。薄壁件（套筒）只有 1.7 mm 壁，
+     留太多就"太薄"判死，于是中心放不下、被迫挪到边上——所以薄处允许收到 0.5 mm。 */
+  const wall = params.wallReserve != null
+    ? params.wallReserve
+    : Math.min(1.4, Math.max(0.7, size * 0.35));
+  const reserve = wall + 0.35;
+  if (!(probe.tA > reserve)) return { ok: false, reason: 'A 件在这个位置太薄' };
+  if (!(probe.tB > reserve)) return { ok: false, reason: 'B 件在这个位置太薄' };
   const wantHole = depth + depthTol;
   const holeA = Math.min(wantHole, Math.max(0.6, probe.tA - wall));
   const holeB = Math.min(wantHole, Math.max(0.6, probe.tB - wall));
@@ -329,7 +345,346 @@ export function planPeg(bvhA, bvhB, p, n, params) {
   };
 }
 
-/* 布点：默认就一根，放在接触面圆心；圆心放不下时向外螺旋找最近的可放点 */
+/* 给任意一根轴线配一对垂直基向量（销钉侧向壁厚检查要用） */
+function perpBasis(n) {
+  const helper = Math.abs(n.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const u = new THREE.Vector3().crossVectors(n, helper).normalize();
+  const v = new THREE.Vector3().crossVectors(n, u).normalize();
+  return { u, v };
+}
+
+/* 离 p 最近的那个三角面：点 + 几何法线（不保证朝外，壳体件绕向常常不统一） */
+function nearestFace(bvh, p) {
+  const t = {};
+  const hit = bvh.closestPointToPoint(p, t);
+  if (!hit || hit.faceIndex == null) return null;
+  const g = bvh.geometry, pos = g.attributes.position, idx = g.index;
+  const vi = (i) => new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i));
+  const f = hit.faceIndex * 3;
+  const a = idx ? vi(idx.getX(f)) : vi(f);
+  const b = idx ? vi(idx.getX(f + 1)) : vi(f + 1);
+  const c = idx ? vi(idx.getX(f + 2)) : vi(f + 2);
+  const n = new THREE.Vector3().crossVectors(b.sub(a), c.sub(a));
+  if (n.lengthSq() < 1e-12) return null;
+  n.normalize();
+  return { point: hit.point.clone(), normal: n, dist: hit.distance };
+}
+
+/* 配合面在 p 处的**局部法线**：A 侧与 B 侧最近表面的法线取平均，
+   并统一朝向「从 A 穿进 B」。拟合平面法线是全局 PCA，弯接口（卡箍 / 套筒 / 球窝）上
+   它可能正对空腔；真正能打销钉的方向是这一处的局部法线。 */
+export function localNormalAt(bvhA, bvhB, p, fallback) {
+  const fa = nearestFace(bvhA, p), fb = nearestFace(bvhB, p);
+  if (!fa || !fb) return fallback ? fallback.clone() : null;
+  const dir = fb.point.clone().sub(fa.point);          // 从 A 表面指向 B 表面
+  const na = fa.normal.clone(), nb = fb.normal.clone();
+  if (dir.lengthSq() > 1e-9) {
+    dir.normalize();
+    if (na.dot(dir) < 0) na.negate();
+    if (nb.dot(dir) > 0) nb.negate();                  // B 的法线要朝回 A
+  }
+  let m = na.clone().add(nb);
+  /* 两件正好对贴时两个最近点重合（dir 退化成 0），两面法线又正好相反，
+     平均下来会抵消成 0 —— 这时候直接用 A 侧那一根（调用方 ± 两个方向都会试）。 */
+  if (m.lengthSq() < 0.04) m = na.clone();
+  if (m.lengthSq() < 1e-9) return fallback ? fallback.clone() : null;
+  return m.normalize();
+}
+
+/* 同一个位置上，试多根方向：法线、45°、90°、135°、180°……
+   环形/筒状接口（一件套着另一件）里，切削面拟合出来的法线往往正对空腔，
+   沿它根本穿不到两件的材料；真正能打的销钉是径向的。
+   以前只认那一根法线，于是中心永远"打不到 A/B"，只能挪到边上 —— 就是用户看到销钉歪在边缘的原因。 */
+export function planPegAt(bvhA, bvhB, p, n, fbU, fbV, params) {
+  const axes = [];
+  /* 只去重"同向"的，正反两根都要留：planPeg 是分 A 面 / B 面的，
+     同一根线从两头看结果完全不同（套筒件就是靠 180° 那根才打得到两件材料）。 */
+  const push = (ax) => {
+    const a = ax.clone();
+    if (a.lengthSq() < 1e-9) return;
+    a.normalize();
+    if (!axes.some(b => a.dot(b) > 0.999)) axes.push(a);
+  };
+  push(n);
+  push(n.clone().negate());
+  for (const deg of [0, 45, 90, 135, 180, 225, 270, 315]) {
+    const rad = deg * Math.PI / 180;
+    push(fbU.clone().multiplyScalar(Math.cos(rad)).addScaledVector(fbV, Math.sin(rad)));
+  }
+  let best = null, bestScore = -1, firstFail = null, softBest = null, softScore = -1;
+  /* 两轮：先按正常壁厚余量试；一根都放不下时，把余量收到 0.5 mm 再试一遍
+     （薄壁套筒就靠这一轮留在中心，而不是被推到边上） */
+  for (const reserve of [null, 0.5]) {
+    const ps = reserve == null ? params : Object.assign({}, params, { wallReserve: reserve });
+    for (const ax of axes) {
+      const plan = planPeg(bvhA, bvhB, p, ax, ps);
+      if (!plan.ok) { if (!firstFail) firstFail = plan; continue; }
+      const s = Math.min(plan.holeA, plan.holeB);
+      const cand = Object.assign({}, plan, { axis: ax, thinWall: reserve != null });
+      /* 侧向壁厚只是"质量优先"的加分项：薄壁件的壁只有 1~2 mm，这项检查本来就容易
+         冤枉好位置，所以先记下来当备选，别直接判死。 */
+      if (s > softScore) { softScore = s; softBest = cand; }
+      const { u, v } = perpBasis(ax);
+      if (!lateralOk(bvhA, plan.probe.sA, ax, u, v, plan.r, -1, plan.len * 0.5)) {
+        if (!firstFail) firstFail = { ok: false, reason: 'A 件销钉周围壁太薄' };
+        continue;
+      }
+      if (!lateralOk(bvhB, plan.probe.sB, ax, u, v, plan.r, 1, plan.len * 0.5)) {
+        if (!firstFail) firstFail = { ok: false, reason: 'B 件销钉周围壁太薄' };
+        continue;
+      }
+      if (s > bestScore) { bestScore = s; best = cand; }
+      if (bestScore >= params.size) break;      // 孔深有一整个直径就够了，不用再试
+    }
+    if (best) break;
+  }
+  return best || softBest || firstFail || { ok: false, reason: '这个位置放不下销钉' };
+}
+
+/* 硬约束：销钉必须真的「穿过」锚点所在的配合面。
+   旧实现只要求 len > 0.8，于是会出现两种荒唐情况：
+   ① 销钉躺在配合面里（轴线与接口法线成 90°）；
+   ② 销钉画在离锚点 2~8 mm 的地方（两件表面都在锚点同一侧）。
+   这两条一起卡死，销钉就一定在光标处、并且跨过配合面。 */
+export function straddleOk(plan, tol = 1.5) {
+  if (!plan || !plan.ok || !plan.probe) return false;
+  const { aA, aB } = plan.probe;
+  if (aA === null || aB === null || aA === undefined || aB === undefined) return false;
+  if (Math.abs(aA) > tol || Math.abs(aB) > tol) return false;   // 两件表面都在锚点附近
+  if (Math.abs(aB - aA) > 2.5) return false;                    // 两件贴得住（允许互嵌）
+  if (!(plan.aEnd <= 0.2 && plan.bEnd >= -0.2)) return false;   // 销钉本体跨过锚点
+  if (!(plan.len >= 1.0)) return false;
+  return true;
+}
+
+/* ------------------------------------------------- 平面切割模式（v2.9） */
+/* 平面切割之后，两件的配合面**就是那个切面**。所以销钉必须：
+     ① 轴线 = 切面法线 —— 不能沿用切之前的局部表面法线（那根跟着原来的斜边/球窝走，钉一定歪）；
+     ② 锚点落在切面上；
+     ③ 切面必须真的切进**两件**的材料 —— 平面只能削掉材料，补不出一块面。
+   孔深按「切完之后」的截面算，所以预览和生成可以走同一个函数，不会预览一套生成另一套。
+
+   probeAxis 的口径：aA 是 A 朝 +n 那一面的坐标（A 在 -n 侧，所以这是它贴切面的那面），
+   tA 是从那一面往 -n 的料厚；aB 是 B 朝 -n 那一面的坐标，tB 是往 +n 的料厚。 */
+/* 沿切面法线把两件的**全部实体区间**扫出来（壳体件有好几段：壁 → 空腔 → 壁），
+   再取贴住切面的那一段。probeAxis 只看第一段，壳体上会把「壁」当成整件料厚，
+   于是切面明明从空腔里穿过去了，却被判成「这一头没有材料」。 */
+export function probeCutPlane(bvhA, bvhB, p, n, clearance = 0) {
+  const segs = (hits, toCoord) => {
+    const cs = hits.map(toCoord).sort((a, b) => a - b);
+    const out = [];
+    for (let i = 0; i + 1 < cs.length; i += 2) out.push([cs[i], cs[i + 1]]);
+    return out;
+  };
+  const sA = segs(hitsFrom(bvhA, p.clone().addScaledVector(n, FAR), n.clone().negate()),
+    h => FAR - h.distance);
+  const sB = segs(hitsFrom(bvhB, p.clone().addScaledVector(n, -FAR), n.clone()),
+    h => h.distance - FAR);
+  /* A 取切面 -n 一侧、离切面最近的那一段（跨过切面的算 gap=0，那一截会被切掉）；
+     B 取 +n 一侧、离切面最近的那一段。 */
+  function nearest(intervals, sign, face) {
+    let best = null;
+    for (const [lo, hi] of intervals) {
+      const start = sign < 0 ? Math.min(hi, face) : Math.max(lo, face);
+      const avail = sign < 0 ? start - lo : hi - start;
+      if (avail <= 0) continue;
+      const gap = Math.abs(start - face);
+      if (!best || gap < best.gap) best = { gap, avail, start };
+    }
+    return best;
+  }
+  const a = nearest(sA, -1, 0);
+  const b = nearest(sB, 1, clearance);
+  return { a, b, sA, sB };
+}
+
+export function planPegOnCutPlane(bvhA, bvhB, p, n, params) {
+  const { size, sizeTol, depth, depthTol } = params;
+  const clearance = Math.max(0, Math.min(1, params.clearance ?? 0.2));
+  const pc = probeCutPlane(bvhA, bvhB, p, n, clearance);
+  if (!pc.a || pc.a.avail <= 0.05) return { ok: false, reason: 'A 件在切面这一侧没有材料' };
+  if (!pc.b || pc.b.avail <= 0.05) return { ok: false, reason: 'B 件在切面这一侧没有材料' };
+  /* 表面比切面高出一点点没关系 —— 那一截正好被切掉，切完贴切面的就是新面。
+     只有「离切面还隔着一截空气」或「整件都在切面另一头」才是不行。 */
+  if (pc.a.gap > 0.35) return { ok: false, reason: '切面没切进 A 件（还差 ' + pc.a.gap.toFixed(1) + ' mm）' };
+  if (pc.b.gap > 0.35) return { ok: false, reason: '切面没切进 B 件（还差 ' + pc.b.gap.toFixed(1) + ' mm）' };
+  const availA = pc.a.avail, availB = pc.b.avail;
+  const wall = params.wallReserve != null
+    ? params.wallReserve
+    : Math.min(1.4, Math.max(0.7, size * 0.35));
+  if (!(availA > wall + 0.35)) return { ok: false, reason: 'A 件在这个位置太薄（' + availA.toFixed(1) + ' mm）' };
+  if (!(availB > wall + 0.35)) return { ok: false, reason: 'B 件在这个位置太薄（' + availB.toFixed(1) + ' mm）' };
+  const wantHole = depth + depthTol;
+  const holeA = Math.min(wantHole, Math.max(0.6, availA - wall));
+  const holeB = Math.min(wantHole, Math.max(0.6, availB - wall));
+  const clear = Math.min(Math.max(depthTol, 0.05), 0.3);
+  const aEnd = pc.a.start - (holeA - clear);
+  const bEnd = pc.b.start + (holeB - clear);
+  const len = bEnd - aEnd;
+  if (!(len > 0.8)) return { ok: false, reason: '两件相距太远，销钉连不上' };
+  return {
+    ok: true,
+    axis: n.clone(),
+    /* 切完之后配合面就是切面：A 在 0，B 让出 clearance 之后在 c，销钉从这里穿过去 */
+    probe: {
+      aA: pc.a.start, aB: pc.b.start, tA: availA, tB: availB, gap: pc.b.start - pc.a.start,
+      sA: p.clone().addScaledVector(n, pc.a.start), sB: p.clone().addScaledVector(n, pc.b.start),
+    },
+    holeA, holeB, len, aEnd, bEnd, clear,
+    r: size / 2, hr: size / 2 + sizeTol / 2,
+    limited: holeA < wantHole - 1e-6 || holeB < wantHole - 1e-6,
+    onCutPlane: true,
+  };
+}
+
+/* 在切面上挑一个「两件都咬得住」的位置。
+   切面中心常常正好落在空腔里（未拆件的球窝 / 套筒中心就是个洞），
+   所以把接触点投到切面上逐个试，取「孔最深 + 离中心最近」的那一点。
+   一个都站不住就返回 null —— 说明这个接口根本没法靠切一刀解决。 */
+export function placePegsOnCutPlane(bvhA, bvhB, info, n, d, params, opts = {}) {
+  const center = info.center;
+  const tol = opts.tol != null ? opts.tol : 3;
+  /* 只认切刀覆盖到的地方：销钉落在切面外面的话，打的还是原来那块弯面，等于没切 */
+  const cutCenter = center.clone().addScaledVector(info.normal, params.cutOffset || 0);
+  const half = Math.max(1.5, Math.max(3, params.cutSize || 16) / 2 - 1.0);
+  const insideCut = (p) => {
+    const rel = p.clone().sub(cutCenter);
+    return Math.abs(rel.dot(info.u)) <= half && Math.abs(rel.dot(info.v)) <= half;
+  };
+  const all = [];
+  const add = (p) => {
+    if (!p) return;
+    if (p.distanceTo(center) > (opts.maxDist || 40)) return;
+    if (all.some(q => q.distanceTo(p) < 0.6)) return;
+    all.push(p);
+  };
+  add(center.clone().addScaledVector(n, d - center.dot(n)));
+  for (const q of info.pts || []) {
+    const off = q.dot(n) - d;
+    if (Math.abs(off) > tol) continue;
+    add(q.clone().addScaledVector(n, -off));
+  }
+  /* 薄壁件（壳、套筒）正常的壁厚余量会把好位置判死，跟 planPegAt 一样收一轮再试 */
+  const tryList = (list) => {
+    for (const wallReserve of [null, 0.5]) {
+      const ps = wallReserve == null ? params : Object.assign({}, params, { wallReserve });
+      let best = null, bestScore = -Infinity;
+      let bestNear = null, bestNearDist = Infinity;
+      let bestLat = null, bestLatScore = -Infinity, bestLatNear = null, bestLatNearDist = Infinity;
+      for (const p of list) {
+        const pl = planPegOnCutPlane(bvhA, bvhB, p, n, ps);
+        if (!pl.ok) continue;
+        const m = Math.min(pl.holeA, pl.holeB);
+        const dd = p.distanceTo(center);
+        /* 用户要的是「放在截面中心」：孔深已经达标的位置里，取离中心最近的那个；
+           孔深都不达标，才退而求其次挑孔最深的。 */
+        if (m >= params.depth - 1e-6 && dd < bestNearDist) { bestNearDist = dd; bestNear = { pl, p }; }
+        const score = m - 0.06 * dd;
+        if (score > bestScore) { bestScore = score; best = { pl, p }; }
+        /* 侧向也是肉才叫真的咬得住：贴着内孔/边缘打，孔会破到空腔里，打印出来一掰就断。 */
+        const { u, v } = perpBasis(n);
+        const okLat = lateralOk(bvhA, p, n, u, v, pl.r, -1, pl.len * 0.5) &&
+          lateralOk(bvhB, p, n, u, v, pl.r, 1, pl.len * 0.5);
+        if (!okLat) continue;
+        if (m >= params.depth - 1e-6 && dd < bestLatNearDist) { bestLatNearDist = dd; bestLatNear = { pl, p }; }
+        if (score > -Infinity && (!bestLat || score > bestLatScore)) { bestLatScore = score; bestLat = { pl, p }; }
+      }
+      const pick = bestLatNear || bestLat || bestNear || best;
+      if (pick) { pick.pl.thinWall = wallReserve != null; return pick; }
+    }
+    return null;
+  };
+  const hit = tryList(all.filter(insideCut));
+  if (hit) { hit.pl.p = hit.p; return hit.pl; }
+  /* 落在切面外面的点：几何上能打、只是切面太小没盖住它。
+     顺手算一下「切面至少要多大」，好让界面直接告诉用户该往哪调。 */
+  const loose = tryList(all);
+  if (loose && opts) {
+    const rel = loose.p.clone().sub(cutCenter);
+    opts.needSize = Math.ceil(2 * (Math.max(Math.abs(rel.dot(info.u)), Math.abs(rel.dot(info.v))) + 1.2));
+  }
+  return null;
+}
+
+/* 表面锚点上的销钉方案：沿该处的**局部法线**打。
+   弯接口（卡箍 / 套筒 / 球窝）上拟合平面法线会正对空腔，只有局部法线才是能穿过去的方向。
+   分三级往外放：① 只用 ±局部法线（最正，就是用户要的「垂直横穿」）；
+   ② 不够深才加 20° 小锥；③ 还不够才加到 35°。超过 35° 的一律不用 ——
+   销钉不许斜着躺在配合面上。
+   opts.stage：1 / 2 / 3（默认 3，自动布点会先用低级别批量筛点）。 */
+export function planPegOnSurface(bvhA, bvhB, p, params, opts = {}) {
+  const m = localNormalAt(bvhA, bvhB, p, opts.fallback || null);
+  if (!m) return { ok: false, reason: '这里摸不到配合面' };
+  const stage = opts.stage || 3;
+  const axes = [];
+  const push = (ax) => {
+    const a = ax.clone();
+    if (a.lengthSq() < 1e-9) return;
+    a.normalize();
+    if (!axes.some(b => a.dot(b) > 0.999)) axes.push(a);
+  };
+  push(m);
+  push(m.clone().negate());
+  if (stage >= 2) {
+    const { u, v } = perpBasis(m);
+    for (const tiltDeg of stage >= 3 ? [20, 35] : [20]) {
+      const ct = Math.cos(tiltDeg * Math.PI / 180), st = Math.sin(tiltDeg * Math.PI / 180);
+      for (let k = 0; k < 4; k++) {
+        const ang = k * Math.PI / 2;
+        const side = u.clone().multiplyScalar(Math.cos(ang)).addScaledVector(v, Math.sin(ang));
+        const base = m.clone().multiplyScalar(ct).addScaledVector(side, st);
+        push(base);
+        push(base.clone().negate());
+      }
+    }
+  }
+  const wantDeep = Math.min(params.size, (params.depth || params.size) + (params.depthTol || 0)) * 0.9;
+  /* 排序（字典序）：① 两侧孔深够不够 ② 销钉周围侧壁够不够厚 ③ 偏角小 ④ 孔深大。
+     注意侧壁检查只能当「同档之间的取舍」，不能当硬门槛 ——
+     否则会出现「为了侧壁好看，把一根只咬 0.8 mm 的斜销钉排在只咬 2.2 mm 的正销钉前面」。 */
+  const better = (k1, k2) => {
+    if (!k2) return true;
+    for (let i = 0; i < k1.length; i++) {
+      if (Math.abs(k1[i] - k2[i]) > 1e-9) return k1[i] > k2[i];
+    }
+    return false;
+  };
+  let best = null, bestKey = null, firstFail = null;
+  for (const reserve of [null, 0.5]) {
+    const ps = reserve == null ? params : Object.assign({}, params, { wallReserve: reserve });
+    for (const ax of axes) {
+      const plan = planPeg(bvhA, bvhB, p, ax, ps);
+      if (!plan.ok) { if (!firstFail) firstFail = plan; continue; }
+      if (!straddleOk(plan)) {
+        if (!firstFail) firstFail = { ok: false, reason: '这个位置销钉穿不过配合面' };
+        continue;
+      }
+      const s = Math.min(plan.holeA, plan.holeB);
+      const deep = s >= wantDeep;
+      const tilt = Math.acos(Math.min(1, Math.abs(ax.dot(m)))) * 180 / Math.PI;
+      const { u: uu, v: vv } = perpBasis(ax);
+      const lateral = lateralOk(bvhA, plan.probe.sA, ax, uu, vv, plan.r, -1, plan.len * 0.5) &&
+        lateralOk(bvhB, plan.probe.sB, ax, uu, vv, plan.r, 1, plan.len * 0.5);
+      const key = [deep ? 1 : 0, lateral ? 1 : 0, -tilt, s];
+      if (better(key, bestKey)) {
+        bestKey = key;
+        best = Object.assign({}, plan, {
+          axis: ax, tilt, lateral, deep, onSurface: true, thinWall: reserve != null,
+        });
+      }
+    }
+    if (best && best.deep) break;      // 够深就收工，不必再放宽壁厚余量
+  }
+  const out = best || firstFail || { ok: false, reason: '这个位置放不下销钉' };
+  out.localNormal = m;
+  return out;
+}
+
+/* 布点：默认就一根。候选点从「接触面中心」开始；中心不在真实配合面上时
+   （弯接口的质心落在空腔里）退到真实接触点；每个候选都沿该处的局部法线打销钉，
+   并且必须真的穿过配合面（straddleOk）。
+   分级扫描：先用「只走局部法线」把所有接触点筛一遍（便宜），
+   找到够深的位置就收工；找不到再放宽到 20° / 35° 小锥角。 */
 export function placePegs(meshA, meshB, info, d, L, count, tol) {
   const r = d / 2;
   const n = info.normal, u = info.u, v = info.v, c = info.center, hull = info.hull;
@@ -342,47 +697,85 @@ export function placePegs(meshA, meshB, info, d, L, count, tol) {
   };
   const margin = r + 0.9;
 
-  const valid = (p) => {
+  const evaluate = (p, stage) => {
     const uv = { x: p.clone().sub(c).dot(u), y: p.clone().sub(c).dot(v) };
-    if (!insidePoly(uv.x, uv.y, hull)) return false;
-    if (distToPoly(uv.x, uv.y, hull) < margin) return false;
-    const plan = planPeg(bvhA, bvhB, p, n, params);
-    if (!plan.ok) return false;
-    if (Math.abs(plan.probe.gap) > 2.5) return false;
-    if (!lateralOk(bvhA, plan.probe.sA, n, u, v, r, -1, L * 0.5)) return false;
-    if (!lateralOk(bvhB, plan.probe.sB, n, u, v, r, 1, L * 0.5)) return false;
-    return true;
+    if (!insidePoly(uv.x, uv.y, hull)) return null;
+    const plan = planPegOnSurface(bvhA, bvhB, p, params, { fallback: n, stage });
+    if (!plan.ok) return null;
+    if (Math.abs(plan.probe.gap) > 2.5) return null;
+    /* 离凸包边太近（< 销钉半径 + 0.9 mm）算「贴边」，排序上降一档 */
+    plan.interior = distToPoly(uv.x, uv.y, hull) >= margin;
+    return plan;
   };
 
-  // 1) 圆心
-  if (valid(c)) return [{ p: c.clone(), edge: 999 }];
-  // 2) 由内向外找最近的可放点
+  /* 排序：两侧都够深 > 不贴边 > 偏角小 > 孔深大 > 离中心近 */
+  let best = null;
+  const better = (a, b) => {
+    if (!b) return true;
+    if (a.deep !== b.deep) return a.deep > b.deep;
+    if (a.interior !== b.interior) return a.interior > b.interior;
+    if (Math.abs(a.tilt - b.tilt) > 1e-6) return a.tilt < b.tilt;
+    if (Math.abs(a.score - b.score) > 1e-6) return a.score > b.score;
+    return a.d < b.d;
+  };
+  const consider = (p, edge, stage) => {
+    const plan = evaluate(p, stage);
+    if (!plan) return;
+    const s = Math.min(plan.holeA, plan.holeB);
+    const cand = {
+      p: p.clone(), n: plan.axis.clone(), edge, offSurface: false,
+      score: s, deep: plan.deep ? 1 : 0, tilt: plan.tilt || 0,
+      interior: plan.interior ? 1 : 0,
+      d: p.distanceToSquared(c),
+    };
+    if (better(cand, best)) best = cand;
+  };
+  const done = () => [{ p: best.p, n: best.n, edge: best.edge, offSurface: false }];
+  const good = () => best && best.deep === 1 && best.tilt <= 20.5;
+
+  /* 1) 圆心：平面接口上这里就是配合面。中心能打就一定用中心
+        （用户要的就是截面中心，深浅他自己能从提示里看到）；弯接口上它多半落在空腔里。 */
+  consider(c, 'center', 3);
+  if (best && best.edge === 'center' && best.score >= 0.8) return done();
+
+  /* 2) 真实接触点当锚点：这些点两件表面贴在一起，是一定能穿过去的位置。
+        先只用局部法线把靠近中心的 600 个点全扫一遍（每个点 2 根轴，便宜），
+        扫完再挑最好的那一个 —— 不能「遇到第一个够深的就收工」，
+        否则可能停在 4.1/2.0 上，而旁边 2 mm 就有 4.1/4.1。 */
+  const ranked = (info.pts && info.pts.length)
+    ? info.pts.slice().sort((a, b) => a.distanceTo(c) - b.distanceTo(c))
+    : [];
+  if (ranked.length) {
+    for (const q of ranked.slice(0, 600)) consider(q, 'contact', 1);
+    if (good()) return done();
+    /* 局部法线上没有够深的位置（薄壁 / 局部有洞）：放宽到 20° 小锥角 */
+    for (const q of ranked.slice(0, 400)) consider(q, 'contact', 2);
+    if (good()) return done();
+    /* 最后才允许 35°：只在最靠近中心的 120 个点上试，避免拖慢预览 */
+    for (const q of ranked.slice(0, 120)) consider(q, 'contact', 3);
+    if (best) return done();
+  }
+  // 3) 由内向外找（平面上的点，靠表面法线 + straddle 约束筛）
   for (let rr = 0.4; rr <= 10; rr += 0.4) {
     for (let k = 0; k < 16; k++) {
       const a = k * Math.PI / 8;
       const p = c.clone().addScaledVector(u, Math.cos(a) * rr).addScaledVector(v, Math.sin(a) * rr);
-      if (valid(p)) return [{ p, edge: 999 - rr }];
+      consider(p, 'search', 3);
+      if (good()) return done();
     }
   }
-  // 3) 兜底：凸包内离圆心最近的采样点
-  let best = null, bestD = Infinity;
-  const us = hull.map(q => q[0]), vs = hull.map(q => q[1]);
-  for (let x = Math.min(...us); x <= Math.max(...us); x += 0.5) {
-    for (let y = Math.min(...vs); y <= Math.max(...vs); y += 0.5) {
-      if (!insidePoly(x, y, hull)) continue;
-      if (distToPoly(x, y, hull) < margin) continue;
-      const dd = x * x + y * y;
-      if (dd >= bestD) continue;
-      const p = c.clone().addScaledVector(u, x).addScaledVector(v, y);
-      if (!valid(p)) continue;
-      bestD = dd; best = { p, edge: 0 };
-    }
+  if (best) return done();
+  /* 4) 兜底：老的多轴方案。它不保证销钉穿过配合面，所以标 offSurface，
+     界面会明确警告「这根销钉没有穿过配合面」。 */
+  const legacy = planPegAt(bvhA, bvhB, c, n, u, v, params);
+  if (legacy.ok) {
+    return [{ p: c.clone(), n: legacy.axis.clone(), edge: 'fallback', offSurface: true }];
   }
-  return best ? [best] : [];
+  return [];
 }
 
 /* ---------------------------------------------------------------- Manifold */
-export function geoToManifold(geometry) {
+function toManifold(geometry) {
   const pos = geometry.attributes.position.array;
   let triVerts;
   if (geometry.index) triVerts = new Uint32Array(geometry.index.array);
@@ -392,13 +785,176 @@ export function geoToManifold(geometry) {
   }
   const mesh = new wasm.Mesh({ numProp: 3, vertProperties: new Float32Array(pos), triVerts });
   mesh.merge();
+  /* 非封闭实体的网格，wasm 构造函数会直接抛 ManifoldError('Not manifold')，
+     以前这个异常一路冒到界面上，用户只看到一句英文 “Not manifold”。 */
   const man = new wasm.Manifold(mesh);
   const status = man.status();
   if (String(status) !== 'NoError') {
     man.delete();
-    throw new Error('网格不是封闭实体（manifold status ' + status + '），请先修复破面/非流形边');
+    throw new NotSolidError('这件模型不是封闭实体（' + status + '）', null);
+  }
+  /* 单片（单层曲面）补完洞会变成「零体积的封闭壳」，拓扑合法但布尔运算拿它没辙 */
+  if (!(man.volume() > 1e-6)) {
+    man.delete();
+    throw new NotSolidError('这件没有厚度（单层片），切不出销钉孔', null);
   }
   return man;
+}
+
+export function geoToManifold(geometry) {
+  try {
+    return toManifold(geometry);
+  } catch (e) {
+    /* 打不开就先试着补洞 —— 拆件类模型经常只是接缝处漏了几个洞，
+       补好就能照常切销钉，不用逼用户回去改模型。 */
+    const r = repairedOf(geometry);
+    if (r.added > 0) {
+      try {
+        const man = toManifold(r.geo);
+        lastRepair = { source: geometry, geo: r.geo, holes: r.holes, added: r.added };
+        return man;
+      } catch (e2) {
+        if (e2 instanceof NotSolidError) {
+          throw new NotSolidError(e2.message + '（已自动补了 ' + r.holes + ' 个开口仍然不行）', e2);
+        }
+      }
+    }
+    throw new NotSolidError('这件模型是空心的 / 有破面，补洞后仍然不是封闭实体，切不出销钉孔', e);
+  }
+}
+
+/* 最近一次为了布尔运算而补洞的记录（界面用它告诉用户「已自动补洞」） */
+let lastRepair = null;
+export function takeRepairInfo() {
+  const r = lastRepair;
+  lastRepair = null;
+  return r;
+}
+
+/* 补洞：把「表面基本完整、但接缝/开口处漏了几个洞」的壳补成封闭实体。
+   做法很朴素 —— 焊接重复顶点 → 找出只被一个三角形用到的边（洞的边界）→
+   把边界串成环 → 每个环用一个中心点扇形补面。
+   只负责「把洞封住」，不动原有表面，所以肉眼几乎看不出变化，但布尔运算能用了。 */
+export function repairShell(geometry) {
+  const src = geometry.attributes.position;
+  if (!src) return { geo: geometry, added: 0, holes: 0, welded: 0 };
+  const n = src.count;
+  const idxArr = geometry.index ? geometry.index.array : null;
+
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  const diag = bb ? bb.max.clone().sub(bb.min).length() : 1;
+  const q = Math.max(1e-9, diag * 1e-7);          // 量化尺度：包围盒对角线的千万分之一
+
+  // 1) 焊接重复顶点（FBX/OBJ 里常见：同一个位置存了好几份顶点）
+  const map = new Map();
+  const remap = new Uint32Array(n);
+  const outPos = [];
+  for (let i = 0; i < n; i++) {
+    const x = src.getX(i), y = src.getY(i), z = src.getZ(i);
+    const k = `${Math.round(x / q)}_${Math.round(y / q)}_${Math.round(z / q)}`;
+    let v = map.get(k);
+    if (v === undefined) { v = map.size; map.set(k, v); outPos.push(x, y, z); }
+    remap[i] = v;
+  }
+  const V = outPos.length / 3;
+  const triCount = (idxArr ? idxArr.length : n) / 3;
+  const tri = new Uint32Array(triCount * 3);
+  for (let t = 0; t < triCount; t++) {
+    tri[t * 3] = remap[idxArr ? idxArr[t * 3] : t * 3];
+    tri[t * 3 + 1] = remap[idxArr ? idxArr[t * 3 + 1] : t * 3 + 1];
+    tri[t * 3 + 2] = remap[idxArr ? idxArr[t * 3 + 2] : t * 3 + 2];
+  }
+
+  // 2) 有向边计数，正反不平衡的就是洞边
+  const dir = new Map();
+  for (let t = 0; t < triCount; t++) {
+    const a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2];
+    if (a === b || b === c || c === a) continue;   // 退化三角形不算边
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const k = u * V + v;
+      dir.set(k, (dir.get(k) || 0) + 1);
+    }
+  }
+  const boundary = [];                              // [u, v]
+  for (const [k, c] of dir) {
+    const u = Math.floor(k / V), v = k % V;
+    const rc = dir.get(v * V + u) || 0;
+    if (c > rc) for (let i = rc; i < c; i++) boundary.push(u, v);
+  }
+  if (!boundary.length) return { geo: geometry, added: 0, holes: 0, welded: n - V };
+
+  // 3) 把边界边串成环
+  const outgoing = new Map();                       // u -> [v...]
+  for (let i = 0; i < boundary.length; i += 2) {
+    const u = boundary[i], v = boundary[i + 1];
+    if (!outgoing.has(u)) outgoing.set(u, []);
+    outgoing.get(u).push(v);
+  }
+  const loops = [];
+  for (const [u0] of outgoing) {
+    let u = u0;
+    while (outgoing.has(u) && outgoing.get(u).length) {
+      const loop = [u];
+      let cur = u;
+      let guard = 0;
+      while (guard++ < 1e6) {
+        const list = outgoing.get(cur);
+        if (!list || !list.length) break;
+        const nxt = list.pop();
+        if (nxt === loop[0]) break;                 // 环闭合
+        loop.push(nxt);
+        cur = nxt;
+      }
+      if (loop.length >= 3) loops.push(loop);
+    }
+  }
+  if (!loops.length) return { geo: geometry, added: 0, holes: 0, welded: n - V };
+
+  // 4) 每个环用一个中心点扇形补面（绕向与洞边相反，法线才朝外）
+  const addTri = [];
+  for (const loop of loops) {
+    let cx = 0, cy = 0, cz = 0;
+    for (const i of loop) { cx += outPos[i * 3]; cy += outPos[i * 3 + 1]; cz += outPos[i * 3 + 2]; }
+    cx /= loop.length; cy /= loop.length; cz /= loop.length;
+    const ci = outPos.length / 3;
+    outPos.push(cx, cy, cz);
+    for (let k = 0; k < loop.length; k++) {
+      const u = loop[k], v = loop[(k + 1) % loop.length];
+      addTri.push(v, u, ci);
+    }
+  }
+  const newTri = new Uint32Array(tri.length + addTri.length);
+  newTri.set(tri, 0);
+  newTri.set(addTri, tri.length);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(outPos), 3));
+  geo.setIndex(new THREE.BufferAttribute(newTri, 1));
+  geo.computeVertexNormals();
+  geo.userData = { ...(geometry.userData || {}), repaired: true };
+  return { geo, added: addTri.length / 3, holes: loops.length, welded: n - V };
+}
+
+/* 修好的几何缓存：同一份源几何只补一次洞 */
+const repairCache = new WeakMap();
+export function repairedOf(geometry) {
+  const c = repairCache.get(geometry);
+  if (c) return c;
+  const r = repairShell(geometry);
+  repairCache.set(geometry, r);
+  repairCache.set(r.geo, { geo: r.geo, added: 0, holes: 0, welded: 0 });
+  return r;
+}
+
+/* 「本来就不是实体」这一类错误，界面上要给出可操作的说明，而不是英文报错 */
+export class NotSolidError extends Error {
+  constructor(msg, cause) {
+    super(msg);
+    this.name = 'NotSolidError';
+    this.notSolid = true;
+    this.cause = cause;
+  }
 }
 
 /* Manifold 缓存：200 万面模型每次 geoToManifold 要 ~1.8 s，
@@ -517,26 +1073,10 @@ function manifoldToGeometry(man) {
   return geo;
 }
 
-function segmentsFor(shape) {
-  if (shape === 'square') return 4;
-  if (shape === 'hex') return 6;
-  if (shape === 'triangle') return 3;
-  return 32;
-}
-
 function cylinder(radius, height, segments, base, axis, angle = 0) {
   const c = wasm.Manifold.cylinder(height, radius, radius, segments, false);
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize());
   if (angle) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), angle));
-  const m = new THREE.Matrix4().compose(base, q, new THREE.Vector3(1, 1, 1));
-  const out = c.transform(m.elements);
-  c.delete();
-  return out;
-}
-
-function frustum(rLow, rHigh, height, segments, base, axis) {
-  const c = wasm.Manifold.cylinder(height, rLow, rHigh, segments, false);
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize());
   const m = new THREE.Matrix4().compose(base, q, new THREE.Vector3(1, 1, 1));
   const out = c.transform(m.elements);
   c.delete();
@@ -559,7 +1099,9 @@ export function cutNormal(info, params) {
 function planeCutter(center, u, v, n, d, size, keepAbove, depth) {
   const W = Math.max(3, size);
   const D = Math.max(depth, W * 3);
-  const basis = new THREE.Matrix4().makeBasis(u, v, n);
+  const cutU = u.clone().addScaledVector(n, -u.dot(n)).normalize();
+  const cutV = new THREE.Vector3().crossVectors(n, cutU);
+  const basis = new THREE.Matrix4().makeBasis(cutU, cutV, n);
   basis.setPosition(center);
   const cube = wasm.Manifold.cube([W, W, D], true);
   const box = cube.transform(basis.elements);
@@ -639,6 +1181,386 @@ export function clearanceTool(man, n, center, c, R, dir = 1) {
   return moved;
 }
 
+/* 整体外扩：绕工具件自身包围盒中心放大 1 + c/R（R = 包围盒对角线的一半），
+   等效于表面朝各个方向外扩约 c。
+   用于「多件一起让位」——额外零件离接口很远，不能复用 clearanceTool
+   （那个是绕接口中心缩放 + 沿法线平移，远了会变形）。 */
+export function expandUniform(man, c) {
+  const b = man.boundingBox();
+  const ctr = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+  const R = 0.5 * Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) || 1;
+  const k = 1 + Math.max(0, c) / R;
+  let out = man.translate([-ctr[0], -ctr[1], -ctr[2]]);
+  const sc = out.scale([k, k, k]);
+  out.delete(); out = sc;
+  const back = out.translate(ctr);
+  out.delete();
+  return back;
+}
+
+/* 沿顶点法线把网格整体外扩 c（mm）。顶点按位置合并后共用同一偏移，不会拉开裂缝。
+   比绕中心缩放准：细长件的薄方向也能外扩到 c。 */
+export function expandGeometryAlongNormals(geometry, c) {
+  const src = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  const pos = src.attributes.position;
+  const n = pos.count;
+  const out = new Float32Array(pos.array);
+  const acc = new Map();
+  const keyOf = (i) => {
+    const x = Math.round(pos.getX(i) * 200), y = Math.round(pos.getY(i) * 200), z = Math.round(pos.getZ(i) * 200);
+    return x + ',' + y + ',' + z;
+  };
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), nrm = new THREE.Vector3();
+  for (let i = 0; i + 2 < n; i += 3) {
+    a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); d.fromBufferAttribute(pos, i + 2);
+    nrm.copy(b).sub(a).cross(d.sub(a));
+    const len = nrm.length();
+    if (len < 1e-12) continue;
+    nrm.multiplyScalar(1 / len);
+    const fk = nrm.x.toFixed(3) + ',' + nrm.y.toFixed(3) + ',' + nrm.z.toFixed(3);
+    for (let k = 0; k < 3; k++) {
+      const id = i + k;
+      const kk = keyOf(id);
+      let e = acc.get(kk);
+      if (!e) { e = { x: 0, y: 0, z: 0, ids: [], fn: [], seen: new Set() }; acc.set(kk, e); }
+      e.ids.push(id);
+      /* 同一个面拆成多个三角时不能重复累加，否则顶点法线会偏向三角形多的那一面 */
+      if (!e.seen.has(fk)) {
+        e.seen.add(fk);
+        e.x += nrm.x; e.y += nrm.y; e.z += nrm.z;
+        e.fn.push([nrm.x, nrm.y, nrm.z]);
+      }
+    }
+  }
+  for (const e of acc.values()) {
+    const l = Math.hypot(e.x, e.y, e.z) || 1;
+    const nx = e.x / l, ny = e.y / l, nz = e.z / l;
+    /* 尖角处顶点法线是几个面的平均，直接按 c 推会让每个面只外扩 c·cosθ（方盒角上只有 0.58c）。
+       按「最斜的那个相邻面」补偿，保证每个相邻面都至少外扩 c；上限 3c 防止针尖处炸开。 */
+    let minDot = 1;
+    for (const f of e.fn) minDot = Math.min(minDot, nx * f[0] + ny * f[1] + nz * f[2]);
+    const k2 = 1 / Math.max(0.34, minDot);
+    const dx = nx * c * k2, dy = ny * c * k2, dz = nz * c * k2;
+    for (const id of e.ids) {
+      out[id * 3] += dx; out[id * 3 + 1] += dy; out[id * 3 + 2] += dz;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(out, 3));
+  try { src.dispose(); } catch (e) { /* ignore */ }
+  return g;
+}
+
+/* 把工具件整体外扩 c：优先沿法线精确外扩，失败则退回绕中心缩放（会略小于 c）。 */
+export function dilateManifold(man, c) {
+  if (!(c > 0)) return null;
+  try {
+    const geo = manifoldToGeometry(man);
+    const ex = expandGeometryAlongNormals(geo, c);
+    try { geo.dispose(); } catch (e) { /* ignore */ }
+    try {
+      const out = geoToManifold(ex);
+      try { ex.dispose(); } catch (e) { /* ignore */ }
+      return out;
+    } catch (e) {
+      try { ex.dispose(); } catch (e2) { /* ignore */ }
+      return expandUniform(man, c);
+    }
+  } catch (e) {
+    try { return expandUniform(man, c); } catch (e2) { return null; }
+  }
+}
+
+/* ---------------------------------------------------------------- 直壁让位（v2.10） */
+// Project the local solid into the extraction plane. The oriented contours
+// retain internal holes, concavities and disconnected islands.
+export function plugSilhouette(mesh, info, d, c = 0, opts = {}) {
+  const scope = new GeometryScope();
+  try {
+    const { u, v } = perpBasis(d);
+    const frame = new THREE.Matrix4().makeBasis(u, v, d).setPosition(info.center);
+    const plug = opts.solid || scope.own(geoToManifold(mesh.geometry));
+    const local = scope.own(plug.transform(frame.clone().invert().elements));
+    let radius = 6;
+    for (const [x, y] of info.hull || []) radius = Math.max(radius, Math.hypot(x, y));
+    const radial = opts.radial ?? radius + 10;
+    const window = scope.own(wasm.Manifold.cylinder(2 * (opts.win ?? 14), radial, radial, 64, true));
+    const region = scope.own(local.intersect(window));
+    if (volumeOf(region, '接口投影') <= 1e-6) return null;
+    const projection = scope.own(region.project());
+    const outline = c > 0 ? scope.own(projection.offset(c, 'Round', 2, 32)) : projection;
+    const contours = outline.toPolygons();
+    if (!contours.length) return null;
+    const poly = contours.reduce((a, b) => polyArea(a) >= polyArea(b) ? a : b);
+    let rMax = 0, count = 0;
+    for (const loop of contours) for (const [x, y] of loop) {
+      rMax = Math.max(rMax, Math.hypot(x, y));
+      count++;
+    }
+    return { poly, contours, u, v, rMax, count };
+  } finally { scope.close(); }
+}
+
+/* 把 (u,v) 平面上的凸多边形沿 d 从 s0 拉到 s1，返回世界坐标 BufferGeometry。
+   s 是「沿 d 的绝对坐标」（点 · d），凸包逆时针 + u×v=d，保证外侧法线朝外。 */
+export function prismAlong(poly, center, u, v, d, s0, s1) {
+  let lo = s0, hi = s1;
+  if (hi < lo) { const t = lo; lo = hi; hi = t; }
+  const sC = center.dot(d);
+  const at = (x, y, s) => center.clone()
+    .addScaledVector(u, x).addScaledVector(v, y).addScaledVector(d, s - sC);
+  const n = poly.length;
+  const verts = [];
+  for (let i = 0; i < n; i++) verts.push(at(poly[i][0], poly[i][1], lo).toArray());
+  for (let i = 0; i < n; i++) verts.push(at(poly[i][0], poly[i][1], hi).toArray());
+  const idx = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    idx.push(i, j, n + j, i, n + j, n + i);          // 侧壁，外法线朝外
+  }
+  for (let i = 1; i < n - 1; i++) idx.push(n, n + i, n + i + 1);   // hi 端盖朝 +d
+  for (let i = 1; i < n - 1; i++) idx.push(0, i + 1, i);           // lo 端盖朝 -d
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts.flat(), 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/* 能不能直线装进去：插件表面的每一个点，沿 +d 往外抽，路径上不能有 host 的实体。
+   抽得出去 ⇔ 反着推得进来。只看直线，不检查旋转（刻意保守）。
+   返回 { ok, blocked, checked, reach, worstAt } */
+/* ---------------------------------------------------------------- 装配检查（v2.12） */
+/* 表面面积分层抽样：按三角形面积分配采样点，而不是「每 N 个顶点取一个」。
+   好处：粗网格也铺得开（顶点少时不会只采到几个角），细网格不会挤在局部，
+   同一个形状换个三角密度结论不会跳。用确定性的低差异序列，可复现。 */
+function sampleSurface(mesh, maxN) {
+  const g = mesh && mesh.geometry;
+  const pos = g && g.attributes.position;
+  if (!pos || pos.count < 3) return null;
+  const idx = g.index;
+  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+  if (!triCount) return null;
+  const gi = (t, k) => (idx ? idx.getX(t * 3 + k) : t * 3 + k);
+  const areas = new Float64Array(triCount);
+  let total = 0;
+  const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+  const ab = new THREE.Vector3(), ac = new THREE.Vector3();
+  for (let t = 0; t < triCount; t++) {
+    va.fromBufferAttribute(pos, gi(t, 0));
+    vb.fromBufferAttribute(pos, gi(t, 1));
+    vc.fromBufferAttribute(pos, gi(t, 2));
+    ab.subVectors(vb, va); ac.subVectors(vc, va);
+    const ar = 0.5 * ab.cross(ac).length();
+    areas[t] = ar > 0 ? ar : 0;
+    total += areas[t];
+  }
+  if (!(total > 0)) return null;
+  const N = Math.max(24, Math.min(maxN, triCount * 2));
+  const pts = [];
+  let acc = 0, t = 0;
+  for (let i = 0; i < N; i++) {
+    const target = ((i + 0.5) / N) * total;
+    while (t < triCount - 1 && acc + areas[t] < target) { acc += areas[t]; t++; }
+    // 两个低差异序列 → 三角形内的均匀重心坐标
+    let u = (i * 0.6180339887498949) % 1;
+    let v = (i * 0.7548776662466927) % 1;
+    if (u + v > 1) { u = 1 - u; v = 1 - v; }
+    const w = 1 - u - v;
+    const p = new THREE.Vector3();
+    p.addScaledVector(va.fromBufferAttribute(pos, gi(t, 0)), w);
+    p.addScaledVector(vb.fromBufferAttribute(pos, gi(t, 1)), u);
+    p.addScaledVector(vc.fromBufferAttribute(pos, gi(t, 2)), v);
+    pts.push(p);
+  }
+  return { pts, total, triCount };
+}
+
+/* 统一的三态返回：pass / blocked / unknown。
+   unknown 表示「没算成」——既不能当成通过，也不能触发更激进的削料。 */
+function checkResult(status, patch = {}) {
+  return {
+    status, ok: status === 'pass' ? true : (status === 'blocked' ? false : null),
+    blocked: 0, inside: 0, checked: 0, reach: 0, worstAt: null,
+    method: 'surface-area', reason: '', ...patch,
+  };
+}
+
+export function assemblyCheck(hostMesh, plugMesh, d, opts = {}) {
+  const maxN = opts.maxN ?? 900;
+  if (!d || !isFinite(d.x + d.y + d.z) || d.lengthSq() < 1e-12) {
+    return checkResult('unknown', { reason: '插入方向没定下来' });
+  }
+  const dN = d.clone().normalize();
+  let bvhHost;
+  try {
+    bvhHost = bvhOf(hostMesh);
+  } catch (e) {
+    return checkResult('unknown', { reason: '对面那件的网格读不出来：' + (e.message || e) });
+  }
+  const s = sampleSurface(plugMesh, maxN);
+  if (!s) return checkResult('unknown', { reason: '插头件没有可采样的表面（空网格？）' });
+
+  // host 沿 d 能伸多远（决定射线要打多长）
+  let hb = bvhHost.geometry && bvhHost.geometry.boundingBox;
+  if (!hb) {
+    try { bvhHost.geometry.computeBoundingBox(); hb = bvhHost.geometry.boundingBox; } catch (e) { hb = null; }
+  }
+  if (!hb) return checkResult('unknown', { reason: '对面那件没有包围盒' });
+  let far = 0, pMin = Infinity;
+  for (let i = 0; i < 8; i++) {
+    const x = i & 1 ? hb.max.x : hb.min.x;
+    const y = i & 2 ? hb.max.y : hb.min.y;
+    const z = i & 4 ? hb.max.z : hb.min.z;
+    far = Math.max(far, x * dN.x + y * dN.y + z * dN.z);
+  }
+  for (const p of s.pts) pMin = Math.min(pMin, p.dot(dN));
+  if (!isFinite(pMin) || !isFinite(far)) return checkResult('unknown', { reason: '算不出射程' });
+  const len = Math.max(4, far - pMin + 4);
+
+  /* 「两件本来就互相占着」和「真的直着扣不进去」分成两件事。
+     判据是射线穿过 host 的次数：奇数次 = 起点在 host 实体里面（互插），
+     贴形让位会消掉，不算「扣不进」；偶数次才是真挡。 */
+  let blocked = 0, inside = 0, checked = 0, reach = len, worstAt = null;
+  for (const p of s.pts) {
+    checked++;
+    const o = p.clone().addScaledVector(dN, 0.03);   // 让开贴合面本身
+    const hits = hitsFrom(bvhHost, o, dN);
+    if (!hits.length) continue;
+    const startsInside = hits.length % 2 === 1;
+    if (startsInside) inside++;
+    // Ignore the first exit from existing overlap, but count subsequent re-entry.
+    const hit = hits[startsInside ? 1 : 0];
+    if (!hit) continue;
+    if (hit.distance <= len) {
+      blocked++;
+      const r = hit.distance + 0.03;
+      if (r < reach) { reach = r; worstAt = p.clone(); }
+    }
+  }
+  if (checked === 0) return checkResult('unknown', { reason: '一个采样点都没打出去' });
+  const status = blocked > 0 ? 'blocked' : 'pass';
+  return checkResult(status, {
+    blocked, inside, checked, reach: +reach.toFixed(2), worstAt,
+    reason: status === 'blocked'
+      ? `${blocked} 个点直线走不通（最近被挡在 ${(+reach).toFixed(2)} mm 处）`
+      : '',
+  });
+}
+
+/* 直壁让位：用「插件轮廓沿插入方向拉出的柱体」去打掉 host 的挡料。
+   hostMan = 被削的那一件；plugMesh = 插进去的那一件（取它的轮廓）。
+   返回 { man（新 host）, removedMan（削掉那块，用于预览/测量）, removed, d, poly, s0, s1 } */
+export function carveStraightWall(hostMan, plugMesh, info, params = {}, plugSolid = null) {
+  const n = cutNormal(info, params);
+  /* d = 插件被抽出的方向。A 在 -n 侧、B 在 +n 侧：
+     削 B（B 是空腔件，A 是插件）→ A 往 -n 抽；削 A → B 往 +n 抽。 */
+  const side = params.carveSide === 'A' ? 'A' : 'B';
+  const d = (side === 'B' ? n.clone().negate() : n.clone());
+  if (params.wallFlip) d.negate();
+  d.normalize();
+  const c = Math.max(0, Math.min(1.5, params.clearance ?? 0.2));
+  const sil = plugSilhouette(plugMesh, info, d, c, { solid: plugSolid });
+  if (!sil) throw new Error('这一片接口上取不到插件的轮廓，换个位置再试。');
+
+  const hb = hostMan.boundingBox();
+  let far = 0;
+  for (let i = 0; i < 8; i++) {
+    const x = i & 1 ? hb.max[0] : hb.min[0];
+    const y = i & 2 ? hb.max[1] : hb.min[1];
+    const z = i & 4 ? hb.max[2] : hb.min[2];
+    far = Math.max(far, x * d.x + y * d.y + z * d.z);
+  }
+  const sC = info.center.dot(d);
+  const s0 = sC - 1.5;                       // 接口平面稍往里，别把腔底削掉
+  const sAuto = far + 2;                     // 自动：一直打通到 host 外面
+  const s1 = (params.wallDepth > 0) ? Math.min(sAuto, sC + params.wallDepth) : sAuto;
+  if (s1 - s0 < 1) throw new Error('让位深度太小，柱体拉不出来，调大一点再试。');
+
+  const scope = new GeometryScope();
+  try {
+    const local = scope.own(wasm.Manifold.extrude(sil.contours, s1 - s0));
+    const base = info.center.clone().addScaledVector(d, s0 - sC);
+    const frame = new THREE.Matrix4().makeBasis(sil.u, sil.v, d).setPosition(base);
+    const tool = scope.own(local.transform(frame.elements));
+    const [removedMan, next] = hostMan.split(tool).map(m => scope.own(m));
+    const removed = volumeOf(removedMan, '直壁让位');
+    if (volumeOf(next, '直壁让位') <= 1e-6) throw new Error('这个方向会削光整件，请翻转插入方向');
+    return { man: scope.take(next), removedMan: scope.take(removedMan), removed, d, poly: sil.poly, s0, s1, rMax: sil.rMax };
+  } finally { scope.close(); }
+}
+
+/* ---------------------------------------------------------------- 按需让位（v2.11） */
+/* 先贴形、再检查、真挡才拉柱体 —— 三档里最省料的一档。
+   ① 贴形：把两件互相占着的部分减掉（这一步任何情况下都得做，否则两件打出来会打架）；
+   ② 检查：按插件件每一点沿插入方向直线抽出，看还有没有真挡路的；
+   ③ 只有真的挡住才拉柱体，把入口打通。
+   对「本来就是贴着的两件」通常停在 ①，削掉的就是互插那一层薄壳，外观几乎看不出来。 */
+export function carveByNeed(hostMan, plugMan, plugMesh, info, params = {}) {
+  const n = cutNormal(info, params);
+  const side = params.carveSide === 'A' ? 'A' : 'B';
+  const d = (side === 'B' ? n.clone().negate() : n.clone());
+  if (params.wallFlip) d.negate();
+  d.normalize();
+  const c = Math.max(0, Math.min(1.5, params.clearance ?? 0.2));
+  const scope = new GeometryScope();
+  try {
+    const before = hostMan.volume();
+    const tool = scope.own(fitTool(plugMan, info, n, c, side));
+    const [first, fitted] = hostMan.split(tool).map(m => scope.own(m));
+    volumeOf(first, '接口让位');
+    if (volumeOf(fitted, '接口让位') <= 1e-6) throw new Error('让位会削光整件，请检查所选零件');
+    const check = solid => {
+      const geo = scope.own(manifoldToGeometry(solid));
+      try { return assemblyCheck({ geometry: geo }, plugMesh, d); }
+      finally { scope.drop(geo); }
+    };
+    let host = fitted;
+    let assemble = check(host);
+    let stage = assemble.status === 'unknown' ? 'unknown' : 'shape';
+    let wall = { s0: 0, s1: 0, rMax: 0, poly: [] };
+    const pieces = [first];
+    if (assemble.status === 'blocked') {
+      wall = carveStraightWall(fitted, plugMesh, info, params, plugMan);
+      host = scope.own(wall.man);
+      pieces.push(scope.own(wall.removedMan));
+      stage = 'wall';
+      assemble = check(host);
+    }
+    const removed = Math.max(0, before - host.volume());
+    const removedPct = +(removed / before * 100).toFixed(1);
+    if (stage === 'wall' && removedPct > 60)
+      throw new Error('按这个插入方向要削掉 ' + removedPct + '%，请检查让位方向');
+    return {
+      man: scope.take(host), pieces: pieces.map(m => scope.take(m)), d, side,
+      before, removed, removedPct, suspect: removedPct > 35, skipped: stage === 'shape',
+      stage, assemble, s0: wall.s0, s1: wall.s1, rMax: wall.rMax, poly: wall.poly,
+    };
+  } finally { scope.close(); }
+}
+
+function fitTool(plug, info, n, clearance, side) {
+  let radius = 4;
+  for (const [x, y] of info.hull || []) radius = Math.max(radius, Math.hypot(x, y));
+  const offset = clearanceTool(plug, n, info.center, clearance, radius, side === 'B' ? 1 : -1);
+  if (clearance === 0) return offset;
+  // Scaling and translating a concave plug can uncover parts of its original
+  // footprint. Include its seated volume so those areas are cleared as well.
+  try { return offset.add(plug); }
+  finally { offset.delete(); }
+}
+
+/* 按接触范围自动算「一键切平」的切面边长：盖住整个接口 + 每边 3 mm 余量 */
+export function autoCutSize(info) {
+  let mx = 0, my = 0;
+  for (const [x, y] of (info && info.hull) || []) {
+    mx = Math.max(mx, Math.abs(x));
+    my = Math.max(my, Math.abs(y));
+  }
+  const size = Math.ceil(2 * Math.max(mx, my, 4) + 6);
+  return Math.max(6, Math.min(60, size));
+}
+
 /* 两件在装配位置的互嵌体积（>0 说明打印后装不进去） */
 export function measureOverlap(meshA, meshB) {
   let A, B;
@@ -660,290 +1582,284 @@ export function measureOverlap(meshA, meshB) {
   return v;
 }
 
-/* ---------------------------------------------------------------- 切削预览 */
-/* 返回即将被切掉的体积（只用于显示，不改零件）：
-   - 消除互嵌：被刻那一件与"外扩后的另一件"的交集
-   - 平面切割：A 被切掉的 +n 侧、B 被切掉的 -n 侧 */
-export function previewCarve(meshA, meshB, info, params) {
+// Preview and generation consume the same partition, including wall escalation.
+function prepareJoint(scope, meshA, meshB, info, params, measureBefore = false) {
+  const parts = { A: scope.own(geoToManifold(meshA.geometry)), B: scope.own(geoToManifold(meshB.geometry)) };
+  const side = params.carveSide === 'A' ? 'A' : 'B';
+  const opposite = side === 'A' ? 'B' : 'A';
   const n = cutNormal(info, params);
-  let A, B;
-  try {
-    A = geoToManifold(meshA.geometry);
-    B = geoToManifold(meshB.geometry);
-  } catch (e) {
-    return { items: [], error: e.message };
-  }
-  const items = [];
-  const push = (man, kind) => {
-    if (!man) return;
-    try {
-      if (String(man.status()) !== 'NoError') return;   // 交给 finally 统一 delete（delete 不幂等）
-      const v = man.volume();
-      if (v > 0.05) items.push({ geo: manifoldToGeometry(man), volume: v, kind });
-    } finally {
-      man.delete();
-    }
+  const clearance = Math.max(0, Math.min(1, params.clearance ?? 0.2));
+  const pieces = [];
+  let wall = null, cutArea = 0, overlapBefore = 0, mode = 'none';
+  const partition = (key, tool) => {
+    scope.own(tool);
+    const [removed, rest] = parts[key].split(tool).map(m => scope.own(m));
+    volumeOf(removed, '接口切割');
+    if (volumeOf(rest, '接口切割') <= 1e-6) throw new Error('切割失败：此设置会削光 ' + key + ' 件');
+    pieces.push({ solid: removed, kind: key });
+    scope.drop(parts[key]);
+    scope.drop(tool);
+    parts[key] = rest;
   };
-
-  try {
-    if (params.cutMode === 'plane') {
-      const size = Math.max(3, params.cutSize || 16);
-      const point = info.center.clone().addScaledVector(info.normal, params.cutOffset || 0);
-      const d = point.dot(n);
-      const c = Math.max(0, Math.min(1, params.clearance ?? 0.2));
-      const cA = planeCutter(point, info.u, info.v, n, d, size, true, size * 4);
-      push(A.intersect(cA), 'A');
-      cA.delete();
-      const cB = planeCutter(point, info.u, info.v, n, d + c, size, false, size * 4);
-      push(B.intersect(cB), 'B');
-      cB.delete();
-      const vol = items.reduce((s, it) => s + it.volume, 0);
-      return { items, mode: 'plane', volume: vol };
-    }
-
-    if (params.clearInterference) {
-      const c = Math.max(0, Math.min(1, params.clearance ?? 0.2));
-      const side = params.carveSide === 'A' ? 'A' : 'B';
-      let R = 4;
-      if (info.hull && info.hull.length) {
-        for (const [hx, hy] of info.hull) R = Math.max(R, Math.hypot(hx, hy));
-      }
-      const tool = clearanceTool(side === 'B' ? A : B, n, info.center, c, R, side === 'B' ? 1 : -1);
-      const removed = (side === 'B' ? B : A).intersect(tool);
-      tool.delete();
-      push(removed, side);
-      const vol = items.reduce((s, it) => s + it.volume, 0);
-      return { items, mode: 'carve', side, volume: vol };
-    }
-
-    return { items, mode: 'none', volume: 0 };
-  } catch (e) {
-    items.forEach(it => it.geo.dispose());
-    return { items: [], error: e.message };
-  } finally {
-    A.delete();
-    B.delete();
-  }
-}
-
-/* ---------------------------------------------------------------- 生成 */
-export function generate(meshA, meshB, info, params) {
-  const { type, style, shape, depth, size, depthTol, sizeTol, count } = params;
-  const seg = segmentsFor(shape);
-  const n = cutNormal(info, params);
-
-  const picked = (params.positions && params.positions.length)
-    ? params.positions.map(p => ({ p: p.clone() }))
-    : placePegs(meshA, meshB, info, size, depth, count, { sizeTol, depthTol });
-
-  let A = geoToManifold(meshA.geometry);
-  let B = geoToManifold(meshB.geometry);
-
-  const clearance0 = Math.max(0, Math.min(1, params.clearance ?? 0.2));
-  let cutApplied = false, cutArea = 0;
-
-  // ① 平面切割：用可调的小平面把两件在接口处切平（两边都是平面）
   if (params.cutMode === 'plane') {
     const size = Math.max(3, params.cutSize || 16);
     const point = info.center.clone().addScaledVector(info.normal, params.cutOffset || 0);
     const d = point.dot(n);
-    const cA = planeCutter(point, info.u, info.v, n, d, size, true, size * 4);
-    const nA = A.subtract(cA);
-    cA.delete();
-    if (String(nA.status()) !== 'NoError') {
-      const st = nA.status(); nA.delete(); A.delete(); B.delete();
-      throw new Error('平面切割失败（' + st + '），把切面调小或挪一下位置再试。');
-    }
-    const cB = planeCutter(point, info.u, info.v, n, d + clearance0, size, false, size * 4);
-    const nB = B.subtract(cB);
-    cB.delete();
-    if (String(nB.status()) !== 'NoError') {
-      const st = nB.status(); nB.delete(); nA.delete(); A.delete(); B.delete();
-      throw new Error('平面切割失败（' + st + '），把切面调小或挪一下位置再试。');
-    }
-    A.delete(); B.delete();
-    A = nA; B = nB;
-    cutApplied = true;
+    partition('A', planeCutter(point, info.u, info.v, n, d, size, true, size * 4));
+    partition('B', planeCutter(point, info.u, info.v, n, d + clearance, size, false, size * 4));
     cutArea = size * size;
-  }
-
-  // ② 修互嵌：一件减去另一件（外扩 c），得到能真正对插的配合面
-  let overlapBefore = 0, carved = 0, clearance = clearance0;
-  if (params.clearInterference && !cutApplied) {
-    const side = params.carveSide === 'A' ? 'A' : 'B';
-    const inter = A.intersect(B);
-    overlapBefore = inter.volume();
-    inter.delete();
-    const vBefore = (side === 'B' ? B : A).volume();
-    let R = 4;
-    if (info.hull && info.hull.length) {
-      for (const [hx, hy] of info.hull) R = Math.max(R, Math.hypot(hx, hy));
+    mode = 'plane';
+  } else if (params.clearInterference) {
+    if (measureBefore) {
+      const overlap = scope.own(parts.A.intersect(parts.B));
+      overlapBefore = volumeOf(overlap, '互嵌测量');
+      scope.drop(overlap);
     }
-    const tool = clearanceTool(side === 'B' ? A : B, n, info.center, clearance, R, side === 'B' ? 1 : -1);
-    const target = side === 'B' ? B : A;
-    const next = target.subtract(tool);
-    tool.delete();
-    if (String(next.status()) !== 'NoError') {
-      const st = next.status(); next.delete(); A.delete(); B.delete();
-      throw new Error('消除互嵌失败（' + st + '），可以把间隙改小一点再试。');
+    if (params.carveMode === 'wall') {
+      const w = carveByNeed(parts[side], parts[opposite], opposite === 'A' ? meshA : meshB, info, params);
+      scope.drop(parts[side]);
+      parts[side] = scope.own(w.man);
+      for (const solid of w.pieces) pieces.push({ solid: scope.own(solid), kind: side });
+      wall = { stage: w.stage, skipped: w.skipped, removedPct: w.removedPct, suspect: w.suspect,
+        reason: w.assemble.reason, assemble: w.assemble, d: w.d, s0: w.s0, s1: w.s1,
+        rMax: w.rMax, sides: w.poly.length };
+      mode = 'wall';
+    } else {
+      partition(side, fitTool(parts[opposite], info, n, clearance, side));
+      mode = 'carve';
     }
-    const vAfter = next.volume();
-    carved = Math.max(0, vBefore - vAfter);
-    target.delete();
-    if (side === 'B') B = next; else A = next;
   }
+  return { ...parts, side, n, mode, clearance, cutArea, overlapBefore, wall, pieces,
+    removed: pieces.reduce((sum, item) => sum + item.solid.volume(), 0) };
+}
 
-  // ③ 用修复后的几何重新量孔位（表面已经移开 c）
-  const geoAtmp = manifoldToGeometry(A);
-  const geoBtmp = manifoldToGeometry(B);
-  const bvhA = bvhOf({ geometry: geoAtmp });
-  const bvhB = bvhOf({ geometry: geoBtmp });
+export function previewCarve(meshA, meshB, info, params) {
+  const scope = new GeometryScope();
+  try {
+    const joint = prepareJoint(scope, meshA, meshB, info, params);
+    const items = [];
+    for (const { solid, kind } of joint.pieces) {
+      const volume = solid.volume();
+      if (volume > 0.05) items.push({ geo: scope.own(manifoldToGeometry(solid)), volume, kind });
+    }
+    for (const item of items) scope.take(item.geo);
+    return { items, mode: joint.mode, side: joint.side, volume: joint.removed, removed: joint.removed, ...joint.wall };
+  } catch (e) { return { items: [], error: e.message }; }
+  finally { scope.close(); }
+}
 
+function outputGeometry(scope, solid, source) {
+  const raw = scope.own(manifoldToGeometry(solid));
+  const result = transferColors(raw, source);
+  if (result !== raw) scope.drop(raw);
+  return scope.own(result);
+}
+
+function fitExtras(scope, joint, meshA, meshB, params) {
+  const results = [];
+  const extras = [...new Set(params.extras || [])].filter(m => m?.geometry && m !== meshA && m !== meshB);
+  if (!extras.length || joint.mode === 'none') return results;
+  const plug = joint.side === 'B' ? joint.A : joint.B;
+  const plugMesh = joint.side === 'B' ? meshA : meshB;
+  const direction = joint.n.clone().multiplyScalar(joint.side === 'B' ? -1 : 1);
+  if (params.wallFlip) direction.negate();
+  const tool = joint.clearance > 0 ? dilateManifold(plug, joint.clearance) : plug;
+  if (!tool) throw new Error('算不出额外零件的让位间隙');
+  if (tool !== plug) scope.own(tool);
+  let checked = 0;
+  for (const part of extras) {
+    const local = new GeometryScope();
+    try {
+      const input = local.own(geoToManifold(part.geometry));
+      const before = input.volume();
+      const rest = local.own(input.subtract(tool));
+      const after = volumeOf(rest, '零件让位');
+      if (after <= 1e-6) throw new Error('让位会削光这件零件');
+      const removed = Math.max(0, before - after);
+      const geo = outputGeometry(local, rest, part);
+      const pass = removed > 0.5 && checked < 3 ? assemblyCheck({ geometry: geo }, plugMesh, direction) : null;
+      if (pass) checked++;
+      results.push({ part, geo: scope.own(local.take(geo)), before, after, removed,
+        pct: +(removed / before * 100).toFixed(1),
+        pass: pass && { status: pass.status, blocked: pass.blocked, checked: pass.checked } });
+    } catch (e) { results.push({ part, error: e.message, removed: 0 }); }
+    finally { local.close(); }
+  }
+  if (tool !== plug) scope.drop(tool);
+  return results;
+}
+
+function spreadJointPins(bvhA, bvhB, info, params, n, cutApplied) {
+  const center = info.center.clone().addScaledVector(info.normal, cutApplied ? params.cutOffset || 0 : 0);
+  const samples = [center];
+  const pts = info.pts || [];
+  for (let i = 0; i < pts.length; i += Math.max(1, Math.ceil(pts.length / 72))) samples.push(pts[i]);
+  // Flat interfaces produced by splitting have a hull but may have no samples.
+  for (const [x, y] of info.hull || []) for (const scale of [0.4, 0.75]) {
+    samples.push(center.clone().addScaledVector(info.u, x * scale).addScaledVector(info.v, y * scale));
+  }
+  const candidates = [];
+  const cutU = info.u.clone().addScaledVector(n, -info.u.dot(n)).normalize();
+  const cutV = new THREE.Vector3().crossVectors(n, cutU);
+  const half = (params.cutSize || 16) / 2 - (params.size + params.sizeTol) / 2;
+  for (let p of samples) {
+    if (cutApplied) {
+      const rel = p.clone().sub(center);
+      if (Math.abs(rel.dot(cutU)) > half || Math.abs(rel.dot(cutV)) > half) continue;
+      p = p.clone().addScaledVector(n, -rel.dot(n));
+    }
+    if (candidates.some(c => c.p.distanceToSquared(p) < 0.25)) continue;
+    const plan = cutApplied ? planPegOnCutPlane(bvhA, bvhB, p, n, params)
+      : planPegOnSurface(bvhA, bvhB, p, params, { fallback: n });
+    if (plan.ok) candidates.push({ p, n: plan.axis, plan });
+  }
+  const pick = spreadPick(candidates.map(c => c.p), {
+    count: params.count, minGap: minGapFor(params.size + params.sizeTol),
+  });
+  if (!pick.indexes.length) throw new Error('这个位置切不出销钉：接口上没有可用的孔位');
+  return { plans: pick.indexes.map(i => candidates[i]), rejected: [], candidates: candidates.length };
+}
+
+function planJointPins(meshA, meshB, info, params, n, cutApplied) {
+  const geoAtmp = meshA.geometry, geoBtmp = meshB.geometry;
+  const bvhA = bvhOf(meshA), bvhB = bvhOf(meshB);
+  if (params.count > 1 && !params.positions?.length)
+    return spreadJointPins(bvhA, bvhB, info, params, n, cutApplied);
+  const picked = cutApplied ? [] : params.positions?.length
+    ? params.positions.map((p, i) => ({ p, n: params.axes?.[i] }))
+    : placePegs(meshA, meshB, info, params.size, params.depth, params.count, params);
   const plans = [];
   const rejected = [];
-  for (const { p } of picked) {
-    const plan = planPeg(bvhA, bvhB, p, n, params);
-    if (plan.ok) plans.push({ p, plan }); else rejected.push(plan.reason);
+  if (cutApplied) {
+    /* 平面切割：配合面现在就是切面本身 —— 一律沿切面法线打，锚点落在切面上。
+       预览/落点时那根轴线是「切之前」量的（斜边上的局部法线），照它打就会斜着穿过新切面，
+       用户看到的就是「切面切平了、销钉还是歪的」。手动的点位也投到切面上。 */
+    const cutPoint = info.center.clone().addScaledVector(info.normal, params.cutOffset || 0);
+    const dp = cutPoint.dot(n);
+    const manual = (params.positions && params.positions.length)
+      ? params.positions.map(q => q.clone().addScaledVector(n, dp - q.dot(n)))
+      : null;
+    if (manual) {
+      for (const q of manual) {
+        const pl = planPegOnCutPlane(bvhA, bvhB, q, n, params);
+        if (pl.ok) plans.push({ p: q, plan: pl, n: n.clone() });
+        else rejected.push(pl.reason || '这个位置打不了');
+      }
+    } else {
+      const found = placePegsOnCutPlane(bvhA, bvhB, info, n, dp, params);
+      if (found) plans.push({ p: found.p, plan: found, n: n.clone() });
+      else rejected.push('切面上两件都咬不住（中心多半是空腔）');
+    }
+  } else {
+    for (const { p, n: axis } of picked) {
+      /* 先照预览/落点时的那根轴线量（保证生成的孔和预览是同一根）；
+         量不通再按削后的真实表面重新找局部法线。 */
+      const ax = (axis || n).clone().normalize();
+      let plan = planPeg(bvhA, bvhB, p, ax, params);
+      if (plan.ok && straddleOk(plan)) {
+        plans.push({ p, plan: Object.assign({}, plan, { axis: ax }), n: ax });
+        continue;
+      }
+      const surf = planPegOnSurface(bvhA, bvhB, p, params, { fallback: ax });
+      if (surf.ok) plans.push({ p, plan: surf, n: surf.axis });
+      else rejected.push((surf && surf.reason) || (plan && plan.reason) || '这个位置放不下销钉');
+    }
   }
+  /* 消除互嵌之后表面挪了位置，预览时量的孔深可能已经变了。
+     这里按「削过之后的真实表面」再找一次位置，别直接判死。
+     手动点位的场合不自动挪（用户点的位置就是他要的位置）。 */
   if (!plans.length) {
-    A.delete(); B.delete();
+    if (cutApplied) {
+      throw new Error('平面切割之后还是切不出销钉：' + (rejected[0] || '切面上两件都咬不住') +
+        '。切面中心很可能落在空腔里（球窝/套筒结构，切一刀也补不出材料）——' +
+        '调一下切面大小 / 偏移 / 倾角让它切进两件的肉里，或者先在建模软件里把接口封平再过来加销钉。');
+    }
     throw new Error('这个位置切不出销钉：' + (rejected[0] || '接触面太小') +
       '。试试换位置、减小直径或深度。');
   }
-  // ④ 逐个挖孔：只有两侧都成功的孔位才生成销钉，避免“有销无孔”
-  const kept = [];
-  let Ah = A, Bh = B;
-  const nseg = segmentsFor(shape);
-  const shift = Math.PI / Math.max(3, nseg);
-
-  for (const { p, plan } of plans) {
-    const aA = plan.probe.aA, aB = plan.probe.aB;
-    const mkA = (mode) => cylinder(plan.hr, plan.holeA + 0.6,
-      mode === 2 ? 32 : nseg, p.clone().addScaledVector(n, aA + 0.6),
-      n.clone().negate(), mode === 1 ? shift : 0);
-    const mkB = (mode) => cylinder(plan.hr, plan.holeB + 0.6,
-      mode === 2 ? 32 : nseg, p.clone().addScaledVector(n, aB - 0.6),
-      n.clone(), mode === 1 ? shift : 0);
-
-    const trySub = (acc, maker) => {
-      for (const mode of [0, 1, 2]) {
-        const tool = maker(mode);
-        if (String(tool.status()) !== 'NoError') { tool.delete(); continue; }
-        const out = acc.subtract(tool);
-        tool.delete();
-        if (String(out.status()) === 'NoError') return out;
-        out.delete();
-      }
-      return null;
-    };
-
-    const nextA = trySub(Ah, mkA);
-    if (!nextA) { rejected.push('A 件布尔失败（已跳过该位置）'); continue; }
-    // 插销（plug）只在 A 挖孔，B 上直接长销，不能再给 B 挖孔
-    const nextB = type === 'plug' ? Bh : trySub(Bh, mkB);
-    if (!nextB) { nextA.delete(); rejected.push('B 件布尔失败（已跳过该位置）'); continue; }
-
-    if (Ah !== A) Ah.delete();
-    if (nextB !== Bh) { if (Bh !== B) Bh.delete(); }
-    Ah = nextA; Bh = nextB;
-    const pegLen = type === 'plug' ? (plan.probe.aB + 0.7) - plan.aEnd : plan.len;
-    kept.push({ p, plan, pegLen });
-  }
-
-  if (!kept.length) {
-    if (Ah !== A) Ah.delete();
-    if (Bh !== B) Bh.delete();
-    A.delete(); B.delete();
-    throw new Error('这个位置切不出销钉：' + (rejected[0] || '布尔失败') +
-      '。试试换个位置，或把直径/深度改小。');
-  }
-
-  // ⑤ 生成销钉
-  const dowels = [], pegs = [];
-  for (const { p, plan, pegLen } of kept) {
-    const aB = plan.probe.aB;
-    if (type === 'dowel') {
-      const base = p.clone().addScaledVector(n, plan.aEnd);
-      dowels.push(dowelSolid(plan.r, plan.len, seg, base, n, style));
-    } else {
-      // 插销：从 A 的孔底一直长到 B 内部 0.7 mm，方向 +n
-      const len = Math.max(0.8, pegLen);
-      const base = p.clone().addScaledVector(n, plan.aEnd);
-      const peg = style === 'frustum'
-        ? frustum(plan.r * 0.72, plan.r, len, seg, base, n)
-        : cylinder(plan.r, len, seg, base, n);
-      pegs.push(peg);
-    }
-  }
-
-  for (const peg of pegs) {
-    const next = Bh.add(peg);
-    if (Bh !== B) Bh.delete();
-    Bh = next;
-  }
-  for (const solid of [Ah, Bh]) {
-    if (String(solid.status()) !== 'NoError') {
-      const st = solid.status();
-      del(Ah); del(Bh); del(A); del(B);
-      dowels.forEach(d => d.delete()); pegs.forEach(x => x.delete());
-      throw new Error('布尔运算失败（' + st + '）：这个位置表面共面或太薄，换位置或把直径改小一点。');
-    }
-  }
-
-  const colored = !!(meshA.geometry.attributes.color || meshB.geometry.attributes.color ||
-    (meshA.geometry.userData && meshA.geometry.userData.faceMaskId) ||
-    (meshB.geometry.userData && meshB.geometry.userData.faceMaskId));
-  const geoA = colored
-    ? transferColors(manifoldToGeometry(Ah), meshA)
-    : manifoldToGeometry(Ah);
-  const geoB = colored
-    ? transferColors(manifoldToGeometry(Bh), meshB)
-    : manifoldToGeometry(Bh);
-  const dowelGeos = dowels.map(manifoldToGeometry);
-
-  del(A); del(B); del(Ah); del(Bh);
-  dowels.forEach(d => d.delete()); pegs.forEach(x => x.delete());
-
-  const stats = kept.map(({ p, plan, pegLen }) => ({
-    pos: p.toArray(),
-    aA: +plan.probe.aA.toFixed(3), aB: +plan.probe.aB.toFixed(3),
-    hr: +plan.hr.toFixed(3),
-    holeA: +plan.holeA.toFixed(2), holeB: type === 'plug' ? 0 : +plan.holeB.toFixed(2),
-    pegLen: +pegLen.toFixed(2), gap: +plan.probe.gap.toFixed(2),
-    limited: plan.limited,
-  }));
-
-  return {
-    geoA, geoB, dowelGeos,
-    positions: kept.map(x => x.p),
-    count: kept.length,
-    stats,
-    rejected,
-    cutApplied, cutArea: +cutArea.toFixed(1),
-    overlapBefore: +overlapBefore.toFixed(2),
-    carved: +carved.toFixed(2),
-    clearance,
-  };
+  return { plans, rejected };
 }
 
-/* 销钉本体：棱柱（两端导入倒角）/ 锥台（双锥） */
-function dowelSolid(r, len, seg, base, n, style) {
-  const ch = Math.min(0.45, len * 0.12, r * 0.35);
-  if (style === 'frustum') {
-    const mid = len / 2;
-    const low = frustum(r * 0.78, r, mid, seg, base, n);
-    const high = frustum(r, r * 0.78, mid, seg, base.clone().addScaledVector(n, mid), n);
-    const out = low.add(high); low.delete(); high.delete();
-    return out;
-  }
-  const body = cylinder(r, Math.max(0.2, len - 2 * ch), seg,
-    base.clone().addScaledVector(n, ch), n);
-  const lead = frustum(r * 0.72, r, ch, seg, base, n);
-  const tail = frustum(r, r * 0.72, ch, seg, base.clone().addScaledVector(n, len - ch), n);
-  const bl = body.add(lead);
-  const out = bl.add(tail);
-  bl.delete(); body.delete(); lead.delete(); tail.delete();
-  return out;
+export function generate(meshA, meshB, info, params, previewPins = false) {
+  const scope = new GeometryScope();
+  try {
+    const joint = prepareJoint(scope, meshA, meshB, info, params, !previewPins);
+    for (const piece of joint.pieces) scope.drop(piece.solid);
+    const cutApplied = joint.mode === 'plane';
+    const extraResults = previewPins ? [] : fitExtras(scope, joint, meshA, meshB, params);
+    const tmpA = scope.own(manifoldToGeometry(joint.A)), tmpB = scope.own(manifoldToGeometry(joint.B));
+    const { plans, rejected, candidates } = planJointPins({ geometry: tmpA }, { geometry: tmpB }, info, params, joint.n, cutApplied);
+    scope.drop(tmpA);
+    scope.drop(tmpB);
+    let A = joint.A, B = joint.B;
+    const kept = [], pins = [];
+    for (const candidate of plans) {
+      try {
+        const next = machinePin(wasm.Manifold, A, B, candidate, params, pins);
+        scope.drop(A);
+        scope.drop(B);
+        A = scope.own(next.A);
+        B = scope.own(next.B);
+        pins.push(scope.own(next.peg));
+        kept.push({ ...candidate, pegLen: next.pegLen });
+      } catch (e) { rejected.push(e.message); }
+    }
+    if (!kept.length) throw new Error('这个位置切不出销钉：' + rejected.join('；'));
+
+    if (previewPins) {
+      let minDist = Infinity;
+      for (let i = 1; i < kept.length; i++) for (let j = 0; j < i; j++)
+        minDist = Math.min(minDist, kept[i].p.distanceTo(kept[j].p));
+      return { plans: kept.map(c => ({ ...c.plan, axis: c.n, anchor: c.p, pegLen: c.pegLen })), candidates,
+        minDist: Number.isFinite(minDist) ? +minDist.toFixed(1) : 0,
+        reason: kept.length < params.count ? `接口只够 ${kept.length} 根` : '' };
+    }
+    const geoA = outputGeometry(scope, A, meshA), geoB = outputGeometry(scope, B, meshB);
+    const dowelGeos = params.type === 'plug' ? [] : pins.map(pin => scope.own(manifoldToGeometry(pin)));
+    let assemble = null;
+    if (joint.wall) {
+      const host = joint.side === 'B' ? geoB : geoA, plug = joint.side === 'B' ? geoA : geoB;
+      assemble = assemblyCheck({ geometry: host }, { geometry: plug }, joint.wall.d);
+    }
+    let pinTravel = null;
+    if (params.type === 'plug' && (joint.wall || cutApplied)) {
+      const direction = joint.wall ? joint.wall.d.clone() : joint.n.clone();
+      if (joint.wall && joint.side === 'B') direction.negate();
+      try {
+        pinTravel = checkPlugTravel(wasm.Manifold, A, pins, direction);
+        if (pinTravel.blocked && assemble?.status !== 'blocked') {
+          assemble = checkResult('blocked', { ...pinTravel, checked: pins.length, method: 'pin-sweep',
+            reason: `${pinTravel.blocked} 根插销沿选定方向会碰到孔壁，可直线移动约 ${pinTravel.reach} mm` });
+        }
+      } catch (e) {
+        if (assemble?.status !== 'blocked') assemble = checkResult('unknown', { reason: e.message });
+      }
+    }
+    const notes = [];
+    let overlapAfter = null;
+    try {
+      const inter = scope.own(A.intersect(B));
+      overlapAfter = +volumeOf(inter, '成品互嵌复核').toFixed(2);
+      if (overlapAfter > 0.5) notes.push(`成品仍互插 ${overlapAfter} mm³，可能装不到底`);
+    } catch (e) { notes.push('复核失败：' + e.message); }
+    if (assemble?.status === 'unknown') notes.push('装配检查没算成：' + assemble.reason);
+    notes.push(assemble ? '只验两件沿直线插入，不验旋转 / 曲线路径' : '未检查直线装配路径');
+    const verify = { overlapAfter, pinTravel, assemble: assemble?.status ?? null,
+      checked: assemble?.checked ?? 0, method: assemble?.method ?? null, notes };
+    const stats = kept.map(({ p, n, plan, pegLen }) => ({
+      pos: p.toArray(), axis: n.toArray(), aA: +plan.probe.aA.toFixed(3), aB: +plan.probe.aB.toFixed(3),
+      hr: +plan.hr.toFixed(3), holeA: +plan.holeA.toFixed(2), holeB: params.type === 'plug' ? 0 : +plan.holeB.toFixed(2),
+      pegLen: +pegLen.toFixed(2), gap: +plan.probe.gap.toFixed(2), limited: plan.limited,
+    }));
+    const wall = joint.wall && { ...joint.wall, d: joint.wall.d.toArray() };
+    for (const geo of [geoA, geoB, ...dowelGeos]) scope.take(geo);
+    for (const extra of extraResults) if (extra.geo) scope.take(extra.geo);
+    return { geoA, geoB, dowelGeos, positions: kept.map(x => x.p), stats, count: kept.length,
+      rejected, cutApplied, cutArea: joint.cutArea, carveMode: wall ? 'wall' : 'shape', wall,
+      assemble, verify, overlapBefore: +joint.overlapBefore.toFixed(2),
+      carved: cutApplied ? 0 : +joint.removed.toFixed(2), clearance: joint.clearance,
+      extraResults, extrasCarved: +extraResults.reduce((sum, x) => sum + x.removed, 0).toFixed(2) };
+  } finally { scope.close(); }
 }
 
 /* ================================================================ v1.3 局部切刀切割

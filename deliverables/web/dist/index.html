@@ -13,6 +13,8 @@
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></symbol>
   <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></symbol>
+<symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
   <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.2 7.6 20 19M8.2 16.4 20 5"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></symbol>
   <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></symbol>
@@ -54,6 +56,10 @@
     </nav>
 
     <div class="top-actions">
+      <button id="btnPanelToggle" class="icon-btn" data-tip="收起侧栏 · Ctrl+B" aria-label="收起侧栏"
+              aria-controls="panel" aria-expanded="true">
+        <svg class="ic" id="panelToggleIcon"><use href="#i-chevron-left"/></svg>
+      </button>
       <button id="btnUndo" class="icon-btn" disabled data-tip="撤销上一组销钉 · Ctrl+Z" aria-label="撤销">
         <svg class="ic"><use href="#i-undo"/></svg>
       </button>
@@ -303,6 +309,16 @@
           <button data-place="auto" class="on">自动（接触面中心）</button>
           <button data-place="manual">手动放置</button>
         </div>
+        <div class="field-row" id="autoCountRow" style="margin-top:8px;align-items:center;gap:8px">
+          <label for="autoCount" style="white-space:nowrap">自动根数</label>
+          <select id="autoCount" style="width:auto">
+            <option value="1" selected>1 根</option>
+            <option value="2">2 根</option>
+            <option value="3">3 根</option>
+            <option value="4">4 根</option>
+          </select>
+          <span class="hint" style="margin:0">按接口面积与最小间距自动找位置，放不下会说原因</span>
+        </div>
         <div id="autoPreviewNote" class="fit-note hidden" style="margin-top:10px"></div>
         <div id="manualBar" class="manual-bar hidden">
           <span>点击接口放置 · 已放 <b id="manualCount">0</b> 根 · 右键删</span>
@@ -380,6 +396,7 @@
               </div>
             </div>
             <div id="cutPanel" class="hidden">
+              <button type="button" class="link-btn" id="btnAutoCut" style="margin-bottom:8px">一键切平整个接口（自动定切面大小）</button>
               <div class="field">
                 <label>切面大小 <em id="cutSizeVal">16 mm</em></label>
                 <input type="range" id="cutSize" min="6" max="60" step="1" value="16" />
@@ -410,8 +427,38 @@
                 <option value="A">红色减去蓝色（A 被削）</option>
               </select>
             </div>
-            <div class="ab-legend"><span class="cdot a"></span>红色件<span class="gap"></span><span class="cdot b"></span>蓝色件</div>
-            <div class="note" id="paramNote" style="border:0;padding:4px 0 0">蓝色减去红色 → 红色件被蓝色削掉一层；红色减去蓝色 → 蓝色件被红色削掉一层。</div>
+            <div class="ab-legend"><i class="cdot a" aria-hidden="true">A</i>A 件 · 红<span class="gap"></span><i class="cdot b" aria-hidden="true">B</i>B 件 · 蓝</div>
+            <div class="note" id="paramNote" style="border:0;padding:4px 0 0">蓝色减去红色 → <b>蓝色件</b>被红色削掉一层；红色减去蓝色 → <b>红色件</b>被蓝色削掉一层。</div>
+
+            <div class="field" style="margin-top:12px">
+              <label>让位方式</label>
+              <div class="segmented two" id="carveModeGroup">
+                <button type="button" data-carve="shape">贴形</button>
+                <button type="button" data-carve="wall" class="on">按需打通</button>
+              </div>
+            </div>
+            <div id="wallPanel">
+              <div class="field">
+                <label>让位深度 <em id="wallDepthVal">自动</em></label>
+                <input type="range" id="wallDepth" min="0" max="40" step="1" value="0" />
+              </div>
+              <div class="field">
+                <button type="button" class="link-btn" id="btnWallFlip">插入方向：顺着接口法线（点一下翻转）</button>
+              </div>
+              <div class="note" id="assemblyNote" style="margin-bottom:0">按需打通：先只削两件互相压住的那层（几乎看不出来）；检查到真的直线扣不进去，才把入口拉直打通。多数接口停在第一步。</div>
+            </div>
+
+            <div class="group-label">一起让位</div>
+            <label class="check switch"><span>其他零件也一起让位</span><input type="checkbox" id="multiFit" /></label>
+            <div id="multiFitBox" class="hidden">
+              <div class="multi-hint" id="multiFitHint">翅膀挡着？勾上它，就会和上面被削的那一件一起让出空位。</div>
+              <div id="multiFitList" class="multi-list"></div>
+              <div class="multi-foot">
+                <button type="button" class="link-btn" id="btnMultiAll">全选</button>
+                <button type="button" class="link-btn" id="btnMultiNone">清空</button>
+                <span class="hint" id="multiFitSum">已勾 0 件</span>
+              </div>
+            </div>
 
             <div class="group-label">显示</div>
             <label class="check switch"><span>只看 A+B</span><input type="checkbox" id="isolateBox" checked /></label>
@@ -446,6 +493,20 @@
         <div id="historyList" class="history-list"></div>
       </section>
 
+      <section class="card hidden" id="jointCard">
+        <div class="card-head">
+          <h3><svg class="ic"><use href="#i-check"/></svg>关节清单</h3>
+          <span id="jointSummary" class="badge">0 个关节</span>
+        </div>
+        <div id="jointList" class="joint-list"></div>
+        <div class="joint-tools">
+          <button id="btnJointSort" class="mini ghost" type="button" title="只改显示顺序，不动撤销栈">排序：创建</button>
+          <button id="btnJointSave" class="mini ghost" type="button" title="把关节和参数存到本机浏览器">保存会话</button>
+          <button id="btnJointRestore" class="mini ghost" type="button" title="重新导入同一模型后恢复关节">恢复会话</button>
+          <button id="btnJointClear" class="mini ghost" type="button" title="清掉本机保存的会话">清空</button>
+        </div>
+      </section>
+
     </div>
 
     <div class="panel-foot" id="panelFoot">
@@ -470,6 +531,9 @@
       </div>
     </div>
   </aside>
+
+  <!-- v2.21 小视口抽屉的遮罩：只在 ≤1024px 出现（桌面下 CSS 隐藏），点击关闭面板 -->
+  <div id="panelBackdrop" class="panel-backdrop" aria-hidden="true"></div>
 
   <main id="viewport">
     <canvas id="c"></canvas>
@@ -540,7 +604,13 @@
 
     <div id="stats" class="stats"></div>
 
-    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <!-- v2.22：读屏播报区。常驻、视觉隐藏（.sr-only）、不参与布局。
+         #toast 自己带 aria-live 但它在 display:none 时不进无障碍树，写进去多数读屏不播 —— 
+         所以所有提示统一从这两个区发一个声音，toast 只负责「看得见」。 -->
+    <div id="livePolite" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="liveAssertive" class="sr-only" role="status" aria-live="assertive" aria-atomic="true"></div>
+
+    <div id="toast" class="toast hidden" aria-hidden="true"></div>
 
     <div id="loading" class="loading hidden">
       <div class="loading-card">
@@ -563,6 +633,7 @@
         <button id="btnDrawerClose" class="icon-btn" aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
       </div>
       <div class="drawer-body">
+        <div id="drawerSummary" class="drawer-summary hidden"></div>
         <section class="card hidden" id="exportCard">
           <div class="card-head">
             <h3>导出设置</h3>
@@ -610,6 +681,7 @@
         <p class="modal-sub">输入框聚焦时单键快捷键自动让位。</p>
         <table class="keys-table">
           <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>跳到已解锁的步骤</td></tr>
+      <tr><td><kbd>Ctrl</kbd> + <kbd>B</kbd></td><td>收起 / 展开侧栏</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>撤销上一组销钉</td></tr>
           <tr><td><kbd>F</kbd></td><td>聚焦 A+B 接口</td></tr>
           <tr><td><kbd>0</kbd> / <kbd>Home</kbd></td><td>重置视图</td></tr>

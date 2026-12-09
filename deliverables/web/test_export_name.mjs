@@ -1,7 +1,7 @@
 /* v2.5.1 回归：导出文件名 = 导入的原名 + 「+销钉版」
    用户要求：导入 吸血魔兽.fbx → 导出 吸血魔兽+销钉版.fbx（不是 dowel_result.fbx）。
    运行：node test_export_name.mjs（自起静态服务 + 无头 Edge） */
-import puppeteer from 'puppeteer-core';
+import puppeteer from './edge_launch.mjs';   // v2.12：Edge 156 启动器会自己先退出，改用 connect 方案
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -21,6 +21,7 @@ const PORT = server.address().port;
 const browser = await puppeteer.launch({
   executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   headless: 'new',
+  userDataDir: 'C:/Windows/Temp/dowel-e2e-' + process.pid,   // 用户自己的 Edge 开着时，不加这个新实例会被接管然后退出
   args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1600,1000'],
   defaultViewport: { width: 1600, height: 1000 },
 });
@@ -93,3 +94,4 @@ fails.forEach(f => console.log('  FAIL', f));
 await browser.close();
 server.close();
 process.exit(fail ? 1 : 0);
+

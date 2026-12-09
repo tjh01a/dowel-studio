@@ -37,7 +37,9 @@ def main():
     print("  " + url)
     print("  关闭此窗口即停止服务")
     print("=" * 46)
-    threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    # v2.27：自动化（便携包校验 / 无头测试）不需要弹窗，设 DOWEL_NO_OPEN=1 就不开浏览器
+    if os.environ.get("DOWEL_NO_OPEN") != "1":
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

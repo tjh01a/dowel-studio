@@ -11,6 +11,7 @@ deliverables/dowel/addon/test_out*/
 deliverables/web/downloads/
 deliverables/web/fbxtest/
 deliverables/web/shots/
+deliverables/web/test-logs/
 deliverables/dowel/out_*/
 **/__pycache__/
 **/*.pyc

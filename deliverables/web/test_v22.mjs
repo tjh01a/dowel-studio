@@ -1,6 +1,6 @@
 /* v2.2 专项回归：自动销钉预览、颜色减颜色文案、切削红蓝、完成态按钮
    运行：node test_v22.mjs */
-import puppeteer from 'puppeteer-core';
+import puppeteer from './edge_launch.mjs';   // v2.12：Edge 156 启动器会自己先退出，改用 connect 方案
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -20,6 +20,7 @@ const PORT = server.address().port;
 const browser = await puppeteer.launch({
   executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   headless: 'new',
+  userDataDir: 'C:/Windows/Temp/dowel-e2e-' + process.pid,   // 用户自己的 Edge 开着时，不加这个新实例会被接管然后退出
   args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1600,1000'],
   defaultViewport: { width: 1440, height: 900 },
 });
@@ -54,13 +55,16 @@ await ev(() => {
 await page.waitForFunction(() => window.__dowel.state.info, { timeout: 60000 });
 await sleep(400);
 await ev(() => window.__dowel.setStep(3));
-await sleep(1000);
+await page.waitForFunction(() => window.__dowel.autoPreview.visible, { timeout: 60000 });
 
 const ap = await ev(() => window.__dowel.autoPreview);
 check('自动预览可见', ap.visible === true);
 check('自动销钉是金色', ap.color === '#f2c14e', ap.color);
-check('自动销钉有长度', ap.scale[1] > 1, JSON.stringify(ap.scale));
-check('自动位置提示是「接触面中心」', /接触面中心/.test(ap.note), ap.note.slice(0, 40));
+check('自动销钉有长度', ap.scale[2] > 1, JSON.stringify(ap.scale));
+check('自动位置说明与修整后的锚点一致', await ev(() => {
+  const d = window.__dowel, atCenter = d.state.autoPlan.p.distanceTo(d.state.info.center) < 0.01;
+  return atCenter ? /接触面中心/.test(d.autoPreview.note) : /离中心/.test(d.autoPreview.note);
+}), ap.note.slice(0, 40));
 
 console.log('\n== D1b 鼠标扫过画布不应吹掉自动预览 ==');
 await ev(() => {
@@ -75,7 +79,7 @@ await sleep(250);
 const ap2 = await ev(() => window.__dowel.autoPreview);
 check('扫过画布后自动预览仍可见', ap2.visible === true, `visible=${ap2.visible}`);
 check('扫过画布后销钉还在原位', JSON.stringify(ap2.pos) === JSON.stringify(ap.pos), JSON.stringify(ap2.pos));
-check('扫过画布后提示没被清', /接触面中心/.test(ap2.note), ap2.note.slice(0, 40));
+check('扫过画布后提示没被清', ap2.note === ap.note, ap2.note.slice(0, 40));
 
 console.log('\n== D2 颜色减颜色文案 ==');
 check('选项 B 是「蓝色减去红色」', await ev(() => document.querySelector('#carveSide option[value="B"]').textContent.includes('蓝色减去红色')));
@@ -84,7 +88,15 @@ check('页面不再出现「刻 A / 刻 B」', await ev(() => !/刻\s*[AB]/.test
 check('说明写明谁削谁', await ev(() => /红色件被蓝色削/.test(document.querySelector('#paramNote').textContent)));
 
 console.log('\n== D3 切削预览按执行方上色 ==');
-await sleep(800);
+/* v2.27.1：第 3 步默认改成「按需打通」了，这一组断言测的是贴形预览的颜色语义，
+   所以先显式点回「贴形」，否则测的就不是同一件事。默认值本身由 test_default_clearance 守。 */
+await ev(() => {
+  const btn = document.querySelector('#carveModeGroup button[data-carve="shape"]');
+  if (btn) btn.click();
+});
+await sleep(1500);
+check('切到贴形后按钮状态跟着变', await ev(() => window.__dowel.state.carveMode === 'shape'));
+await page.waitForFunction(() => /蓝色减去红色/.test(document.querySelector('#cutLegend').textContent));
 const cutB = await ev(() => {
   const m = window.__dowel.state.cutPreviewMeshes[0];
   return m ? { color: m.material.color.getHex(), n: window.__dowel.state.cutPreviewMeshes.length } : null;
@@ -98,13 +110,35 @@ await ev(() => {
   s.value = 'A';
   s.dispatchEvent(new Event('change', { bubbles: true }));
 });
-await sleep(1200);
+await page.waitForFunction(() => /红色减去蓝色/.test(document.querySelector('#cutLegend').textContent));
 const cutA = await ev(() => {
   const m = window.__dowel.state.cutPreviewMeshes[0];
   return m ? m.material.color.getHex() : null;
 });
 check('切到「红色减去蓝色」预览变红', cutA === 0xE5484D, cutA ? hex(cutA) : 'null');
 check('图例写「红色减去蓝色」', await ev(() => /红色减去蓝色/.test(document.querySelector('#cutLegend').textContent)));
+
+/* v2.27.1：默认的按需打通那条路，预览颜色必须和图例「谁被削」一致
+   （原来写成反色：被削的是 B 却画成红，看着像削错了件） */
+console.log('\n== D3b 按需打通：预览颜色 = 被削那一方 ==');
+await ev(() => {
+  const s = document.querySelector('#carveSide');
+  s.value = 'B';
+  s.dispatchEvent(new Event('change', { bubbles: true }));
+  document.querySelector('#carveModeGroup button[data-carve="wall"]')?.click();
+});
+await page.waitForFunction(() => window.__dowel.state.cutPreviewMeshes.length && /间隙/.test(document.querySelector('#cutLegend').textContent), { timeout: 60000 });
+const wallCut = await ev(() => {
+  const m = window.__dowel.state.cutPreviewMeshes[0];
+  return {
+    mode: window.__dowel.state.carveMode,
+    color: m ? m.material.color.getHex() : null,
+    legend: document.querySelector('#cutLegend').textContent.replace(/\s+/g, ' ').trim(),
+  };
+});
+check('默认（按需打通）预览是蓝色：被削的是 B', wallCut.color === 0x3B82F6,
+  (wallCut.color ? hex(wallCut.color) : 'null') + ' / ' + wallCut.legend.slice(0, 40));
+check('图例说明削的是 B 件', /B\s*件被削|蓝色/.test(wallCut.legend), wallCut.legend.slice(0, 50));
 
 console.log('\n== D4 生成完成态按钮 ==');
 await page.click('#btnStep4');
@@ -165,3 +199,4 @@ console.log(`\n通过 ${pass} / 失败 ${fail}`);
 if (fail) { console.log(fails.map(f => '  FAIL ' + f).join('\n')); process.exitCode = 1; }
 await browser.close();
 server.close();
+
