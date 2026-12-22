@@ -1,0 +1,369 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as THREE from 'three';
+import JSZip from 'jszip';
+import { initManifold, geoToManifold, manifoldToGeometry } from '../src/core/manifoldEngine.js';
+import { bakeMaterialColorsToGeometry } from '../src/core/colorSystem.js';
+import { analyzeContact, generateJointAssembly, verifyAssembly } from '../src/core/assemblySolver.js';
+import { computeLiveCrossSection, cutMeshAndJoinery, layoutDowelsBesideModel, previewContourCut } from '../src/core/stlCutter.js';
+import { fitCutterFromRing, planeFromScreenLine } from '../src/core/smartCutter.js';
+import { computeAutoPinSize, evaluatePinAt } from '../src/core/pinGenerator.js';
+import { parse3MF } from '../src/io/threemfParser.js';
+import { export3MF } from '../src/io/modelExporter.js';
+import { loadModelFiles } from '../src/io/modelLoader.js';
+
+let passed = 0;
+let failed = 0;
+
+function assert(name, cond, detail = '') {
+  if (cond) {
+    passed++;
+    console.log(`  [PASS] ${name}${detail ? ` (${detail})` : ''}`);
+  } else {
+    failed++;
+    console.error(`  [FAIL] ${name}${detail ? ` (${detail})` : ''}`);
+  }
+}
+
+const wasmPath = path.resolve('node_modules/manifold-3d/manifold.wasm');
+const wasm = await initManifold(wasmPath);
+const M = wasm.Manifold;
+
+function manToMesh(man, name) {
+  const geo = manifoldToGeometry(man);
+  man.delete();
+  const mesh = new THREE.Mesh(geo);
+  mesh.name = name;
+  return mesh;
+}
+
+/* ==========================================================================
+   TEST 1: 痛点 1 — 深度倒扣球窝装不进 vs 全程扫掠让位真正可装入
+   ========================================================================== */
+console.log('\n=== 测试 1：深度倒扣预分件（对比 仅贴形 vs 全程扫掠让位）===');
+{
+  // Build deep socket cup (outer r=12, inner cavity r=8, narrow lip r=5.5 at z=16..20)
+  let cup = M.cylinder(20, 12, 12, 64, false);
+  const cav = M.cylinder(17, 8, 8, 64, false).translate([0, 0, 3]);
+  let t = cup.subtract(cav); cav.delete(); cup.delete(); cup = t;
+  const lipOuter = M.cylinder(4, 8, 8, 64, false).translate([0, 0, 16]);
+  const lipInner = M.cylinder(4.2, 5.5, 5.5, 64, false).translate([0, 0, 15.9]);
+  const lip = lipOuter.subtract(lipInner); lipOuter.delete(); lipInner.delete();
+  t = cup.add(lip); lip.delete(); cup.delete(); cup = t;
+
+  // Build ball-stem plug seated deep inside cup (ball r=7.8 at z=10, stem r=4.5 up to z=28)
+  const ball = M.sphere(7.8, 48).translate([0, 0, 10]);
+  const stem = M.cylinder(18, 4.5, 4.5, 48, false).translate([0, 0, 10]);
+  const plugMan = ball.add(stem); ball.delete(); stem.delete();
+
+  const meshB = manToMesh(cup, 'host_cup');
+  const meshA = manToMesh(plugMan, 'plug_ball');
+
+  const info = analyzeContact(meshA, meshB, 1.5);
+  assert('接触面识别成功', !!info && info.count >= 10, info ? `pts=${info.count}` : 'null');
+
+  // 1A: Static shape-only carving should STILL be blocked by the narrow lip!
+  const shapeRes = generateJointAssembly(meshA, meshB, info, {
+    carveMode: 'shape',
+    carveSide: 'B',
+    clearance: 0.2,
+    pinType: 'none',
+  });
+  assert('仅贴形消互嵌：仍被倒扣卡死（复现旧痛点）', shapeRes.verify.ok === false, shapeRes.verify.reason);
+
+  // 1B: Our new Stepped Swept-Channel Carving + Dowel Pin MUST pass full-travel assembly!
+  const sweepRes = generateJointAssembly(meshA, meshB, info, {
+    carveMode: 'sweep',
+    carveSide: 'B',
+    clearance: 0.2,
+    pinType: 'dowel',
+    pinShape: 'hex',
+    pinDiameter: 3.0,
+    pinDepth: 4.0,
+    sizeTol: 0.2,
+    pinCount: 1,
+  });
+  assert('全程扫掠让位 + 六角销钉：装配实测完全通过', sweepRes.verify.ok === true, sweepRes.verify.reason);
+  assert('生成独立销钉数量正确', sweepRes.dowelGeos.length === 1, `count=${sweepRes.dowelGeos.length}`);
+
+  // 1C: Integral Plug (一体插销) MUST also pass full-travel assembly!
+  const plugRes = generateJointAssembly(meshA, meshB, info, {
+    carveMode: 'sweep',
+    carveSide: 'B',
+    clearance: 0.2,
+    pinType: 'plug',
+    pinShape: 'circle',
+    pinDiameter: 3.0,
+    pinDepth: 4.0,
+    sizeTol: 0.2,
+    pinCount: 1,
+  });
+  assert('全程扫掠让位 + 一体插销：装配实测完全通过', plugRes.verify.ok === true, plugRes.verify.reason);
+}
+
+/* ==========================================================================
+   TEST 2: 痛点 2 — GLB 贴图颜色 & 3MF colorgroup / paint_color 切割导出不掉色
+   ========================================================================== */
+console.log('\n=== 测试 2：GLB 贴图颜色 & 3MF 切割与导出颜色保留 ===');
+{
+  // 2A: Simulate a UV-textured GLB mesh (left half Red #FF0000, right half Blue #0000FF)
+  const boxGeo = new THREE.BoxGeometry(20, 20, 20, 4, 4, 4);
+  const texW = 4, texH = 2;
+  const rgba = new Uint8Array(texW * texH * 4);
+  for (let y = 0; y < texH; y++) {
+    for (let x = 0; x < texW; x++) {
+      const o = (y * texW + x) * 4;
+      if (x < 2) { rgba[o] = 255; rgba[o + 1] = 20; rgba[o + 2] = 20; rgba[o + 3] = 255; }
+      else { rgba[o] = 20; rgba[o + 1] = 80; rgba[o + 2] = 255; rgba[o + 3] = 255; }
+    }
+  }
+  const dataTex = new THREE.DataTexture(rgba, texW, texH, THREE.RGBAFormat);
+  const mat = new THREE.MeshStandardMaterial({ map: dataTex, color: 0xffffff });
+  const glbMesh = new THREE.Mesh(boxGeo, mat);
+  glbMesh.name = 'colored_glb_part';
+
+  const bakedGeo = bakeMaterialColorsToGeometry(glbMesh, boxGeo.clone());
+  assert('GLB 贴图烘焙到顶点色成功', !!bakedGeo.attributes.color && bakedGeo.userData.hasBakedColor === true);
+
+  // Cut the colored GLB mesh in half and add a pin
+  const cutRes = cutMeshAndJoinery(
+    { name: 'colored_glb_part', geometry: bakedGeo },
+    { center: new THREE.Vector3(0, 0, 0), normal: new THREE.Vector3(0, 0, 1), localOnly: false, kerf: 0 },
+    { pinType: 'dowel', pinDiameter: 3.0, pinDepth: 4.0, sizeTol: 0.2, pinCount: 1 },
+  );
+  assert('GLB 切割后两半均保留顶点色', !!cutRes.geoA.attributes.color && !!cutRes.geoB.attributes.color);
+
+  // Export to 3MF without pre-existing palette (previously turned all gray!)
+  const mfBytes = await export3MF([
+    { name: 'part_A', geometry: cutRes.geoA },
+    { name: 'part_B', geometry: cutRes.geoB },
+    { name: 'pin_1', geometry: cutRes.dowelGeos[0] },
+  ]);
+  const reParsed = await parse3MF(mfBytes.buffer);
+  assert('GLB 导出 3MF 再回读：调色板含红蓝双色（非全灰）', reParsed.palette.length >= 2, `palette=${reParsed.palette.join(',')}`);
+  assert('GLB 导出 3MF 再回读：3 个部件完整', reParsed.parts.length === 3, `parts=${reParsed.parts.length}`);
+
+  // 2B: Test 3MF with <m:colorgroup> extension
+  const cgZip = new JSZip();
+  cgZip.file('3D/3dmodel.model', `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">
+  <resources>
+    <m:colorgroup id="5">
+      <m:color color="#FF3300FF"/>
+      <m:color color="#00CC66FF"/>
+    </m:colorgroup>
+    <object id="2" name="cg_box" type="model" pid="5" pindex="0">
+      <mesh>
+        <vertices>
+          <vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="10" y="10" z="0"/><vertex x="0" y="10" z="0"/>
+          <vertex x="0" y="0" z="10"/><vertex x="10" y="0" z="10"/><vertex x="10" y="10" z="10"/><vertex x="0" y="10" z="10"/>
+        </vertices>
+        <triangles>
+          <triangle v1="0" v2="2" v3="1" pid="5" p1="0"/><triangle v1="0" v2="3" v3="2" pid="5" p1="0"/>
+          <triangle v1="4" v2="5" v3="6" pid="5" p1="1"/><triangle v1="4" v2="6" v3="7" pid="5" p1="1"/>
+          <triangle v1="0" v2="1" v3="5" pid="5" p1="0"/><triangle v1="0" v2="5" v3="4" pid="5" p1="0"/>
+          <triangle v1="2" v2="3" v3="7" pid="5" p1="1"/><triangle v1="2" v2="7" v3="6" pid="5" p1="1"/>
+          <triangle v1="1" v2="2" v3="6" pid="5" p1="0"/><triangle v1="1" v2="6" v3="5" pid="5" p1="0"/>
+          <triangle v1="3" v2="0" v3="4" pid="5" p1="1"/><triangle v1="3" v2="4" v3="7" pid="5" p1="1"/>
+        </triangles>
+      </mesh>
+    </object>
+  </resources>
+  <build><item objectid="2"/></build>
+</model>`);
+  const cgBuf = await cgZip.generateAsync({ type: 'arraybuffer' });
+  const cgRes = await parse3MF(cgBuf);
+  assert('3MF <m:colorgroup> 解析成功', cgRes.parts.length === 1 && cgRes.palette.includes('#FF3300') && cgRes.palette.includes('#00CC66'),
+    `palette=${cgRes.palette.join(',')}`);
+}
+
+/* ==========================================================================
+   TEST 3: 痛点 3 — 单体 STL 零锯缝整件切割 & 局部圆盘保护切割 + 2D截面
+   ========================================================================== */
+console.log('\n=== 测试 3：单体 STL 零锯缝整切 & 局部圆盘切割 ===');
+{
+  // 3A: Zero-kerf whole split preserves 100% volume
+  const cyl = M.cylinder(40, 10, 10, 48, true);
+  const origVol = cyl.volume();
+  const cylMesh = manToMesh(cyl, 'single_stl');
+
+  const sec = computeLiveCrossSection(cylMesh.geometry, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1), 15, true);
+  assert('2D 实时截面轮廓有效', sec.valid && Math.abs(sec.area - Math.PI * 100) < 15, `area=${sec.area}`);
+
+  const wholeRes = cutMeshAndJoinery(
+    cylMesh,
+    { center: new THREE.Vector3(0, 0, 0), normal: new THREE.Vector3(0, 0, 1), localOnly: false, kerf: 0 },
+    { pinType: 'none' },
+  );
+  assert('整件零锯缝切割：总体积无损失', Math.abs(wholeRes.volA + wholeRes.volB - origVol) < 1.0,
+    `sum=${(wholeRes.volA + wholeRes.volB).toFixed(1)}, orig=${origVol.toFixed(1)}`);
+
+  // 3B: Local disc cut on U-shaped model (two pillars joined at base) cuts ONLY left pillar!
+  const leftPillar = M.cylinder(30, 6, 6, 32, false).translate([-15, 0, 0]);
+  const rightPillar = M.cylinder(30, 6, 6, 32, false).translate([15, 0, 0]);
+  const baseBar = M.cube([42, 12, 6], true).translate([0, 0, 3]);
+  const uSolid = M.union([leftPillar, rightPillar, baseBar]);
+  leftPillar.delete(); rightPillar.delete(); baseBar.delete();
+  const uMesh = manToMesh(uSolid, 'u_model');
+
+  const localRes = cutMeshAndJoinery(
+    uMesh,
+    { center: new THREE.Vector3(-15, 0, 18), normal: new THREE.Vector3(0, 0, 1), localOnly: true, radius: 10, kerf: 0.05 },
+    { pinType: 'dowel', pinDiameter: 3.0, pinDepth: 4.0, sizeTol: 0.2, pinCount: 1 },
+  );
+  assert('局部圆盘切割：仅切断左柱，右柱保持完整', localRes.volB > 1000 && localRes.volA > 5000,
+    `cutOff=${localRes.volB}, mainBody=${localRes.volA}`);
+  assert('局部切割同步生成销钉并可平放热床', localRes.dowelGeos.length === 1);
+  const laid = layoutDowelsBesideModel(localRes.dowelGeos, new THREE.Box3(new THREE.Vector3(-20, -6, 0), new THREE.Vector3(20, 6, 30)));
+  assert('销钉自动平放至 Z=0 热床', Math.abs(laid[0].boundingBox.min.z) < 0.05, `minZ=${laid[0].boundingBox.min.z.toFixed(3)}`);
+}
+
+/* ==========================================================================
+   TEST 4: 真实工作区模型实测（未拆分stl.stl）
+   ========================================================================== */
+const realStlPath = path.resolve('../未拆分stl.stl');
+if (fs.existsSync(realStlPath)) {
+  console.log('\n=== 测试 4：工作区真实模型实测（未拆分stl.stl）===');
+  const buf = fs.readFileSync(realStlPath);
+  const fakeFile = {
+    name: '未拆分stl.stl',
+    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+  };
+  const loaded = await loadModelFiles([fakeFile], () => {}, { targetHeightMm: 200 });
+  assert('真实 STL 加载并缩放至 200mm 成功', loaded.parts.length === 1);
+  const geo = loaded.parts[0].geometry;
+  geo.computeBoundingBox();
+  const size = geo.boundingBox.getSize(new THREE.Vector3());
+  assert('真实 STL 高度已归一到 200mm', Math.abs(size.z - 200) < 0.5, `size=${size.toArray().map(n => n.toFixed(1)).join('x')}`);
+
+  const mid = geo.boundingBox.getCenter(new THREE.Vector3());
+  const sec = computeLiveCrossSection(geo, mid, new THREE.Vector3(0, 0, 1), 120, false);
+  assert('真实 STL 2D 截面计算成功', sec.valid && sec.area > 10, `area=${sec.area} mm², loops=${sec.loops.length}`);
+}
+
+/* ==========================================================================
+   TEST 5: 智能贴形切刀（紧邻双柱 1.5mm 间距：划线切 + 表面画圈切零误切）
+   ========================================================================== */
+console.log('\n=== 测试 5：一刀划线 & 表面画圈（单轮廓贴形零误切）===');
+{
+  const leftP = M.cylinder(30, 6, 6, 36, false).translate([0, 0, 0]);
+  const rightP = M.cylinder(30, 6, 6, 36, false).translate([13.5, 0, 0]); // gap = 13.5 - 12 = 1.5 mm!
+  const base = M.cube([26, 12, 6], false).translate([-6, -6, 0]);
+  const twin = M.union([leftP, rightP, base]);
+  leftP.delete(); rightP.delete(); base.delete();
+  const twinMesh = manToMesh(twin, 'twin_tight');
+
+  // 5A: Screen line swipe across left cylinder with wide radius covering right cylinder
+  const line = planeFromScreenLine(
+    new THREE.Vector3(-8, 0, 18),
+    new THREE.Vector3(8, 0, 18),
+    new THREE.Vector3(0, -1, 0),
+  );
+  assert('屏幕划线推导切面成功', !!line && Math.abs(Math.abs(line.normal.z) - 1) < 0.01);
+
+  const prev = previewContourCut(twinMesh, {
+    center: line.center,
+    normal: line.normal,
+    radius: 25,
+    localOnly: true,
+    contourFit: true,
+    selectMode: 'line',
+    segA: line.segA,
+    segB: line.segB,
+    kerf: 0.06,
+  }, { computeSolid: true });
+  assert('划线预览锁定单轮廓并避开紧邻右柱', prev.valid && prev.avoidedCount === 1 && prev.safeOffset <= 0.85,
+    `avoided=${prev.avoidedCount}, safeOffset=${prev.safeOffset}`);
+  assert('划线预览预测已分离出左柱上半段', prev.separated === true && prev.pendingVol > 1000 && prev.pendingVol < 1600,
+    `pendingVol=${prev.pendingVol}`);
+
+  const lineCut = cutMeshAndJoinery(twinMesh, {
+    center: line.center,
+    normal: line.normal,
+    radius: 25,
+    localOnly: true,
+    contourFit: true,
+    selectMode: 'line',
+    segA: line.segA,
+    segB: line.segB,
+    kerf: 0.06,
+  }, { pinType: 'none' });
+  const smallVol = Math.min(lineCut.volA, lineCut.volB);
+  const bigVol = Math.max(lineCut.volA, lineCut.volB);
+  assert('划线实切：仅切断左柱，右柱（距 1.5mm）零误切', smallVol > 1000 && smallVol < 1600 && bigVol > 5000,
+    `cutOff=${smallVol}, body=${bigVol}`);
+
+  // 5B: Half-ring arc (~200 deg) drawn around left cylinder surface -> auto fit + cut
+  const ringPts = [];
+  const ringNrm = [];
+  for (let i = 0; i <= 20; i++) {
+    const a = -0.3 + (i / 20) * (Math.PI * 1.15);
+    ringPts.push(new THREE.Vector3(Math.cos(a) * 6, Math.sin(a) * 6, 18));
+    ringNrm.push(new THREE.Vector3(Math.cos(a), Math.sin(a), 0));
+  }
+  const fit = fitCutterFromRing(ringPts, ringNrm, { camDir: new THREE.Vector3(0, -1, 0) });
+  assert('半圈画圈拟合切面与圆心成功', fit.ok && Math.abs(fit.ringRadius - 6) < 0.3 && fit.coverage >= 180,
+    `r=${fit.ringRadius}, cov=${fit.coverage}%`);
+  const ringCut = cutMeshAndJoinery(twinMesh, {
+    center: fit.center,
+    normal: fit.normal,
+    radius: 25,
+    localOnly: true,
+    contourFit: true,
+    selectMode: 'ring',
+    kerf: 0.06,
+  }, { pinType: 'none' });
+  const rSmall = Math.min(ringCut.volA, ringCut.volB);
+  assert('画圈实切：仅切下左柱且邻柱完好', rSmall > 1000 && rSmall < 1600 && ringCut.avoidedCount === 1,
+    `cutOff=${rSmall}, avoided=${ringCut.avoidedCount}`);
+}
+
+/* ==========================================================================
+   TEST 6: 模型大小自适应销钉尺寸 & 防穿模保护（小件 / 薄件 / 巨型 800mm 模型）
+   ========================================================================== */
+console.log('\n=== 测试 6：自适应销钉大小匹配 & 防穿模 ===');
+{
+  const makePair = (r, h) => {
+    const a = manToMesh(M.cylinder(h, r, r, 48, false).translate([0, 0, -h]), 'a');
+    const b = manToMesh(M.cylinder(h, r, r, 48, false).translate([0, 0, 0]), 'b');
+    const info = {
+      center: new THREE.Vector3(0, 0, 0),
+      normal: new THREE.Vector3(0, 0, 1),
+      u: new THREE.Vector3(1, 0, 0),
+      v: new THREE.Vector3(0, 1, 0),
+      hullRadius: r,
+      area: Math.PI * r * r,
+      pts: [new THREE.Vector3(0, 0, 0)],
+    };
+    return { a, b, info };
+  };
+
+  // 6A: Small mini (r=6, h=14)
+  const mini = makePair(6, 14);
+  const fMini = computeAutoPinSize(mini.a.geometry, mini.b.geometry, mini.info, new THREE.Vector3(0, 0, 1), 1);
+  assert('小模型自动匹配小销钉（Ø1.5~2.5mm 且不穿模）',
+    fMini.ok && fMini.pinDiameter >= 1.5 && fMini.pinDiameter <= 2.5 && fMini.remainA >= 0.9 && fMini.remainB >= 0.9,
+    `Ø=${fMini.pinDiameter}, depth=${fMini.pinDepth}, remain=${fMini.remainA}/${fMini.remainB}`);
+
+  // 6B: Wide thin slab (r=40, thickness ONLY 6mm per side!)
+  const thin = makePair(40, 6);
+  const fThin = computeAutoPinSize(thin.a.geometry, thin.b.geometry, thin.info, new THREE.Vector3(0, 0, 1), 1);
+  assert('宽薄件自动限深防穿透（剩壁 >= 1.0mm）',
+    fThin.ok && fThin.pinDepth < 5.0 && fThin.remainA >= 1.0 && fThin.remainB >= 1.0,
+    `Ø=${fThin.pinDiameter}, depth=${fThin.pinDepth}, remain=${fThin.remainA}/${fThin.remainB}`);
+
+  // 6C: Giant 800mm octopus-scale head (r=175, area ~96,211 mm², h=300)
+  const giant = makePair(175, 300);
+  const fGiant = computeAutoPinSize(giant.a.geometry, giant.b.geometry, giant.info, new THREE.Vector3(0, 0, 1), 1);
+  assert('巨型章鱼模型自动匹配大销钉（Ø>=30mm 且零穿模）',
+    fGiant.ok && fGiant.pinDiameter >= 30 && fGiant.pinDepth >= 30 && fGiant.remainA >= 10 && fGiant.remainB >= 10,
+    `Ø=${fGiant.pinDiameter}, depth=${fGiant.pinDepth}, remain=${fGiant.remainA}/${fGiant.remainB}`);
+
+  // 6D: Verify raycast handles giant model (>500mm) safely
+  const giantCut = evaluatePinAt(giant.a.geometry.boundsTree, giant.b.geometry.boundsTree, giant.info.center, new THREE.Vector3(0, 0, 1), fGiant);
+  assert('超 500mm 巨型模型射线壁厚检测不穿透', giantCut.ok && giantCut.remainA > 200 && giantCut.remainB > 200,
+    `remain=${giantCut.remainA}/${giantCut.remainB}`);
+}
+
+console.log(`\n测试汇总：${passed} 通过 / ${failed} 失败`);
+if (failed > 0) process.exit(1);

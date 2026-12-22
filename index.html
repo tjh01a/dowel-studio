@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PinCraft 3D · 卯钉工坊</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="top-left">
+        <div class="brand">
+          <div class="brand-icon">⬡</div>
+          <div>
+            <div class="brand-title">卯钉工坊</div>
+            <div class="brand-sub">PINCRAFT 3D</div>
+          </div>
+        </div>
+        <div id="file-pill" class="file-pill">就绪 · 拖入或导入模型开始</div>
+      </div>
+
+      <!-- 三步进度条 -->
+      <nav class="stepper" aria-label="步骤">
+        <button id="step-btn-1" class="step-pill active" data-step="1"><span class="step-num">1</span> <span id="step-lbl-1">选零件 A/B</span></button>
+        <button id="step-btn-2" class="step-pill" data-step="2" disabled><span class="step-num">2</span> <span id="step-lbl-2">布点与参数</span></button>
+        <button id="step-btn-3" class="step-pill" data-step="3" disabled><span class="step-num">3</span> <span id="step-lbl-3">生成与导出</span></button>
+      </nav>
+
+      <div class="top-actions">
+        <input type="file" id="file-input" accept=".stl,.3mf,.glb,.gltf,.fbx,.obj" multiple hidden />
+        <button id="btn-undo" class="icon-btn" disabled title="撤销上一步">↩</button>
+        <button id="btn-theme" class="icon-btn" title="切换深色/浅色主题">🌙</button>
+        <button id="btn-export-top" class="btn btn-outline" disabled>↓ 导出 3MF</button>
+      </div>
+    </header>
+
+    <!-- 主工作区：左侧步骤栏 + 右侧大画布 -->
+    <main class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-scroll">
+          <!-- ==================== 第 1 步：导入 / 选关节 / 单体切割 ==================== -->
+          <div id="step-panel-1" class="step-panel">
+            <!-- 导入卡片 -->
+            <div class="card">
+              <div class="card-head">
+                <span class="card-title">导入模型</span>
+                <label class="mini-check" title="导入时自动按总高缩放到 200mm">
+                  <input type="checkbox" id="chk-scale-200" />
+                  <span>20cm缩放</span>
+                </label>
+              </div>
+              <div class="upload-box" id="upload-trigger">
+                <div class="upload-title">把模型拖进来</div>
+                <div class="upload-sub">STL / 3MF / GLB / FBX / OBJ，支持多选</div>
+                <button id="btn-import" class="btn btn-dark">选择文件</button>
+              </div>
+            </div>
+
+            <!-- 独立双流程切换器 -->
+            <div id="workflow-card" class="card hidden">
+              <div class="field-label">选择独立流程（互不干扰）</div>
+              <div class="seg-control">
+                <button id="submode-joint" class="seg-btn active">AI 预分件装配</button>
+                <button id="submode-cut" class="seg-btn">单体模型切割</button>
+              </div>
+            </div>
+
+            <!-- 独立流程 A：AI 预分件选关节 -->
+            <div id="entry-card" class="card hidden">
+              <div id="subpanel-joint" class="subpanel">
+                <p class="hint">左键点击 <b>A 件（红·插件）</b>，Shift + 左键点击 <b>B 件（蓝·宿主）</b>，或在下方清单指定。</p>
+                <div class="ab-row">
+                  <div class="ab-chip chip-a"><span>A</span> <b id="lbl-part-a">未选择</b></div>
+                  <div class="ab-chip chip-b"><span>B</span> <b id="lbl-part-b">未选择</b></div>
+                </div>
+                <div id="contact-summary" class="notice-box hidden"></div>
+              </div>
+
+              <!-- 独立流程 B：单体切割（零基础三模式 + 连续拆件） -->
+              <div id="subpanel-cut" class="subpanel hidden">
+                <div class="seg-control seg-3">
+                  <button id="cut-tool-line" class="seg-btn active">一刀划线</button>
+                  <button id="cut-tool-ring" class="seg-btn">表面画圈</button>
+                  <button id="cut-tool-gizmo" class="seg-btn">精确摆刀</button>
+                </div>
+
+                <!-- 划线切说明 -->
+                <div id="cut-panel-line" class="tool-panel">
+                  <p class="hint">按住<b>左键直接划一条线</b>穿过手腕/脚踝即可定切面；<b>右键拖动</b>旋转模型。只切线上的那个部位，绝不误切旁边的身体或胡须。</p>
+                </div>
+
+                <!-- 画圈切说明 -->
+                <div id="cut-panel-ring" class="tool-panel hidden">
+                  <p class="hint">按住<b>左键沿关节表面画一圈</b>（可分几笔）；<b>右键旋转</b>模型补画背面，半圈以上自动补全。</p>
+                  <div class="btn-row">
+                    <button id="btn-ring-undo" class="mini-btn">↩ 撤上一笔</button>
+                    <button id="btn-ring-clear" class="mini-btn">清空重画</button>
+                    <span class="hint" id="lbl-ring-cov">未绘制</span>
+                  </div>
+                </div>
+
+                <!-- 精确摆刀控件 -->
+                <div id="cut-panel-gizmo" class="tool-panel hidden">
+                  <p class="hint">点击模型表面放置切刀，适合切平底座或整件对半切。</p>
+                  <div class="seg-control seg-3">
+                    <button id="btn-gizmo-move" class="seg-btn active">移动</button>
+                    <button id="btn-gizmo-rot" class="seg-btn">旋转</button>
+                    <button id="btn-snap-z" class="seg-btn">水平切</button>
+                  </div>
+                  <div class="field-row">
+                    <label>切割范围</label>
+                    <select id="sel-cut-scope">
+                      <option value="contour" selected>单轮廓贴形（推荐，防误切）</option>
+                      <option value="local">局部圆盘</option>
+                      <option value="whole">整件切平（零锯缝）</option>
+                    </select>
+                  </div>
+                  <div class="field-row" id="row-cut-radius">
+                    <label>检测半径 <b id="val-cut-radius">25</b> mm</label>
+                    <input type="range" id="rng-cut-radius" min="4" max="120" step="1" value="25" />
+                  </div>
+                </div>
+
+                <!-- 切面微调与预览（三种切法共用） -->
+                <div id="cut-adjust-box" class="cut-adjust-box hidden">
+                  <div class="field-row">
+                    <label>前后微调 <b id="val-cut-offset">0.0</b> mm</label>
+                    <input type="range" id="rng-cut-offset" min="-15" max="15" step="0.2" value="0" />
+                  </div>
+                  <div class="field-row">
+                    <label>倾角微调 <b id="val-cut-tilt">0</b>°</label>
+                    <input type="range" id="rng-cut-tilt" min="-35" max="35" step="1" value="0" />
+                  </div>
+                  <div class="field-row">
+                    <label>锯缝 (mm)</label>
+                    <input type="number" id="inp-cut-kerf" value="0.05" min="0" max="0.6" step="0.05" />
+                  </div>
+                  <div id="cut-preview-status" class="notice-box"></div>
+                  <div class="btn-row">
+                    <button id="btn-preview-solid" class="btn btn-outline btn-sm flex-1">预览切下部位</button>
+                    <button id="btn-clear-cut" class="btn btn-ghost btn-sm">重画</button>
+                  </div>
+                </div>
+
+                <canvas id="section-canvas" width="268" height="140"></canvas>
+                <div class="section-meta">
+                  <span id="lbl-section-stats">划线 / 画圈 / 点选后显示截面</span>
+                </div>
+                <button id="btn-exec-cut" class="btn btn-primary btn-block" disabled>确认切开（继续切下一处）</button>
+
+                <!-- 连续拆件清单 -->
+                <div id="cut-queue-box" class="cut-queue-box hidden">
+                  <div class="card-head">
+                    <span class="field-label">已切出的切口（点选直接加销钉）</span>
+                    <span class="badge" id="lbl-queue-count">0</span>
+                  </div>
+                  <div id="cut-queue-list" class="parts-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 零件清单 -->
+            <div id="parts-card" class="card hidden">
+              <div class="card-head">
+                <span class="card-title">零件清单</span>
+                <span class="badge" id="lbl-part-count">0</span>
+              </div>
+              <div id="parts-list" class="parts-list"></div>
+            </div>
+          </div>
+
+          <!-- ==================== 第 2 步：布点与参数 ==================== -->
+          <div id="step-panel-2" class="step-panel hidden">
+            <div class="card">
+              <div class="field-label">布点方式</div>
+              <div class="seg-control">
+                <button id="place-auto" class="seg-btn active">自动（接触面中心）</button>
+                <button id="place-manual" class="seg-btn">手动放置</button>
+              </div>
+              <div id="manual-bar" class="manual-bar hidden">
+                <span>左键点接口放置 · 已放 <b id="lbl-manual-count">0</b> 根 · 右键删</span>
+                <button id="btn-clear-manual" class="mini-btn">清空</button>
+              </div>
+              <div id="auto-count-row" class="field-row">
+                <label>自动销钉数量</label>
+                <div class="seg-control seg-4">
+                  <button class="seg-btn count-btn active" data-count="1">1</button>
+                  <button class="seg-btn count-btn" data-count="2">2</button>
+                  <button class="seg-btn count-btn" data-count="3">3</button>
+                  <button class="seg-btn count-btn" data-count="4">4</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="field-label">连接件类型</div>
+              <div class="seg-control seg-3">
+                <button class="seg-btn type-btn" data-type="plug">一体插销</button>
+                <button class="seg-btn type-btn active" data-type="dowel">独立销钉</button>
+                <button class="seg-btn type-btn" data-type="none">仅让位</button>
+              </div>
+
+              <div id="pin-params-block">
+                <div class="field-label">截面形状</div>
+                <div class="seg-control seg-5">
+                  <button class="seg-btn shape-btn active" data-shape="circle">圆</button>
+                  <button class="seg-btn shape-btn" data-shape="square">方</button>
+                  <button class="seg-btn shape-btn" data-shape="hex">六边</button>
+                  <button class="seg-btn shape-btn" data-shape="triangle">三角</button>
+                  <button class="seg-btn shape-btn" data-shape="d_shape">D型</button>
+                </div>
+
+                <div class="field-label">样式</div>
+                <div class="seg-control">
+                  <button class="seg-btn style-btn active" data-style="prism">棱柱（直壁）</button>
+                  <button class="seg-btn style-btn" data-style="frustum">锥台（易对位）</button>
+                </div>
+
+                <div class="param-pair">
+                  <div class="param-head"><span>销钉直径</span><span class="unit">mm</span></div>
+                  <div class="pair-inputs">
+                    <input type="number" id="inp-pin-diam" value="3.0" min="1.2" max="150" step="0.5" />
+                    <input type="number" id="inp-pin-tol" value="0.20" min="0.05" max="1.2" step="0.05" />
+                  </div>
+                  <div class="pair-sub"><span>左：销径（自动匹配）</span><span>右：配合间隙</span></div>
+                </div>
+
+                <div class="param-pair">
+                  <div class="param-head"><span>单侧深度</span><span class="unit">mm</span></div>
+                  <div class="pair-inputs">
+                    <input type="number" id="inp-pin-depth" value="4.0" min="1.5" max="200" step="0.5" />
+                    <input type="number" id="inp-depth-tol" value="0.10" min="0.05" max="1.0" step="0.05" />
+                  </div>
+                  <div class="pair-sub"><span>左：单侧深度（防穿模）</span><span>右：深度公差</span></div>
+                </div>
+
+                <!-- 实时实测提示卡 -->
+                <div id="pin-live-card" class="live-info-card">
+                  正在计算当前接口实测壁厚与孔深...
+                </div>
+                <button id="btn-auto-pin-size" class="btn btn-outline btn-sm">↻ 按模型大小重新自动匹配</button>
+              </div>
+            </div>
+
+            <!-- 折叠高级选项：让位策略（仅 AI 预分件流程显示） -->
+            <details id="joint-advanced-card" class="card accordion">
+              <summary class="card-title">高级选项（扫掠让位与方向）</summary>
+              <div class="accordion-body">
+                <div class="field-row">
+                  <label>让位策略</label>
+                  <select id="sel-carve-mode">
+                    <option value="sweep" selected>全程扫掠让位（推荐，清倒扣）</option>
+                    <option value="shape">仅贴形消互嵌</option>
+                    <option value="none">不让位</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label>切削哪一件</label>
+                  <select id="sel-carve-side">
+                    <option value="B" selected>削 B 件（A 插入 B）</option>
+                    <option value="A">削 A 件（B 插入 A）</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label>让位间隙 (mm)</label>
+                  <input type="number" id="inp-clearance" value="0.20" min="0" max="1.2" step="0.05" />
+                </div>
+                <div class="field-row">
+                  <label>插入方向</label>
+                  <button id="btn-flip-dir" class="mini-btn">⇄ 翻转方向</button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- ==================== 第 3 步：生成与导出 ==================== -->
+          <div id="step-panel-3" class="step-panel hidden">
+            <div class="card">
+              <div class="card-title">执行生成</div>
+              <p class="hint">按第 2 步参数执行全程扫掠让位、共轴打孔与销钉实体生成，并做 9 步直线装入校验。</p>
+              <button id="btn-run-joint" class="btn btn-dark btn-block">一键扫掠让位并加销钉</button>
+              <div id="joint-result" class="result-box hidden"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">导出成品</div>
+              <label class="mini-check">
+                <input type="checkbox" id="chk-lay-pins" checked />
+                <span>独立销钉自动平放于热床旁侧</span>
+              </label>
+              <button id="btn-export-3mf" class="btn btn-primary btn-block" disabled>导出多色 3MF（推荐）</button>
+              <button id="btn-export-zip" class="btn btn-outline btn-block" disabled>导出分件 STL（ZIP）</button>
+              <button id="btn-next-joint" class="btn btn-ghost btn-block">继续处理下一个关节 →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部固定操作栏 -->
+        <div class="sidebar-footer">
+          <button id="btn-prev-step" class="btn btn-outline hidden">上一步</button>
+          <button id="btn-next-step" class="btn btn-dark flex-1" disabled>下一步：布点与参数</button>
+        </div>
+      </aside>
+
+      <!-- 右侧 3D 画布 -->
+      <section class="viewport-wrap" id="drop-zone">
+        <div id="viewport"></div>
+
+        <!-- 左上角关节状态浮卡 -->
+        <div id="joint-badge" class="joint-badge hidden"></div>
+
+        <!-- 空白引导（未导入模型时显示） -->
+        <div id="empty-hero" class="empty-hero">
+          <div class="hero-card">
+            <div class="hero-title">PinCraft 3D · 卯钉工坊</div>
+            <div class="hero-sub">支持 STL / 3MF / GLB / FBX / OBJ，全本地计算不上传</div>
+            <div class="hero-steps">
+              <div class="hero-step"><span>1</span>选两个相邻零件或切开单体</div>
+              <div class="hero-step"><span>2</span>自动 / 手动定销钉位置</div>
+              <div class="hero-step"><span>3</span>全程扫掠去倒扣并导出</div>
+            </div>
+            <button id="btn-hero-import" class="btn btn-dark">选择模型文件</button>
+          </div>
+        </div>
+
+        <!-- 右侧竖排浮动视图工具条 -->
+        <div class="view-rail">
+          <button id="btn-view-color" class="rail-btn" title="切换显示模型原色 / 灰白选件视图">🎨</button>
+          <button id="btn-view-xray" class="rail-btn" title="透视模式（查看内部孔位与销钉）">👁</button>
+          <button id="btn-view-isolate" class="rail-btn" title="隔离仅看当前 A / B 零件">⊞</button>
+          <button id="btn-view-explode" class="rail-btn" title="爆炸视图（拉开零件检查装配）">✦</button>
+          <button id="btn-view-reset" class="rail-btn" title="重置相机视角">↺</button>
+        </div>
+
+        <!-- 底部模型统计胶囊 -->
+        <div id="bottom-stats" class="bottom-stats hidden"></div>
+
+        <!-- 拖拽遮罩 -->
+        <div id="drop-overlay" class="drop-overlay hidden">
+          <div class="drop-box">松开即可导入 3MF / GLB / FBX / STL / OBJ</div>
+        </div>
+
+        <!-- 加载遮罩 -->
+        <div id="loading-overlay" class="loading-overlay hidden">
+          <div class="loading-card">
+            <div class="spinner"></div>
+            <div id="loading-title" class="loading-title">正在处理...</div>
+            <div id="loading-desc" class="loading-desc"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast-container" class="toast-container"></div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
