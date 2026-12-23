@@ -583,6 +583,141 @@ export function cutMeshAndJoinery(mesh, cutParams, pinParams = {}) {
 }
 
 /**
+ * Extract ALL closed 3D contour loops across the full cutting plane (for slicer-style flat-bottom / plane-cut preview).
+ */
+export function computeAllCutContoursWorld(geometry, center, normal) {
+  const sec = computeLiveCrossSection(geometry, center, normal, 0, false);
+  if (!sec.loops?.length) return { valid: false, worldLoops: [], totalArea: 0, section: sec };
+  const worldLoops = sec.loops.map((loop) => contourToWorldPoints(loop, center, sec.u, sec.v));
+  let totalArea = 0;
+  for (const loop of sec.loops) totalArea += polygonArea2D(loop);
+  return {
+    valid: true,
+    worldLoops,
+    loopCount: worldLoops.length,
+    totalArea: +totalArea.toFixed(1),
+    section: sec,
+  };
+}
+
+function orientHalfToBed(geo, planeCenter, planeNormal, isUpper, toBed, flip) {
+  if (!toBed && !flip) return;
+  geo.computeBoundingBox();
+  const origCenter = geo.boundingBox.getCenter(new THREE.Vector3());
+
+  if (toBed) {
+    // Upper half cut face points along -planeNormal; to rest flat on Z=0, align planeNormal -> +Z
+    // Lower half cut face points along +planeNormal; to rest flat on Z=0, align planeNormal -> -Z
+    const targetDir = isUpper ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 0, -1);
+    const q = new THREE.Quaternion().setFromUnitVectors(planeNormal.clone().normalize(), targetDir);
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 0), q, new THREE.Vector3(1, 1, 1));
+    const toOrigin = new THREE.Matrix4().makeTranslation(-planeCenter.x, -planeCenter.y, -planeCenter.z);
+    const backXY = new THREE.Matrix4().makeTranslation(planeCenter.x, planeCenter.y, 0);
+    geo.applyMatrix4(toOrigin);
+    geo.applyMatrix4(m);
+    if (flip) {
+      geo.applyMatrix4(new THREE.Matrix4().makeRotationX(Math.PI));
+    }
+    geo.applyMatrix4(backXY);
+    geo.computeBoundingBox();
+    geo.translate(0, 0, -geo.boundingBox.min.z);
+  } else if (flip) {
+    geo.translate(-origCenter.x, -origCenter.y, -origCenter.z);
+    geo.applyMatrix4(new THREE.Matrix4().makeRotationX(Math.PI));
+    geo.translate(origCenter.x, origCenter.y, origCenter.z);
+    geo.computeBoundingBox();
+    if (geo.boundingBox.min.z < 0) geo.translate(0, 0, -geo.boundingBox.min.z);
+  }
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+}
+
+/**
+ * Slicer-style Zero-Kerf Color-Preserving Plane Cut (Bambu / Orca / Snapmaker style).
+ * Supports keeping Upper / Lower independently, placing cut face flat onto build plate (Z=0),
+ * and flipping — while preserving 100% of GLB textures & 3MF paint_color masks!
+ */
+export function sliceByPlaneKeepOptions(mesh, planeParams, keepOpts = {}) {
+  const {
+    keepUpper = true,
+    keepLower = false,
+    upperToBed = true,
+    lowerToBed = false,
+    flipUpper = false,
+    flipLower = false,
+  } = keepOpts;
+
+  if (!keepUpper && !keepLower) {
+    throw new Error('请至少勾选保留「上半部分」或「下半部分」之一');
+  }
+
+  const center = planeParams.center.clone();
+  const { n } = orthonormalBasis(planeParams.normal);
+  const planeOffset = center.dot(n);
+  const scope = new GeoScope();
+
+  try {
+    const srcMan = scope.own(geoToManifold(mesh.geometry));
+    const [posHalf, negHalf] = srcMan.splitByPlane([n.x, n.y, n.z], planeOffset).map((m) => scope.own(m));
+
+    const volUpper = validVolume(posHalf, '切片-上半部分');
+    const volLower = validVolume(negHalf, '切片-下半部分');
+
+    if (keepUpper && volUpper <= 0.05) {
+      throw new Error('切面位于模型上方之外，上半部分为空，请调低切割位置');
+    }
+    if (keepLower && volLower <= 0.05) {
+      throw new Error('切面位于模型下方之外，下半部分为空，请调高切割位置');
+    }
+
+    const parts = [];
+    let upperGeo = null;
+    let lowerGeo = null;
+
+    if (keepUpper) {
+      const raw = scope.own(manifoldToGeometry(posHalf));
+      // Transfer colors BEFORE moving/rotating to bed so BVH alignment is 100% exact!
+      const colored = transferColors(raw, mesh);
+      if (colored !== raw) scope.drop(raw);
+      orientHalfToBed(colored, center, n, true, upperToBed, flipUpper);
+      scope.take(colored);
+      upperGeo = colored;
+      parts.push({ role: 'upper', geometry: upperGeo, volume: +volUpper.toFixed(1) });
+    }
+
+    if (keepLower) {
+      const raw = scope.own(manifoldToGeometry(negHalf));
+      const colored = transferColors(raw, mesh);
+      if (colored !== raw) scope.drop(raw);
+      orientHalfToBed(colored, center, n, false, lowerToBed, flipLower);
+      // When keeping both halves flat on bed, nudge lower part beside upper so they don't overlap
+      if (keepUpper && upperToBed && lowerToBed) {
+        upperGeo.computeBoundingBox();
+        colored.computeBoundingBox();
+        const shiftX = (upperGeo.boundingBox.max.x - colored.boundingBox.min.x) + 12;
+        colored.translate(shiftX, 0, 0);
+        colored.computeBoundingBox();
+      }
+      scope.take(colored);
+      lowerGeo = colored;
+      parts.push({ role: 'lower', geometry: lowerGeo, volume: +volLower.toFixed(1) });
+    }
+
+    return {
+      parts,
+      upperGeo,
+      lowerGeo,
+      volUpper: +volUpper.toFixed(1),
+      volLower: +volLower.toFixed(1),
+      planeCenter: center,
+      planeNormal: n,
+    };
+  } finally {
+    scope.close();
+  }
+}
+
+/**
  * Place independent dowel pins neatly on the Z = 0 build plate beside the model for direct printing.
  */
 export function layoutDowelsBesideModel(dowelGeos, modelBox) {

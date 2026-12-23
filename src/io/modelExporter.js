@@ -265,11 +265,27 @@ export async function export3MF(parts, opts = {}) {
     zip.file('Metadata/project_settings.config', JSON.stringify(projectSettings, null, 2));
 
     const settingsXml = ['<?xml version="1.0" encoding="UTF-8"?>', '<config>'];
-    for (const obj of objects) {
-      settingsXml.push(`  <object id="${obj.id}">`);
-      settingsXml.push(`    <metadata key="name" value="${escapeXml(obj.name)}"/>`);
-      settingsXml.push(`    <metadata key="extruder" value="${obj.extruder}"/>`);
+    const identity = '1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1';
+    if (assembly && objects.length > 1) {
+      settingsXml.push(`  <object id="${rootId}">`);
+      settingsXml.push('    <metadata key="name" value="Assembly"/>');
+      settingsXml.push(`    <metadata key="extruder" value="${objects[0]?.extruder || 1}"/>`);
+      for (let i = 0; i < objects.length; i++) {
+        const obj = objects[i];
+        settingsXml.push(`    <part id="${i + 1}" subtype="normal_part">`);
+        settingsXml.push(`      <metadata key="name" value="${escapeXml(obj.name)}"/>`);
+        settingsXml.push(`      <metadata key="matrix" value="${identity}"/>`);
+        settingsXml.push(`      <metadata key="extruder" value="${obj.extruder}"/>`);
+        settingsXml.push('    </part>');
+      }
       settingsXml.push('  </object>');
+    } else {
+      for (const obj of objects) {
+        settingsXml.push(`  <object id="${obj.id}">`);
+        settingsXml.push(`    <metadata key="name" value="${escapeXml(obj.name)}"/>`);
+        settingsXml.push(`    <metadata key="extruder" value="${obj.extruder}"/>`);
+        settingsXml.push('  </object>');
+      }
     }
     settingsXml.push('</config>');
     zip.file('Metadata/model_settings.config', settingsXml.join('\n'));

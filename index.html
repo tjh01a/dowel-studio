@@ -78,12 +78,13 @@
                 <div id="contact-summary" class="notice-box hidden"></div>
               </div>
 
-              <!-- 独立流程 B：单体切割（零基础三模式 + 连续拆件） -->
+              <!-- 独立流程 B：单体切割（零基础四模式 + 连续拆件） -->
               <div id="subpanel-cut" class="subpanel hidden">
-                <div class="seg-control seg-3">
-                  <button id="cut-tool-line" class="seg-btn active">一刀划线</button>
-                  <button id="cut-tool-ring" class="seg-btn">表面画圈</button>
-                  <button id="cut-tool-gizmo" class="seg-btn">精确摆刀</button>
+                <div class="seg-control seg-4-full">
+                  <button id="cut-tool-line" class="seg-btn active">划线切</button>
+                  <button id="cut-tool-ring" class="seg-btn">画圈切</button>
+                  <button id="cut-tool-gizmo" class="seg-btn">摆刀</button>
+                  <button id="cut-tool-slice" class="seg-btn">切平底面</button>
                 </div>
 
                 <!-- 划线切说明 -->
@@ -123,7 +124,43 @@
                   </div>
                 </div>
 
-                <!-- 切面微调与预览（三种切法共用） -->
+                <!-- 切片软件风格：保色自由切片 / 切平底面 -->
+                <div id="cut-panel-slice" class="tool-panel hidden">
+                  <p class="hint">对齐切片软件的平面切割（零锯缝），<b>100% 保留 GLB/3MF 颜色</b>。可切平不平整底部或自由斜切。</p>
+                  <div class="notice-box" id="slice-part-size">未选择零件</div>
+                  <div class="field-row">
+                    <label>切割位置 Z</label>
+                    <div class="btn-row">
+                      <input type="number" id="inp-slice-z" value="1.80" step="0.1" style="width:74px" />
+                      <button id="btn-slice-reset-z" class="mini-btn" title="重置为底面 1.8mm">↺</button>
+                    </div>
+                  </div>
+                  <input type="range" id="rng-slice-z" min="0" max="150" step="0.1" value="1.8" style="width:100%;accent-color:var(--green);" />
+                  <div class="seg-control seg-3">
+                    <button id="btn-slice-move" class="seg-btn active">拖拽位置</button>
+                    <button id="btn-slice-rot" class="seg-btn">自由旋转</button>
+                    <button id="btn-slice-flat" class="seg-btn">水平复位</button>
+                  </div>
+                  <div class="slice-keep-box">
+                    <div class="field-label">切割后：</div>
+                    <div class="slice-keep-row">
+                      <span class="dot dot-upper"></span><b>上半部分</b>
+                      <label><input type="checkbox" id="chk-slice-keep-upper" checked /> 保持</label>
+                      <label><input type="checkbox" id="chk-slice-bed-upper" checked /> 放热床</label>
+                      <label><input type="checkbox" id="chk-slice-flip-upper" /> 翻转</label>
+                    </div>
+                    <div class="slice-keep-row">
+                      <span class="dot dot-lower"></span><b>下半部分</b>
+                      <label><input type="checkbox" id="chk-slice-keep-lower" /> 保持</label>
+                      <label><input type="checkbox" id="chk-slice-bed-lower" /> 放热床</label>
+                      <label><input type="checkbox" id="chk-slice-flip-lower" /> 翻转</label>
+                    </div>
+                  </div>
+                  <div id="slice-preview-status" class="notice-box">调节 Z 高度查看底面切口轮廓</div>
+                  <button id="btn-exec-slice" class="btn btn-primary btn-block">执行保色切割</button>
+                </div>
+
+                <!-- 切面微调与预览（划线/画圈/摆刀共用） -->
                 <div id="cut-adjust-box" class="cut-adjust-box hidden">
                   <div class="field-row">
                     <label>前后微调 <b id="val-cut-offset">0.0</b> mm</label>

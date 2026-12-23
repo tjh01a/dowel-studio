@@ -13,6 +13,8 @@ import {
   cutMeshAndJoinery,
   layoutDowelsBesideModel,
   previewContourCut,
+  computeAllCutContoursWorld,
+  sliceByPlaneKeepOptions,
 } from './core/stlCutter.js';
 import {
   fitCutterFromRing,
@@ -377,6 +379,9 @@ function syncCutGestureMode() {
   } else if (state.cutTool === 'ring') {
     viewport.setGestureMode('ring', state.cutTarget);
     viewport.hideCutter();
+  } else if (state.cutTool === 'slice') {
+    viewport.setGestureMode('orbit');
+    initSlicePlaneForTarget();
   } else {
     viewport.setGestureMode('orbit');
     if (state.cutter.active) {
@@ -387,12 +392,151 @@ function syncCutGestureMode() {
 
 function setCutTool(tool) {
   state.cutTool = tool;
-  ['line', 'ring', 'gizmo'].forEach((t) => {
+  ['line', 'ring', 'gizmo', 'slice'].forEach((t) => {
     $(`cut-tool-${t}`).classList.toggle('active', t === tool);
     $(`cut-panel-${t}`).classList.toggle('hidden', t !== tool);
   });
+  const isSlice = tool === 'slice';
+  $('section-canvas').classList.toggle('hidden', isSlice);
+  $('lbl-section-stats').parentElement.classList.toggle('hidden', isSlice);
+  $('btn-exec-cut').classList.toggle('hidden', isSlice);
   resetCurrentCutPreview();
   syncCutGestureMode();
+}
+
+function initSlicePlaneForTarget() {
+  const target = state.cutTarget || state.parts[0];
+  if (!target) return;
+  state.cutTarget = target;
+  target.geometry.computeBoundingBox();
+  const bb = target.geometry.boundingBox;
+  const sz = bb.getSize(new THREE.Vector3());
+  const ctr = bb.getCenter(new THREE.Vector3());
+  const defaultZ = +(bb.min.z + Math.min(1.8, Math.max(0.2, sz.z * 0.05))).toFixed(2);
+  const planeSize = Math.max(sz.x, sz.y, 40) * 1.35;
+
+  $('slice-part-size').textContent = `${target.name} · ${sz.x.toFixed(1)} × ${sz.y.toFixed(1)} × ${sz.z.toFixed(1)} mm`;
+  const rng = $('rng-slice-z');
+  rng.min = bb.min.z.toFixed(2);
+  rng.max = bb.max.z.toFixed(2);
+  rng.value = String(defaultZ);
+  $('inp-slice-z').value = String(defaultZ);
+
+  state.cutter.active = true;
+  state.cutter.localOnly = false;
+  state.cutter.center.set(ctr.x, ctr.y, defaultZ);
+  state.cutter.normal.set(0, 0, 1);
+  state.cutter.sliceSize = planeSize;
+
+  viewport.setGizmoMode('translate');
+  $('btn-slice-move').classList.add('active');
+  $('btn-slice-rot').classList.remove('active');
+  viewport.showSlicePlane(state.cutter.center, state.cutter.normal, planeSize, true);
+  updateSlicePreview();
+}
+
+function updateSlicePreview() {
+  if (!state.cutTarget || !state.cutter.active || state.cutTool !== 'slice') return;
+  const info = computeAllCutContoursWorld(
+    state.cutTarget.geometry,
+    state.cutter.center,
+    state.cutter.normal,
+  );
+  if (info.valid) {
+    viewport.showMultiContourLoops(info.worldLoops, 0x38bdf8);
+    $('slice-preview-status').textContent =
+      `已检测到 ${info.loopCount} 个切口轮廓 · 截面积 ${info.totalArea} mm²（零锯缝保色）`;
+    $('btn-exec-slice').disabled = false;
+  } else {
+    viewport.clearContourLoop();
+    $('slice-preview-status').textContent = '⚠️ 当前平面未穿过模型实体，请调整 Z 高度';
+    $('btn-exec-slice').disabled = true;
+  }
+}
+
+async function execSlicePlane() {
+  if (!state.cutTarget || !state.cutter.active || state.busy) return;
+  const keepUpper = $('chk-slice-keep-upper').checked;
+  const keepLower = $('chk-slice-keep-lower').checked;
+  const upperToBed = $('chk-slice-bed-upper').checked;
+  const lowerToBed = $('chk-slice-bed-lower').checked;
+  const flipUpper = $('chk-slice-flip-upper').checked;
+  const flipLower = $('chk-slice-flip-lower').checked;
+
+  if (!keepUpper && !keepLower) {
+    toast('请至少勾选保留「上半部分」或「下半部分」之一', 'warn');
+    return;
+  }
+  if (state.exploded) {
+    state.exploded = false;
+    applyExplodeView();
+    refreshPartMaterials();
+  }
+
+  setLoading(true, '正在执行零锯缝保色切片...', '保留 GLB 贴图 / 3MF 逐面涂色');
+  await nextFrame();
+  let pushed = false;
+  try {
+    pushUndoSnapshot();
+    pushed = true;
+    const target = state.cutTarget;
+    const res = sliceByPlaneKeepOptions(
+      target,
+      { center: state.cutter.center.clone(), normal: state.cutter.normal.clone() },
+      { keepUpper, keepLower, upperToBed, lowerToBed, flipUpper, flipLower },
+    );
+
+    const idx = state.parts.indexOf(target);
+    viewport.partsGroup.remove(target);
+    const baseName = target.name;
+    target.geometry.dispose();
+    target.material.dispose();
+
+    const added = [];
+    let upperMesh = null;
+    let lowerMesh = null;
+    if (res.upperGeo) {
+      upperMesh = createPartMesh(keepLower ? `${baseName}_上` : baseName, res.upperGeo);
+      added.push(upperMesh);
+    }
+    if (res.lowerGeo) {
+      lowerMesh = createPartMesh(keepUpper ? `${baseName}_下` : `${baseName}_底`, res.lowerGeo);
+      added.push(lowerMesh);
+    }
+    state.parts.splice(idx, 1, ...added);
+    added.forEach((m) => viewport.partsGroup.add(m));
+
+    if (upperMesh && lowerMesh) {
+      const cutNum = state.cutQueue.length + 1;
+      state.cutQueue.push({
+        label: `切片${cutNum}：${upperMesh.name} ↔ ${lowerMesh.name}`,
+        meshA: upperMesh,
+        meshB: lowerMesh,
+      });
+      renderCutQueueUI();
+    }
+
+    state.cutTarget = upperMesh || lowerMesh;
+    state.showOriginalColor = true;
+    viewport.clearContourLoop();
+    viewport.hideCutter();
+    refreshPartMaterials();
+    refreshPartsListUI();
+    initSlicePlaneForTarget();
+
+    const desc = keepUpper && !keepLower
+      ? `✅ 底面已切平并贴合热床（已去底 ${res.volLower} mm³，颜色 100% 保留）！可直接导出 3MF。`
+      : keepLower && !keepUpper
+        ? `✅ 已保留下半部分（颜色 100% 保留）！`
+        : `✅ 已保色切分为上下两件（上 ${res.volUpper} / 下 ${res.volLower} mm³）！`;
+    toast(desc);
+  } catch (e) {
+    if (pushed) popUnusedUndoSnapshot();
+    console.error(e);
+    toast(`切片失败：${e?.message || e}`, 'error');
+  } finally {
+    setLoading(false);
+  }
 }
 
 function resetCurrentCutPreview() {
@@ -1224,6 +1368,12 @@ async function boot() {
       state.cutter.baseNormal.copy(normal);
       state.cutter.center.copy(center);
       state.cutter.normal.copy(normal);
+      if (state.cutTool === 'slice') {
+        $('inp-slice-z').value = center.z.toFixed(2);
+        $('rng-slice-z').value = center.z.toFixed(2);
+        updateSlicePreview();
+        return;
+      }
       state.cutter.offsetMm = 0;
       state.cutter.tiltDeg = 0;
       $('rng-cut-offset').value = '0';
@@ -1372,6 +1522,38 @@ async function boot() {
   $('cut-tool-line').onclick = () => setCutTool('line');
   $('cut-tool-ring').onclick = () => setCutTool('ring');
   $('cut-tool-gizmo').onclick = () => setCutTool('gizmo');
+  $('cut-tool-slice').onclick = () => setCutTool('slice');
+
+  // 切片软件风格：自由切片 / 切平底面控件
+  const applySliceZ = (zVal) => {
+    const z = parseFloat(zVal);
+    if (!Number.isFinite(z) || !state.cutter.active) return;
+    state.cutter.center.z = z;
+    $('inp-slice-z').value = z.toFixed(2);
+    $('rng-slice-z').value = z.toFixed(2);
+    viewport.showSlicePlane(state.cutter.center, state.cutter.normal, state.cutter.sliceSize || 200, true);
+    updateSlicePreview();
+  };
+  $('rng-slice-z').oninput = (e) => applySliceZ(e.target.value);
+  $('inp-slice-z').onchange = (e) => applySliceZ(e.target.value);
+  $('btn-slice-reset-z').onclick = initSlicePlaneForTarget;
+  $('btn-slice-move').onclick = () => {
+    viewport.setGizmoMode('translate');
+    $('btn-slice-move').classList.add('active');
+    $('btn-slice-rot').classList.remove('active');
+  };
+  $('btn-slice-rot').onclick = () => {
+    viewport.setGizmoMode('rotate');
+    $('btn-slice-rot').classList.add('active');
+    $('btn-slice-move').classList.remove('active');
+  };
+  $('btn-slice-flat').onclick = () => {
+    if (!state.cutter.active) return;
+    state.cutter.normal.set(0, 0, 1);
+    viewport.showSlicePlane(state.cutter.center, state.cutter.normal, state.cutter.sliceSize || 200, true);
+    updateSlicePreview();
+  };
+  $('btn-exec-slice').onclick = execSlicePlane;
 
   $('btn-ring-undo').onclick = () => {
     if (!state.ringStrokes.length) return;

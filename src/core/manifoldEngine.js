@@ -79,7 +79,9 @@ export function bvhOf(meshOrGeo) {
       for (let i = 0; i < n; i++) idx[i] = i;
       geo.setIndex(new THREE.BufferAttribute(idx, 1));
     }
-    geo.boundsTree = new MeshBVH(geo, { targetLeafSize: 10 });
+    // CRITICAL: indirect:true prevents MeshBVH from reordering geo.index in place!
+    // Without it, 3MF per-face `paint_color` masks (faceMaskId[t]) get scrambled along spatial BVH splits (e.g. X=0)!
+    geo.boundsTree = new MeshBVH(geo, { targetLeafSize: 10, indirect: true });
   }
   return geo.boundsTree;
 }

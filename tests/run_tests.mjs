@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import { initManifold, geoToManifold, manifoldToGeometry } from '../src/core/manifoldEngine.js';
 import { bakeMaterialColorsToGeometry } from '../src/core/colorSystem.js';
 import { analyzeContact, generateJointAssembly, verifyAssembly } from '../src/core/assemblySolver.js';
-import { computeLiveCrossSection, cutMeshAndJoinery, layoutDowelsBesideModel, previewContourCut } from '../src/core/stlCutter.js';
+import { computeLiveCrossSection, cutMeshAndJoinery, layoutDowelsBesideModel, previewContourCut, computeAllCutContoursWorld, sliceByPlaneKeepOptions } from '../src/core/stlCutter.js';
 import { fitCutterFromRing, planeFromScreenLine } from '../src/core/smartCutter.js';
 import { computeAutoPinSize, evaluatePinAt } from '../src/core/pinGenerator.js';
 import { parse3MF } from '../src/io/threemfParser.js';
@@ -363,6 +363,108 @@ console.log('\n=== 测试 6：自适应销钉大小匹配 & 防穿模 ===');
   const giantCut = evaluatePinAt(giant.a.geometry.boundsTree, giant.b.geometry.boundsTree, giant.info.center, new THREE.Vector3(0, 0, 1), fGiant);
   assert('超 500mm 巨型模型射线壁厚检测不穿透', giantCut.ok && giantCut.remainA > 200 && giantCut.remainB > 200,
     `remain=${giantCut.remainA}/${giantCut.remainB}`);
+}
+
+/* ==========================================================================
+   TEST 7: 切片软件风格「切平底面 / 自由切片」（零锯缝 + 保色 + 贴热床）
+   ========================================================================== */
+console.log('\n=== 测试 7：切片软件风格保色自由切片 / 切平底面 ===');
+{
+  // Multi-color box (red bottom / blue top) sitting at Z = 0..20
+  const box = new THREE.BoxGeometry(24, 24, 20, 4, 4, 4);
+  box.translate(0, 0, 10);
+  const nonIdx = box.toNonIndexed();
+  const pos = nonIdx.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const z = pos.getZ(i);
+    if (z < 10) { col[i * 3] = 1; col[i * 3 + 1] = 0.08; col[i * 3 + 2] = 0.08; }
+    else { col[i * 3] = 0.08; col[i * 3 + 1] = 0.3; col[i * 3 + 2] = 1; }
+  }
+  nonIdx.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mesh = new THREE.Mesh(nonIdx);
+  mesh.name = 'color_octopus_sim';
+
+  const loops = computeAllCutContoursWorld(mesh.geometry, new THREE.Vector3(0, 0, 2), new THREE.Vector3(0, 0, 1));
+  assert('自由切片全轮廓预览成功', loops.valid && loops.loopCount === 1 && loops.totalArea > 500,
+    `loops=${loops.loopCount}, area=${loops.totalArea}`);
+
+  // 7A: Trim uneven bottom 2mm (keep upper only, drop cut face flat to Z=0)
+  const trimRes = sliceByPlaneKeepOptions(
+    mesh,
+    { center: new THREE.Vector3(0, 0, 2), normal: new THREE.Vector3(0, 0, 1) },
+    { keepUpper: true, keepLower: false, upperToBed: true, flipUpper: false },
+  );
+  assert('切平底面：仅保留上半部分并丢弃底片', !!trimRes.upperGeo && !trimRes.lowerGeo);
+  assert('切平底面：切面已精确贴合热床 Z=0', Math.abs(trimRes.upperGeo.boundingBox.min.z) < 0.05 && Math.abs(trimRes.upperGeo.boundingBox.max.z - 18) < 0.05,
+    `z=[${trimRes.upperGeo.boundingBox.min.z.toFixed(2)}, ${trimRes.upperGeo.boundingBox.max.z.toFixed(2)}]`);
+  assert('切平底面：完整保留顶点色', !!trimRes.upperGeo.attributes.color);
+
+  // Round-trip export to 3MF and verify red + blue both survive!
+  const mfBytes = await export3MF([{ name: 'trimmed', geometry: trimRes.upperGeo }]);
+  const rep = await parse3MF(mfBytes.buffer);
+  assert('切平底面导出 3MF 回读：多色完整保留', rep.palette.length >= 2 && rep.parts.length === 1,
+    `palette=${rep.palette.join(',')}`);
+
+  // 7B: Keep both halves flat on build plate side-by-side
+  const bothRes = sliceByPlaneKeepOptions(
+    mesh,
+    { center: new THREE.Vector3(0, 0, 10), normal: new THREE.Vector3(0, 0, 1) },
+    { keepUpper: true, keepLower: true, upperToBed: true, lowerToBed: true, flipLower: true },
+  );
+  assert('保留上下两件并自动平放热床且互不重叠',
+    !!bothRes.upperGeo && !!bothRes.lowerGeo &&
+    Math.abs(bothRes.upperGeo.boundingBox.min.z) < 0.05 &&
+    Math.abs(bothRes.lowerGeo.boundingBox.min.z) < 0.05 &&
+    bothRes.lowerGeo.boundingBox.min.x > bothRes.upperGeo.boundingBox.max.x + 5,
+    `gap=${(bothRes.lowerGeo.boundingBox.min.x - bothRes.upperGeo.boundingBox.max.x).toFixed(1)}mm`);
+  // 7C: Strict regression test — painted 3MF (paint_color) through sliceByPlaneKeepOptions + export3MF + re-parse!
+  // Without MeshBVH { indirect: true }, geo.index got reordered in place along X=0 and scrambled faceMaskId!
+  const pBox = new THREE.BoxGeometry(20, 20, 20, 4, 4, 4).toNonIndexed();
+  pBox.translate(0, 0, 10);
+  const pCount = pBox.attributes.position.count;
+  const pSeq = new Uint32Array(pCount);
+  for (let i = 0; i < pCount; i++) pSeq[i] = i;
+  pBox.setIndex(new THREE.BufferAttribute(pSeq, 1));
+  const pTri = pCount / 3;
+  const pMask = new Uint32Array(pTri);
+  const pCol = new Float32Array(pCount * 3);
+  for (let t = 0; t < pTri; t++) {
+    const cx = (pBox.attributes.position.getX(t * 3) + pBox.attributes.position.getX(t * 3 + 1) + pBox.attributes.position.getX(t * 3 + 2)) / 3;
+    const isLeft = cx < 0;
+    pMask[t] = isLeft ? 1 : 2; // 1="4" (red), 2="8" (blue)
+    for (let k = 0; k < 3; k++) {
+      const o = (t * 3 + k) * 3;
+      pCol[o] = isLeft ? 1 : 0.05;
+      pCol[o + 1] = 0.05;
+      pCol[o + 2] = isLeft ? 0.05 : 1;
+    }
+  }
+  pBox.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  pBox.userData = { faceMaskId: pMask, maskTable: ['', '4', '8'], baseExtruder: 1 };
+  const paintedMesh = new THREE.Mesh(pBox);
+
+  const pTrim = sliceByPlaneKeepOptions(
+    paintedMesh,
+    { center: new THREE.Vector3(0, 0, 2), normal: new THREE.Vector3(0, 0, 1) },
+    { keepUpper: true, keepLower: false, upperToBed: true },
+  );
+  const pBytes = await export3MF([{ name: 'painted_cut', geometry: pTrim.upperGeo }], { paletteHex: ['#FF1111', '#1144FF'] });
+  const pRe = await parse3MF(pBytes.buffer);
+  const rg = pRe.parts[0].geometry;
+  const rPos = rg.attributes.position;
+  const rMask = rg.userData.faceMaskId;
+  const rTable = rg.userData.maskTable;
+  let scrambled = 0;
+  const rTri = rPos.count / 3;
+  for (let t = 0; t < rTri; t++) {
+    const cx = (rPos.getX(t * 3) + rPos.getX(t * 3 + 1) + rPos.getX(t * 3 + 2)) / 3;
+    if (Math.abs(cx) < 0.8) continue;
+    const m = rTable[rMask[t]];
+    if ((cx < -0.8 && m !== '4') || (cx > 0.8 && m !== '8')) scrambled++;
+  }
+  assert('paint_color 切片导出往返：左右双色 0 错乱（修复 BVH 索引重排 Bug）',
+    scrambled === 0 && rTri > 0, `scrambled=${scrambled}/${rTri}`);
 }
 
 console.log(`\n测试汇总：${passed} 通过 / ${failed} 失败`);

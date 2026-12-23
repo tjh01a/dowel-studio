@@ -447,6 +447,81 @@ export class Viewport3D {
     this.cutPreviewGroup.add(line);
   }
 
+  showMultiContourLoops(worldLoops, color = 0x38bdf8) {
+    this.clearContourLoop();
+    if (!worldLoops || !worldLoops.length) return;
+    const mat = new THREE.LineBasicMaterial({
+      color,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.95,
+    });
+    for (const pts of worldLoops) {
+      if (!pts || pts.length < 2) continue;
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const line = new THREE.Line(geo, mat.clone());
+      line.renderOrder = 22;
+      this.cutPreviewGroup.add(line);
+    }
+    mat.dispose();
+  }
+
+  _buildSliceRect(sizeX, sizeY) {
+    const group = new THREE.Group();
+    const planeGeo = new THREE.PlaneGeometry(sizeX, sizeY);
+    const planeMat = new THREE.MeshBasicMaterial({
+      color: 0x0ea5e9,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    group.add(new THREE.Mesh(planeGeo, planeMat));
+
+    const edgesGeo = new THREE.EdgesGeometry(planeGeo);
+    const edgesMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+    });
+    const border = new THREE.LineSegments(edgesGeo, edgesMat);
+    border.renderOrder = 15;
+    group.add(border);
+
+    const arrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, 0),
+      Math.max(12, Math.min(sizeX, sizeY) * 0.25),
+      0x00e676,
+      4.5,
+      2.8,
+    );
+    group.add(arrow);
+    return group;
+  }
+
+  showSlicePlane(center, normal, size = 200, showGizmo = true) {
+    if (this.cutterDiscMesh) {
+      this.cutterAnchor.remove(this.cutterDiscMesh);
+      this.cutterDiscMesh.traverse((obj) => {
+        obj.geometry?.dispose();
+        obj.material?.dispose();
+      });
+    }
+    this.cutterDiscMesh = this._buildSliceRect(size, size);
+    this.cutterAnchor.add(this.cutterDiscMesh);
+    this.cutterAnchor.position.copy(center);
+    const q = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      normal.clone().normalize(),
+    );
+    this.cutterAnchor.quaternion.copy(q);
+    this.cutterAnchor.visible = true;
+    this.transformHelper.visible = showGizmo;
+    this.transform.enabled = showGizmo;
+  }
+
   clearContourLoop() {
     while (this.cutPreviewGroup.children.length) {
       const c = this.cutPreviewGroup.children[0];
