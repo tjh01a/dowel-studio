@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   GeoScope,
+  bvhOf,
   geoToManifold,
   getManifoldWasm,
   manifoldToGeometry,
@@ -8,7 +9,7 @@ import {
   validVolume,
 } from './manifoldEngine.js';
 import { transferColors } from './colorSystem.js';
-import { planPinsOnJoint, machinePinOnJoint } from './pinGenerator.js';
+import { planPinsOnJoint, machinePinOnJoint, probeWallThickness } from './pinGenerator.js';
 import {
   computeSafeContourOffset,
   contourToWorldPoints,
@@ -372,6 +373,51 @@ export function previewContourCut(mesh, cutParams, opts = {}) {
 }
 
 /**
+ * Ensure `info.normal` strictly points from part A (-normal) toward part B (+normal),
+ * so `extractDir = -info.normal` always pulls A AWAY from B instead of pushing it into B.
+ */
+export function orientContactInfoForPair(geoOrMeshA, geoOrMeshB, info) {
+  if (!info || !info.normal || !info.center) return info;
+  const geoA = geoOrMeshA?.isBufferGeometry ? geoOrMeshA : geoOrMeshA?.geometry;
+  const geoB = geoOrMeshB?.isBufferGeometry ? geoOrMeshB : geoOrMeshB?.geometry;
+  if (!geoA || !geoB) return info;
+
+  const normal = info.normal.clone().normalize();
+  let shouldFlip = false;
+  const probe = probeWallThickness(bvhOf(geoA), bvhOf(geoB), info.center, normal);
+  if (probe.ok) {
+    shouldFlip = !!probe.reversed;
+  } else {
+    geoA.computeBoundingBox();
+    geoB.computeBoundingBox();
+    const cA = geoA.boundingBox.getCenter(new THREE.Vector3());
+    const cB = geoB.boundingBox.getCenter(new THREE.Vector3());
+    shouldFlip = cB.sub(cA).dot(normal) < 0;
+  }
+
+  if (!shouldFlip) {
+    return { ...info, normal };
+  }
+
+  const nextNormal = normal.clone().negate();
+  const { u, v } = orthonormalBasis(nextNormal);
+  let hull = info.hull;
+  if (info.pts?.length) {
+    hull = info.pts.map((pt) => {
+      const rel = pt.clone().sub(info.center);
+      return [rel.dot(u), rel.dot(v)];
+    });
+  }
+  return {
+    ...info,
+    normal: nextNormal,
+    u,
+    v,
+    hull,
+  };
+}
+
+/**
  * Cut a single solid mesh (STL / colored GLB / colored 3MF) via Whole Plane Split (zero kerf),
  * Adaptive Contour-Fitted Blade (zero collateral damage to nearby limbs/beard), or Local Disc Split.
  */
@@ -563,6 +609,8 @@ export function cutMeshAndJoinery(mesh, cutParams, pinParams = {}) {
 
     const dowelGeos = pins.map((pm) => manifoldToGeometry(pm));
 
+    const orientedCutInfo = orientContactInfoForPair(geoA, geoB, cutInfo);
+
     return {
       geoA,
       geoB,
@@ -573,8 +621,8 @@ export function cutMeshAndJoinery(mesh, cutParams, pinParams = {}) {
       pinStats,
       rejected,
       cutCenter: cutCenterWorld,
-      cutNormal: n,
-      cutInfo,
+      cutNormal: orientedCutInfo.normal,
+      cutInfo: orientedCutInfo,
       avoidedCount,
     };
   } finally {

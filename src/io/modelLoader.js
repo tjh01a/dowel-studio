@@ -7,6 +7,7 @@ import { parse3MF } from './threemfParser.js';
 import { bakeMaterialColorsToGeometry } from '../core/colorSystem.js';
 
 const SUPPORTED_EXT = new Set(['stl', '3mf', 'glb', 'gltf', 'fbx', 'obj']);
+export const DEFAULT_TARGET_HEIGHT_MM = 150;
 
 function collectSceneMeshes(root, baseName) {
   const out = [];
@@ -146,8 +147,11 @@ export async function loadModelFiles(files, onProgress = () => {}, opts = {}) {
     }
   }
 
-  // Unit normalization (mm)
+  // Unit normalization (mm) — default normalize total model height to 150mm (15cm)
+  const targetHeightMm = opts.targetHeightMm === undefined ? DEFAULT_TARGET_HEIGHT_MM : opts.targetHeightMm;
   let scaleFactor = 1;
+  let scaledToHeightMm = null;
+  let finalSize = [0, 0, 0];
   if (parts.length) {
     const box = new THREE.Box3();
     for (const p of parts) {
@@ -157,8 +161,14 @@ export async function loadModelFiles(files, onProgress = () => {}, opts = {}) {
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z);
 
-    if (opts.targetHeightMm && opts.targetHeightMm > 0 && size.z > 1e-4) {
-      scaleFactor = opts.targetHeightMm / size.z;
+    if (targetHeightMm && targetHeightMm > 0) {
+      if (size.z > 1e-4) {
+        scaleFactor = targetHeightMm / size.z;
+        scaledToHeightMm = targetHeightMm;
+      } else if (maxDim > 1e-6) {
+        scaleFactor = targetHeightMm / maxDim;
+        scaledToHeightMm = targetHeightMm;
+      }
     } else if (!unitFixed) {
       if (maxDim > 5000) scaleFactor = 0.01;
       else if (maxDim < 10 && maxDim > 1e-6) scaleFactor = 1000;
@@ -184,6 +194,7 @@ export async function loadModelFiles(files, onProgress = () => {}, opts = {}) {
       p.geometry.translate(-cx, -cy, -minZ);
       p.geometry.computeBoundingBox();
     }
+    finalSize = afterBox.getSize(new THREE.Vector3()).toArray();
   }
 
   // Deduplicate part names
@@ -199,6 +210,8 @@ export async function loadModelFiles(files, onProgress = () => {}, opts = {}) {
     palette,
     unitFixed,
     scaleFactor,
+    scaledToHeightMm,
+    finalSize,
     diagnostics,
   };
 }

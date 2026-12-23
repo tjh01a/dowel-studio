@@ -15,6 +15,7 @@ import {
   previewContourCut,
   computeAllCutContoursWorld,
   sliceByPlaneKeepOptions,
+  orientContactInfoForPair,
 } from './core/stlCutter.js';
 import {
   fitCutterFromRing,
@@ -45,6 +46,7 @@ const state = {
   pinStyle: 'prism',    // 'prism' | 'frustum'
   pinCount: 1,
   pinSizeLockedByUser: false,
+  jointMachined: false,
   lastPreviewPlans: [],
 
   // 单体切割（三模式：line 一刀划线 | ring 表面画圈 | gizmo 精确摆刀）
@@ -246,20 +248,65 @@ function canAdvanceFromStep1() {
   return !!(state.partA && state.partB && state.contactInfo);
 }
 
+function getSceneHeightMm() {
+  if (!state.parts.length) return 150;
+  const box = new THREE.Box3();
+  for (const m of state.parts) {
+    m.geometry.computeBoundingBox();
+    if (m.geometry.boundingBox && !m.geometry.boundingBox.isEmpty()) {
+      box.union(m.geometry.boundingBox);
+    }
+  }
+  if (box.isEmpty()) return 150;
+  const sz = box.getSize(new THREE.Vector3());
+  return Math.max(sz.z, Math.max(sz.x, sz.y) * 0.6, 10);
+}
+
+function hasPendingUnmachinedWork() {
+  if (state.partA && state.partB && state.contactInfo && !state.jointMachined) {
+    if (state.pinType !== 'none' || state.submode === 'joint') return true;
+  }
+  if (state.submode === 'cut' && state.pinType !== 'none') {
+    const pendingCut = state.cutQueue.some(
+      (q) => !q.machined && state.parts.includes(q.meshA) && state.parts.includes(q.meshB),
+    );
+    if (pendingCut) return true;
+  }
+  return false;
+}
+
+function refreshExportButtonLabels() {
+  const topBtn = $('btn-export-top');
+  const mfBtn = $('btn-export-3mf');
+  if (!topBtn || !mfBtn) return;
+  if (hasPendingUnmachinedWork()) {
+    topBtn.textContent = '↓ 打孔并导出 3MF';
+    mfBtn.textContent = '自动打孔并导出多色 3MF（推荐）';
+  } else if (state.dowels.length > 0) {
+    topBtn.textContent = `↓ 导出 3MF (${state.dowels.length}销)`;
+    mfBtn.textContent = `导出多色 3MF（含 ${state.dowels.length} 根销钉）`;
+  } else {
+    topBtn.textContent = '↓ 导出 3MF';
+    mfBtn.textContent = '导出多色 3MF（推荐）';
+  }
+}
+
 function openCutPairForPins(item) {
   if (!item || !state.parts.includes(item.meshA) || !state.parts.includes(item.meshB)) return;
   state.partA = item.meshA;
   state.partB = item.meshB;
-  state.contactInfo = item.cutInfo || analyzeContact(item.meshA, item.meshB, 1.2);
+  const rawInfo = item.cutInfo || analyzeContact(item.meshA, item.meshB, 1.2);
+  state.contactInfo = rawInfo ? orientContactInfoForPair(state.partA, state.partB, rawInfo) : null;
   state.manualPositions = [];
   state.flipDirection = false;
   state.pinSizeLockedByUser = false;
+  state.jointMachined = !!item.machined;
   $('lbl-manual-count').textContent = '0';
   $('lbl-part-a').textContent = state.partA.name;
   $('lbl-part-b').textContent = state.partB.name;
   $('joint-result').classList.add('hidden');
-  $('btn-run-joint').disabled = false;
-  $('btn-run-joint').textContent = '一键打孔生成销钉';
+  $('btn-run-joint').disabled = !!item.machined;
+  $('btn-run-joint').textContent = item.machined ? '已完成 ✓（撤销可重做）' : '一键打孔生成销钉';
   if (state.contactInfo) {
     goToStep(2);
   } else {
@@ -273,7 +320,18 @@ function goToStep(stepNum) {
   const canStep2 = state.submode === 'cut' ? (hasJoint || state.cutQueue.length > 0) : hasJoint;
   if (stepNum >= 2 && !canStep2) return;
   if (stepNum >= 2 && !hasJoint && state.submode === 'cut' && state.cutQueue.length > 0) {
-    openCutPairForPins(state.cutQueue[state.cutQueue.length - 1]);
+    const nextItem = state.cutQueue.find((q) => !q.machined) || state.cutQueue[state.cutQueue.length - 1];
+    openCutPairForPins(nextItem);
+    return;
+  }
+  if (
+    stepNum === 3 &&
+    !state.jointMachined &&
+    state.pinType !== 'none' &&
+    state.placeMode === 'manual' &&
+    state.manualPositions.length === 0
+  ) {
+    toast('当前为「手动放置」且已放 0 根销钉：请先在切口左键点击放置（绿色实心表示已放），或切回「自动」', 'warn');
     return;
   }
 
@@ -506,12 +564,13 @@ async function execSlicePlane() {
     state.parts.splice(idx, 1, ...added);
     added.forEach((m) => viewport.partsGroup.add(m));
 
-    if (upperMesh && lowerMesh) {
+    if (upperMesh && lowerMesh && !upperToBed && !lowerToBed && !flipUpper && !flipLower) {
       const cutNum = state.cutQueue.length + 1;
       state.cutQueue.push({
         label: `切片${cutNum}：${upperMesh.name} ↔ ${lowerMesh.name}`,
         meshA: upperMesh,
         meshB: lowerMesh,
+        machined: false,
       });
       renderCutQueueUI();
     }
@@ -576,7 +635,7 @@ function renderCutQueueUI() {
     name.textContent = item.label;
     const go = document.createElement('button');
     go.className = 'mini-btn';
-    go.textContent = '加销钉 →';
+    go.textContent = item.machined ? '已加销钉 ✓' : '加销钉 →';
     go.onclick = () => openCutPairForPins(item);
     row.append(name, go);
     list.appendChild(row);
@@ -587,6 +646,7 @@ function renderCutQueueUI() {
     $('step-btn-2').disabled = !ready;
     $('step-btn-3').disabled = !ready;
   }
+  refreshExportButtonLabels();
 }
 
 function applyAutoPinSize(notify = false) {
@@ -596,14 +656,21 @@ function applyAutoPinSize(notify = false) {
     ? state.contactInfo.normal.clone().negate()
     : state.contactInfo.normal.clone()).normalize();
   if (state.flipDirection) axis.negate();
-  const fit = computeAutoPinSize(state.partA.geometry, state.partB.geometry, state.contactInfo, axis, state.pinCount);
+  const fit = computeAutoPinSize(
+    state.partA.geometry,
+    state.partB.geometry,
+    state.contactInfo,
+    axis,
+    state.pinCount,
+    { modelHeightMm: getSceneHeightMm() },
+  );
   $('inp-pin-diam').value = String(fit.pinDiameter);
   $('inp-pin-depth').value = String(fit.pinDepth);
   $('inp-pin-tol').value = String(fit.sizeTol);
   $('inp-depth-tol').value = String(fit.depthTol);
   state.pinSizeLockedByUser = false;
   if (notify) {
-    toast(`已按接口尺寸自动匹配：Ø${fit.pinDiameter}mm / 深${fit.pinDepth}mm（剩壁 A ${fit.remainA} / B ${fit.remainB} mm）`);
+    toast(`按 ${fit.modelHeightMm}mm 高度基准匹配：Ø${fit.pinDiameter}mm / 深${fit.pinDepth}mm（剩壁 A ${fit.remainA} / B ${fit.remainB} mm）`);
   }
 }
 
@@ -632,10 +699,10 @@ function refreshPinPreview() {
   if (state.placeMode === 'manual' && !state.manualPositions.length) {
     viewport.clearGhostPins();
     state.lastPreviewPlans = [];
-    card.classList.remove('warn');
+    card.classList.add('warn');
     card.innerHTML =
-      `销钉 Ø${params.pinDiameter.toFixed(2)} → 孔 Ø${holeD}（单边 ${sideGap} mm）· 孔深 ${wantHole} mm<br>` +
-      `<b>请在 3D 关节接口上左键点击放置销钉位置</b>`;
+      `销钉 Ø${params.pinDiameter.toFixed(1)} → 孔 Ø${holeD}（单边 ${sideGap} mm）· 孔深 ${wantHole} mm<br>` +
+      `<b>⚠️ 已放 0 根（黄色虚线仅为瞄准预览）：请在切口左键点击放置（出现绿色实心销钉），或切回「自动」</b>`;
     return;
   }
 
@@ -678,6 +745,7 @@ function selectJointPart(mesh, slot) {
   state.flipDirection = false;
   state.manualPositions = [];
   state.pinSizeLockedByUser = false;
+  state.jointMachined = false;
   $('lbl-manual-count').textContent = '0';
   viewport.clearRemovedOverlay();
   viewport.clearGhostPins();
@@ -733,6 +801,7 @@ function refreshPartsListUI() {
   $('btn-export-3mf').disabled = !hasParts;
   $('btn-export-zip').disabled = !hasParts;
   $('btn-undo').disabled = state.undoStack.length === 0;
+  refreshExportButtonLabels();
 
   if (!hasParts) {
     listEl.innerHTML = '';
@@ -870,6 +939,8 @@ function undoLastAction() {
   state.partA = null;
   state.partB = null;
   state.contactInfo = null;
+  state.jointMachined = false;
+  state.cutQueue.forEach((q) => { q.machined = false; });
   state.cutTarget = state.parts[0] || null;
   viewport.clearDirectionArrow();
   viewport.clearRemovedOverlay();
@@ -904,7 +975,7 @@ async function handleFilesImport(fileList) {
   setLoading(true, '正在读取模型...', files[0].name);
   await nextFrame();
   try {
-    const targetHeightMm = $('chk-scale-200').checked ? 200 : null;
+    const targetHeightMm = $('chk-scale-150').checked ? 150 : null;
     const res = await loadModelFiles(files, (msg) => {
       $('loading-desc').textContent = msg;
     }, { targetHeightMm });
@@ -917,6 +988,7 @@ async function handleFilesImport(fileList) {
     clearSceneMeshes();
     state.undoStack = [];
     state.cutQueue = [];
+    state.jointMachined = false;
     renderCutQueueUI();
     state.partA = null;
     state.partB = null;
@@ -944,12 +1016,13 @@ async function handleFilesImport(fileList) {
     state.cutTarget = state.parts[0];
     $('file-pill').textContent = `${files[0].name} · ${state.parts.length} 件`;
 
+    const scaleNote = res.scaledToHeightMm ? `（已按总高统一缩放到 ${res.scaledToHeightMm}mm）` : '';
     if (state.parts.length >= 2) {
       setSubmode('joint');
-      toast(`已导入 ${state.parts.length} 个零件，左键选 A 件、Shift+左键选 B 件`);
+      toast(`已导入 ${state.parts.length} 个零件${scaleNote}，左键选 A 件、Shift+左键选 B 件`);
     } else {
       setSubmode('cut');
-      toast(`已导入单体模型，点击模型表面放置切刀`);
+      toast(`已导入单体模型${scaleNote}，直接划线或画圈切开模型`);
     }
     goToStep(1);
   } catch (e) {
@@ -1104,12 +1177,13 @@ async function execSingleCut() {
     const bodyMesh = bodyIsA ? meshA : meshB;
     const limbMesh = bodyIsA ? meshB : meshA;
 
-    // Auto-queue this cut pair with its EXACT saved cutInfo, and immediately unlock Step 2!
+    // Auto-queue this cut pair with its EXACT saved cutInfo oriented from limbMesh (A) -> bodyMesh (B)
     state.cutQueue.push({
       label: `切口${cutNum}：${limbMesh.name} ↔ ${bodyMesh.name}`,
       meshA: limbMesh,
       meshB: bodyMesh,
-      cutInfo: res.cutInfo,
+      cutInfo: orientContactInfoForPair(limbMesh, bodyMesh, res.cutInfo),
+      machined: false,
     });
     renderCutQueueUI();
 
@@ -1132,13 +1206,17 @@ async function execSingleCut() {
 
 /* ==================== 第 3 步：执行扫掠让位 + 共轴加销钉 ==================== */
 async function runJointMachining() {
-  if (!state.partA || !state.partB || !state.contactInfo || state.busy) return;
+  if (!state.partA || !state.partB || !state.contactInfo || state.busy) return false;
+  if (state.pinType !== 'none' && state.placeMode === 'manual' && state.manualPositions.length === 0) {
+    toast('当前为「手动放置」且已放 0 根销钉：请先在切口左键放置销钉，或切回「自动」', 'warn');
+    return false;
+  }
   if (state.exploded) {
     state.exploded = false;
     applyExplodeView();
     refreshPartMaterials();
   }
-  setLoading(true, '正在执行扫掠让位与共轴打孔...', '清倒扣 + 销孔零碰撞校验 + 9 步装入实测');
+  setLoading(true, '正在执行打孔与销钉生成...', '共轴打孔 + 销孔零碰撞校验 + 装配实测');
   await nextFrame();
   let pushed = false;
   try {
@@ -1157,6 +1235,7 @@ async function runJointMachining() {
     state.partB.geometry = res.geoB;
 
     viewport.clearGhostPins();
+    viewport.clearHoverPin();
 
     for (const dGeo of res.dowelGeos) {
       const dMesh = new THREE.Mesh(dGeo, createDowelMaterial());
@@ -1169,26 +1248,93 @@ async function runJointMachining() {
       viewport.showRemovedOverlay(res.removedPreviewGeo);
     }
 
+    state.jointMachined = true;
+    for (const q of state.cutQueue) {
+      if ((q.meshA === state.partA && q.meshB === state.partB) || (q.meshA === state.partB && q.meshB === state.partA)) {
+        q.machined = true;
+      }
+    }
+
     const resBox = $('joint-result');
     resBox.classList.remove('hidden', 'pass', 'warn');
     resBox.classList.add(res.verify.ok ? 'pass' : 'warn');
+    const pinDesc = res.pinStats.length
+      ? `${res.pinStats.length} 根（Ø${res.pinStats[0].diameter}mm · 长${res.pinStats[0].pinLen}mm）`
+      : '0 根';
     resBox.innerHTML =
       `<b>${res.verify.ok ? '✅ 全程直线装入实测通过' : '⚠️ 装配检测到阻挡'}</b><br>` +
       `${res.verify.reason}<br>` +
-      `让位切削：${res.carvedVol} mm³ (${res.carvedPct}%) · 生成销钉：${res.pinStats.length} 根`;
+      `让位切削：${res.carvedVol} mm³ (${res.carvedPct}%) · 生成销钉：${pinDesc}`;
 
     $('btn-run-joint').disabled = true;
     $('btn-run-joint').textContent = '已完成 ✓（撤销可重做）';
+    renderCutQueueUI();
     refreshPartMaterials();
     refreshPartsListUI();
-    toast(res.verify.ok ? '加工完成，装配实测通过！' : '已生成，但存在装配阻挡，请检查方向', res.verify.ok ? 'info' : 'warn');
+    toast(
+      res.verify.ok
+        ? `加工完成：已打孔并生成 ${res.pinStats.length} 根销钉，装配实测通过！`
+        : '已生成销钉，但存在装配阻挡，请检查方向',
+      res.verify.ok ? 'info' : 'warn',
+    );
+    return true;
   } catch (e) {
     if (pushed) popUnusedUndoSnapshot();
     console.error(e);
     toast(`加工失败：${e?.message || e}`, 'error');
+    return false;
   } finally {
     setLoading(false);
   }
+}
+
+/**
+ * Guard export so users can never accidentally export freshly-cut or configured joints with 0 pins/holes.
+ * Automatically executes pin drilling & generation before exporting when pending joints exist.
+ */
+async function ensurePinsBeforeExport() {
+  // 1) Active configured joint not machined yet
+  if (state.partA && state.partB && state.contactInfo && !state.jointMachined) {
+    if (state.pinType !== 'none' || state.submode === 'joint') {
+      if (state.pinType !== 'none' && state.placeMode === 'manual' && state.manualPositions.length === 0) {
+        toast('当前为「手动放置」且已放 0 根销钉：请先在切口左键点击放置销钉，或切回「自动布点」再导出', 'warn');
+        if (state.step !== 2) goToStep(2);
+        return false;
+      }
+      const ok = await runJointMachining();
+      if (!ok) return false;
+    }
+  }
+
+  // 2) Cut mode: any remaining un-machined cuts in cutQueue
+  if (state.submode === 'cut' && state.pinType !== 'none') {
+    const pending = state.cutQueue.filter(
+      (q) => !q.machined && state.parts.includes(q.meshA) && state.parts.includes(q.meshB),
+    );
+    for (const item of pending) {
+      state.partA = item.meshA;
+      state.partB = item.meshB;
+      const rawInfo = item.cutInfo || analyzeContact(item.meshA, item.meshB, 1.2);
+  state.contactInfo = rawInfo ? orientContactInfoForPair(state.partA, state.partB, rawInfo) : null;
+      if (!state.contactInfo) continue;
+      state.jointMachined = false;
+      state.flipDirection = false;
+      state.manualPositions = [];
+      state.placeMode = 'auto';
+      $('place-auto').classList.add('active');
+      $('place-manual').classList.remove('active');
+      $('manual-bar').classList.add('hidden');
+      $('auto-count-row').classList.remove('hidden');
+      applyAutoPinSize(false);
+      const ok = await runJointMachining();
+      if (!ok) {
+        goToStep(2);
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
 /* ==================== 导出 ==================== */
@@ -1222,6 +1368,8 @@ function collectExportParts() {
 
 async function handleExport3MF() {
   if (!state.parts.length || state.busy) return;
+  const ready = await ensurePinsBeforeExport();
+  if (!ready) return;
   setLoading(true, '正在导出多色 3MF...', '保留模型全部颜色与零件树');
   await nextFrame();
   try {
@@ -1231,7 +1379,7 @@ async function handleExport3MF() {
       onProgress: (m) => { $('loading-desc').textContent = m; },
     });
     downloadBytes(bytes, `${state.srcName}+销钉版.3mf`);
-    toast('多色 3MF 导出成功！');
+    toast(`多色 3MF 导出成功（含 ${state.parts.length} 件、${state.dowels.length} 根独立销钉）！`);
   } catch (e) {
     toast(`导出失败：${e?.message || e}`, 'error');
   } finally {
@@ -1241,6 +1389,8 @@ async function handleExport3MF() {
 
 async function handleExportZip() {
   if (!state.parts.length || state.busy) return;
+  const ready = await ensurePinsBeforeExport();
+  if (!ready) return;
   setLoading(true, '正在打包分件 STL...', '');
   await nextFrame();
   try {
@@ -1250,7 +1400,7 @@ async function handleExportZip() {
       dowelCount: state.dowels.length,
     });
     downloadBytes(bytes, `${state.srcName}+销钉版_STL.zip`);
-    toast('分件 STL ZIP 导出成功！');
+    toast(`分件 STL ZIP 导出成功（含 ${state.parts.length} 件、${state.dowels.length} 根独立销钉）！`);
   } catch (e) {
     toast(`导出失败：${e?.message || e}`, 'error');
   } finally {
@@ -1292,6 +1442,7 @@ async function boot() {
   };
 
   viewport = new Viewport3D($('viewport'), {
+    preferPlaneClick: () => state.step === 2 && state.placeMode === 'manual',
     onMeshClick: ({ mesh, point, normal, shiftKey, ray }) => {
       // 第 2 步手动布点模式：射线直接与接触面求交（穿透透明外壳，精准落在接口上）
       if (state.step === 2 && state.placeMode === 'manual') {
@@ -1677,6 +1828,7 @@ async function boot() {
       btn.classList.add('active');
       state.pinType = btn.dataset.type;
       refreshPinPreview();
+      refreshExportButtonLabels();
     };
   });
   document.querySelectorAll('.shape-btn').forEach((btn) => {
@@ -1729,6 +1881,7 @@ async function boot() {
     state.contactInfo = null;
     state.manualPositions = [];
     state.pinSizeLockedByUser = false;
+    state.jointMachined = false;
     state.isolateAB = false;
     state.xray = false;
     viewport.clearDirectionArrow();

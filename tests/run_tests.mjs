@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import { initManifold, geoToManifold, manifoldToGeometry } from '../src/core/manifoldEngine.js';
 import { bakeMaterialColorsToGeometry } from '../src/core/colorSystem.js';
 import { analyzeContact, generateJointAssembly, verifyAssembly } from '../src/core/assemblySolver.js';
-import { computeLiveCrossSection, cutMeshAndJoinery, layoutDowelsBesideModel, previewContourCut, computeAllCutContoursWorld, sliceByPlaneKeepOptions } from '../src/core/stlCutter.js';
+import { computeLiveCrossSection, cutMeshAndJoinery, layoutDowelsBesideModel, previewContourCut, computeAllCutContoursWorld, sliceByPlaneKeepOptions, orientContactInfoForPair } from '../src/core/stlCutter.js';
 import { fitCutterFromRing, planeFromScreenLine } from '../src/core/smartCutter.js';
 import { computeAutoPinSize, evaluatePinAt } from '../src/core/pinGenerator.js';
 import { parse3MF } from '../src/io/threemfParser.js';
@@ -341,8 +341,8 @@ console.log('\n=== 测试 6：自适应销钉大小匹配 & 防穿模 ===');
   // 6A: Small mini (r=6, h=14)
   const mini = makePair(6, 14);
   const fMini = computeAutoPinSize(mini.a.geometry, mini.b.geometry, mini.info, new THREE.Vector3(0, 0, 1), 1);
-  assert('小模型自动匹配小销钉（Ø1.5~2.5mm 且不穿模）',
-    fMini.ok && fMini.pinDiameter >= 1.5 && fMini.pinDiameter <= 2.5 && fMini.remainA >= 0.9 && fMini.remainB >= 0.9,
+  assert('小模型自动匹配粗壮易打印销钉（Ø4.0~6.5mm 且不穿模）',
+    fMini.ok && fMini.pinDiameter >= 4.0 && fMini.pinDiameter <= 6.5 && fMini.pinDepth >= 6.0 && fMini.remainA >= 1.0 && fMini.remainB >= 1.0,
     `Ø=${fMini.pinDiameter}, depth=${fMini.pinDepth}, remain=${fMini.remainA}/${fMini.remainB}`);
 
   // 6B: Wide thin slab (r=40, thickness ONLY 6mm per side!)
@@ -450,21 +450,180 @@ console.log('\n=== 测试 7：切片软件风格保色自由切片 / 切平底�
     { keepUpper: true, keepLower: false, upperToBed: true },
   );
   const pBytes = await export3MF([{ name: 'painted_cut', geometry: pTrim.upperGeo }], { paletteHex: ['#FF1111', '#1144FF'] });
+  const pZip = await JSZip.loadAsync(pBytes);
+  const pXml = await pZip.file('3D/3dmodel.model').async('string');
+  assert('3MF 导出使用标准 <m:colorgroup> 且不含冲突裸 paint_color',
+    pXml.includes('<m:colorgroup id="1">') && !pXml.includes('paint_color='));
   const pRe = await parse3MF(pBytes.buffer);
   const rg = pRe.parts[0].geometry;
   const rPos = rg.attributes.position;
-  const rMask = rg.userData.faceMaskId;
-  const rTable = rg.userData.maskTable;
+  const rCol = rg.attributes.color;
   let scrambled = 0;
   const rTri = rPos.count / 3;
   for (let t = 0; t < rTri; t++) {
     const cx = (rPos.getX(t * 3) + rPos.getX(t * 3 + 1) + rPos.getX(t * 3 + 2)) / 3;
     if (Math.abs(cx) < 0.8) continue;
-    const m = rTable[rMask[t]];
-    if ((cx < -0.8 && m !== '4') || (cx > 0.8 && m !== '8')) scrambled++;
+    const r = rCol.getX(t * 3);
+    const b = rCol.getZ(t * 3);
+    if ((cx < -0.8 && !(r > b)) || (cx > 0.8 && !(b > r))) scrambled++;
   }
-  assert('paint_color 切片导出往返：左右双色 0 错乱（修复 BVH 索引重排 Bug）',
+  assert('paint_color 切片导出往返：左右双色 0 错乱（<m:colorgroup> 精确 RGB）',
     scrambled === 0 && rTri > 0, `scrambled=${scrambled}/${rTri}`);
+}
+
+/* ==========================================================================
+   TEST 8: 150mm (15cm) 默认统一高度缩放 & 150mm 基准自动销径（含窄长截面）
+   ========================================================================== */
+console.log('\n=== 测试 8：150mm 默认导入缩放 & 150mm 基准自动销径 ===');
+{
+  // 8A: Export a 40mm cube to 3MF and re-load via loadModelFiles with default opts -> must scale to 150mm!
+  const rawCube = manToMesh(M.cube([20, 30, 40], false), 'tall_box');
+  const cube3mf = await export3MF([{ name: 'tall_box', geometry: rawCube.geometry }]);
+  const loadedDefault = await loadModelFiles([{
+    name: 'test_150.3mf',
+    arrayBuffer: async () => cube3mf.buffer.slice(cube3mf.byteOffset, cube3mf.byteOffset + cube3mf.byteLength),
+  }]);
+  const sz150 = loadedDefault.parts[0].geometry.boundingBox.getSize(new THREE.Vector3());
+  assert('3MF 默认导入自动等比缩放到总高 150mm',
+    loadedDefault.scaledToHeightMm === 150 && Math.abs(sz150.z - 150) < 0.2 && Math.abs(sz150.x - 75) < 0.2,
+    `size=${sz150.toArray().map(n => n.toFixed(1)).join('x')}`);
+
+  // 8B: 150mm model with 1100mm² cut (like octopus head, r=18.7mm) -> Ø6.5mm / depth 8.0mm (within 2.5~8mm, 3.5~10mm)
+  const octA = manToMesh(M.cylinder(55, 18.7, 18.7, 48, false).translate([0, 0, 95]), 'oct_head');
+  const octB = manToMesh(M.cylinder(95, 18.7, 18.7, 48, false).translate([0, 0, 0]), 'oct_body');
+  const octInfo = {
+    center: new THREE.Vector3(0, 0, 95),
+    normal: new THREE.Vector3(0, 0, -1),
+    u: new THREE.Vector3(1, 0, 0),
+    v: new THREE.Vector3(0, 1, 0),
+    hullRadius: 18.7,
+    area: Math.PI * 18.7 * 18.7,
+    pts: [new THREE.Vector3(0, 0, 95)],
+  };
+  const fOct = computeAutoPinSize(octA.geometry, octB.geometry, octInfo, new THREE.Vector3(0, 0, -1), 1, { modelHeightMm: 150 });
+  assert('150mm 模型 1100mm² 切口：自动销径落在 8.0~14.0mm、深 10.0~18.0mm 且防穿模',
+    fOct.ok && fOct.pinDiameter >= 8.0 && fOct.pinDiameter <= 14.0 && fOct.pinDepth >= 10.0 && fOct.pinDepth <= 18.0 && fOct.remainA >= 1.0 && fOct.remainB >= 1.0,
+    `Ø=${fOct.pinDiameter}, depth=${fOct.pinDepth}, remain=${fOct.remainA}/${fOct.remainB}`);
+
+  // 8C: 150mm model with narrow elongated 50x12mm oval cut -> must NOT oversize based on area alone!
+  const ovalA = manToMesh(M.cube([50, 12, 50], false).translate([-25, -6, 100]), 'oval_a');
+  const ovalB = manToMesh(M.cube([50, 12, 100], false).translate([-25, -6, 0]), 'oval_b');
+  const ovalHull = [[-25, -6], [25, -6], [25, 6], [-25, 6]];
+  const ovalInfo = {
+    center: new THREE.Vector3(0, 0, 100),
+    normal: new THREE.Vector3(0, 0, -1),
+    u: new THREE.Vector3(1, 0, 0),
+    v: new THREE.Vector3(0, 1, 0),
+    hull: ovalHull,
+    hullRadius: Math.hypot(25, 6),
+    area: 50 * 12,
+    pts: ovalHull.map(([x, y]) => new THREE.Vector3(x, y, 100)),
+  };
+  const fOval = computeAutoPinSize(ovalA.geometry, ovalB.geometry, ovalInfo, new THREE.Vector3(0, 0, -1), 1, { modelHeightMm: 150 });
+  assert('150mm 窄长截面（50×12mm）：按窄边自动控径且零穿壁',
+    fOval.ok && fOval.pinDiameter >= 4.0 && fOval.pinDiameter <= 7.0 && fOval.remainA >= 1.0 && fOval.remainB >= 1.0,
+    `Ø=${fOval.pinDiameter}, depth=${fOval.pinDepth}, effR=${fOval.effR}`);
+}
+
+/* ==========================================================================
+   TEST 9: 专项回归测试（粗壮非对称销钉 / 法向颠倒伪阻挡 / 4色涂色3MF导出）
+   ========================================================================== */
+console.log('\n=== 测试 9：用户实测三项 Bug 专项回归测试 ===');
+{
+  // 9A: Octopus tentacle arm cut (area ~90 mm², r=5.35mm, tA=18.2mm, tB=6.8mm, modelHeightMm=150)
+  const armA = manToMesh(M.cylinder(18.2, 5.35, 5.35, 48, false).translate([0, 0, -18.2]), 'arm_limb');
+  const armB = manToMesh(M.cylinder(6.8, 5.35, 5.35, 48, false).translate([0, 0, 0]), 'arm_body');
+  const armInfo = {
+    center: new THREE.Vector3(0, 0, 0),
+    normal: new THREE.Vector3(0, 0, 1),
+    u: new THREE.Vector3(1, 0, 0),
+    v: new THREE.Vector3(0, 1, 0),
+    hullRadius: 5.35,
+    area: Math.PI * 5.35 * 5.35,
+    pts: [new THREE.Vector3(0, 0, 0)],
+  };
+  const fArm = computeAutoPinSize(armA.geometry, armB.geometry, armInfo, new THREE.Vector3(0, 0, 1), 1, { modelHeightMm: 150 });
+  const armRes = generateJointAssembly(armA, armB, armInfo, {
+    ...fArm,
+    carveMode: 'none',
+    carveSide: 'B',
+    pinType: 'dowel',
+    pinShape: 'circle',
+    pinCount: 1,
+  });
+  assert('9A 章鱼臂 90mm² 切口：自动销径粗壮易打印（Ø>=4.0mm, 长>=10mm）且防穿模',
+    fArm.ok && fArm.pinDiameter >= 4.0 && armRes.pinStats[0]?.pinLen >= 10.0 && fArm.remainA >= 1.0 && fArm.remainB >= 1.0,
+    `Ø=${fArm.pinDiameter}, depth=${fArm.pinDepth}, pinLen=${armRes.pinStats[0]?.pinLen}, remain=${fArm.remainA}/${fArm.remainB}`);
+  assert('9A 章鱼臂真实装配：通过全程无阻挡检测', armRes.verify.ok === true, armRes.verify.reason);
+
+  // 9B: bodyIsA=true (limb on +n, body on -n) swapped into (meshA=limb, meshB=body) -> orientContactInfoForPair fixes normal!
+  const bigBody = M.cylinder(20, 8, 8, 48, false).translate([0, 0, -20]);
+  const smallLimb = M.cylinder(8, 5.35, 5.35, 48, false).translate([0, 0, 0]);
+  const bodyMesh = manToMesh(bigBody, 'body_main');
+  const limbMesh = manToMesh(smallLimb, 'limb_cut');
+  const rawCutInfo = {
+    center: new THREE.Vector3(0, 0, 0),
+    normal: new THREE.Vector3(0, 0, 1), // points body -> limb (reversed when limb is A!)
+    u: new THREE.Vector3(1, 0, 0),
+    v: new THREE.Vector3(0, 1, 0),
+    hullRadius: 5.35,
+    area: Math.PI * 5.35 * 5.35,
+    pts: [new THREE.Vector3(0, 0, 0)],
+  };
+  const fixedInfo = orientContactInfoForPair(limbMesh, bodyMesh, rawCutInfo);
+  const swapRes = generateJointAssembly(limbMesh, bodyMesh, fixedInfo, {
+    carveMode: 'none',
+    carveSide: 'B',
+    pinType: 'dowel',
+    pinDiameter: 4.0,
+    pinDepth: 5.0,
+    sizeTol: 0.2,
+    depthTol: 0.1,
+    pinCount: 1,
+  });
+  assert('9B 法向修正后切下小块装配无阻挡报错（extractDir 指向远离主体）',
+    fixedInfo.normal.z < -0.9 && swapRes.verify.ok === true,
+    `normalZ=${fixedInfo.normal.z.toFixed(2)}, verify=${swapRes.verify.reason}`);
+
+  // 9C: 4-color painted 3MF + 1 unpainted dowel -> export stays 4 colors in <m:colorgroup> without bare paint_color
+  const octPalette = ['#000000', '#FFFFFF', '#C12E1F', '#8A1C1C'];
+  const cGeo = new THREE.BoxGeometry(10, 10, 10, 2, 2, 2).toNonIndexed();
+  const cCount = cGeo.attributes.position.count;
+  const cSeq = new Uint32Array(cCount);
+  for (let i = 0; i < cCount; i++) cSeq[i] = i;
+  cGeo.setIndex(new THREE.BufferAttribute(cSeq, 1));
+  const cTri = cCount / 3;
+  const cMask = new Uint32Array(cTri);
+  const cCol = new Float32Array(cCount * 3);
+  const maskTable = ['', '4', '8', '0C', '1C'];
+  for (let t = 0; t < cTri; t++) {
+    const slot = (t % 4) + 1;
+    cMask[t] = slot;
+    const col = new THREE.Color(octPalette[slot - 1]);
+    for (let k = 0; k < 3; k++) {
+      const o = (t * 3 + k) * 3;
+      cCol[o] = col.r; cCol[o + 1] = col.g; cCol[o + 2] = col.b;
+    }
+  }
+  cGeo.setAttribute('color', new THREE.BufferAttribute(cCol, 3));
+  cGeo.userData = { faceMaskId: cMask, maskTable, baseExtruder: 1 };
+  const pinGeo = manifoldToGeometry(M.cylinder(6, 2, 2, 24, true));
+
+  const outBytes = await export3MF([
+    { name: 'octopus_body', geometry: cGeo },
+    { name: '销钉_1', geometry: pinGeo },
+  ], { paletteHex: octPalette });
+  const outZip = await JSZip.loadAsync(outBytes);
+  const outXml = await outZip.file('3D/3dmodel.model').async('string');
+  const colorMatches = outXml.match(/<m:color color="[^"]+"\/>/g) || [];
+  assert('9C 4色涂色模型+无色销钉：导出保持 4 色（不追加第5色、无 paint_color）',
+    colorMatches.length === 4 && !outXml.includes('paint_color=') && !outZip.file('Metadata/project_settings.config'),
+    `colors=${colorMatches.length}`);
+  const parsedOut = await parse3MF(outBytes.buffer);
+  assert('9C 4色导出回读：精确还原 4 种原色',
+    parsedOut.palette.length === 4 &&
+    octPalette.every((hex) => parsedOut.palette.includes(hex)),
+    `palette=${parsedOut.palette.join(',')}`);
 }
 
 console.log(`\n测试汇总：${passed} 通过 / ${failed} 失败`);

@@ -76,11 +76,31 @@ function nearestPaletteIndex(r, g, b, paletteLinear, cache) {
   return best;
 }
 
+function pickNeutralSlotIndex(paletteLinear) {
+  if (!paletteLinear.length) return 0;
+  let bestIdx = 0;
+  let bestScore = -Infinity;
+  for (let i = 0; i < paletteLinear.length; i++) {
+    const [r, g, b] = paletteLinear[i];
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const sat = maxC - minC;
+    // Prefer neutral light colors (white/gray) already in palette so we don't add an extra AMS slot
+    const score = lum * 1.2 - sat * 1.8;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
 /**
- * Export parts as a multi-color 3MF Blob/Uint8Array compatible with Bambu Studio / OrcaSlicer / PrusaSlicer.
- * Automatically preserves:
- *   1) Bambu/Orca `paint_color` masks when present.
- *   2) Full vertex-color / baked GLB texture colors via auto-quantized `<basematerials>` + `pid="1" p1="..."`.
+ * Export parts as a multi-color 3MF Uint8Array compatible with Bambu Studio / OrcaSlicer / Snapmaker Orca.
+ * Uses the standard 3MF Materials Extension `<m:colorgroup id="1">` with explicit per-triangle RGB color indices
+ * (`pid="1" p1="c" p2="c" p3="c"`), which preserves exact colors without relying on proprietary Bambu headers
+ * or bare `paint_color` slot numbers.
  */
 export async function export3MF(parts, opts = {}) {
   const {
@@ -89,34 +109,28 @@ export async function export3MF(parts, opts = {}) {
     onProgress = () => {},
   } = opts;
 
-  const hasPaintMask = parts.some((p) => p.geometry?.userData?.faceMaskId);
   const hasVertexColor = parts.some((p) => p.geometry?.attributes?.color);
 
-  // Build palette: use existing palette if provided, else auto-quantize from vertex colors (fixes GLB gray export!)
-  let basePalette = paletteHex.length ? paletteHex.slice() : [];
+  // Build palette: use existing palette if provided, else auto-quantize from vertex colors
+  let basePalette = paletteHex.length
+    ? paletteHex.map((c) => {
+      const hex = String(c || '#CCCCCC').replace('#', '').slice(0, 6).padEnd(6, '0').toUpperCase();
+      return `#${hex}`;
+    })
+    : [];
   if (!basePalette.length && hasVertexColor) {
-    basePalette = buildPaletteFromParts(parts, 32);
+    basePalette = buildPaletteFromParts(parts, 32).map((c) => {
+      const hex = String(c || '#CCCCCC').replace('#', '').slice(0, 6).padEnd(6, '0').toUpperCase();
+      return `#${hex}`;
+    });
   }
   if (!basePalette.length) {
     basePalette = ['#CCCCCC'];
   }
 
-  // Ensure a neutral color slot exists for unpainted dowel pins
-  const needsNeutral = parts.some((p) => {
-    const hasM = !!p.geometry?.userData?.faceMaskId;
-    return hasPaintMask ? !hasM : !p.geometry?.attributes?.color;
-  });
-  let neutralIdx = 1;
-  if (needsNeutral) {
-    const found = basePalette.findIndex((c) => c.toUpperCase() === '#B8B8B8');
-    if (found >= 0) neutralIdx = found + 1;
-    else {
-      basePalette.push('#B8B8B8');
-      neutralIdx = basePalette.length;
-    }
-  }
-
   const paletteLinear = basePalette.map(hexToLinearRgb);
+  // Reuse the closest neutral existing palette slot for unpainted pins so a 4-color AMS model stays 4 colors
+  const neutralIdx = pickNeutralSlotIndex(paletteLinear) + 1;
   const nearestCache = new Map();
   const objects = [];
 
@@ -132,75 +146,96 @@ export async function export3MF(parts, opts = {}) {
     const srcIdx = geo.index ? geo.index.array : null;
     const maskId = geo.userData?.faceMaskId || null;
     const maskTable = geo.userData?.maskTable || [''];
+    const baseEx = geo.userData?.baseExtruder;
 
     const faceColorIdx = new Uint16Array(triCount);
+    const counts = new Uint32Array(basePalette.length);
+
     for (let i = 0; i < triCount; i++) {
       const srcTri = keep[i];
-      if (colAttr) {
+      let cIdx = neutralIdx - 1;
+      const maskStr = maskId ? (maskTable[maskId[srcTri]] || '') : '';
+      if (maskStr) {
+        const f = decodePaintIndex(maskStr);
+        if (f >= 1 && f <= basePalette.length) {
+          cIdx = f - 1;
+        } else if (colAttr) {
+          const i0 = (srcIdx ? srcIdx[srcTri * 3] : srcTri * 3) * 3;
+          const i1 = (srcIdx ? srcIdx[srcTri * 3 + 1] : srcTri * 3 + 1) * 3;
+          const i2 = (srcIdx ? srcIdx[srcTri * 3 + 2] : srcTri * 3 + 2) * 3;
+          const r = (colAttr[i0] + colAttr[i1] + colAttr[i2]) / 3;
+          const g = (colAttr[i0 + 1] + colAttr[i1 + 1] + colAttr[i2 + 1]) / 3;
+          const b = (colAttr[i0 + 2] + colAttr[i1 + 2] + colAttr[i2 + 2]) / 3;
+          cIdx = nearestPaletteIndex(r, g, b, paletteLinear, nearestCache);
+        }
+      } else if (colAttr) {
         const i0 = (srcIdx ? srcIdx[srcTri * 3] : srcTri * 3) * 3;
         const i1 = (srcIdx ? srcIdx[srcTri * 3 + 1] : srcTri * 3 + 1) * 3;
         const i2 = (srcIdx ? srcIdx[srcTri * 3 + 2] : srcTri * 3 + 2) * 3;
         const r = (colAttr[i0] + colAttr[i1] + colAttr[i2]) / 3;
         const g = (colAttr[i0 + 1] + colAttr[i1 + 1] + colAttr[i2 + 1]) / 3;
         const b = (colAttr[i0 + 2] + colAttr[i1 + 2] + colAttr[i2 + 2]) / 3;
-        faceColorIdx[i] = nearestPaletteIndex(r, g, b, paletteLinear, nearestCache);
+        cIdx = nearestPaletteIndex(r, g, b, paletteLinear, nearestCache);
+      } else if (baseEx >= 1 && baseEx <= basePalette.length) {
+        cIdx = baseEx - 1;
       } else {
-        faceColorIdx[i] = neutralIdx - 1;
+        cIdx = neutralIdx - 1;
       }
+      faceColorIdx[i] = cIdx;
+      counts[cIdx]++;
     }
 
-    let masks = null;
-    if (maskId) {
-      masks = new Array(triCount);
-      for (let i = 0; i < triCount; i++) {
-        masks[i] = maskTable[maskId[keep[i]]] || '';
+    let defaultColorIdx = 0;
+    let maxCount = -1;
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] > maxCount) {
+        maxCount = counts[i];
+        defaultColorIdx = i;
       }
     }
-
-    const baseEx = geo.userData?.baseExtruder;
-    let extruder = baseEx || neutralIdx;
-    if (masks) {
-      const firstMask = masks.find((s) => s);
-      if (!baseEx && firstMask) extruder = decodePaintIndex(firstMask) || neutralIdx;
-    } else if (colAttr) {
-      extruder = (faceColorIdx[0] ?? 0) + 1;
-    }
-    extruder = Math.max(1, Math.min(basePalette.length, extruder));
 
     objects.push({
       id: objects.length + 2,
       name: part.name,
       verts,
       tris,
-      masks,
       faceColorIdx,
-      extruder,
-      useBaseMat: !hasPaintMask && !!colAttr,
+      defaultColorIdx,
     });
   }
 
   const lines = [];
   lines.push('<?xml version="1.0" encoding="UTF-8"?>');
-  lines.push('<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">');
+  lines.push(
+    '<model unit="millimeter" xml:lang="en-US"' +
+    ' xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"' +
+    ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">',
+  );
   lines.push('<metadata name="Application">PinCraft 3D</metadata>');
   lines.push('<resources>');
 
-  // Always emit <basematerials id="1"> when not purely paint_color so every slicer & viewer sees colors
-  if (!hasPaintMask) {
-    lines.push('<basematerials id="1">');
-    for (let i = 0; i < basePalette.length; i++) {
-      const hex = basePalette[i].replace('#', '').slice(0, 6).padEnd(6, '0').toUpperCase();
-      lines.push(`<base name="color_${i + 1}" displaycolor="#${hex}FF"/>`);
-    }
-    lines.push('</basematerials>');
+  // Standard 3MF Materials Extension <m:colorgroup>: recognized with exact RGB colors by Bambu Studio / OrcaSlicer
+  lines.push('<m:colorgroup id="1">');
+  for (let i = 0; i < basePalette.length; i++) {
+    const hex = basePalette[i].replace('#', '').slice(0, 6).padEnd(6, '0').toUpperCase();
+    lines.push(`<m:color color="#${hex}FF"/>`);
   }
+  lines.push('</m:colorgroup>');
 
   for (const obj of objects) {
-    const pidAttr = obj.useBaseMat ? ' pid="1" pindex="0"' : '';
-    lines.push(`<object id="${obj.id}" name="${escapeXml(obj.name)}" type="model"${pidAttr}>`);
+    lines.push(`<object id="${obj.id}" name="${escapeXml(obj.name)}" type="model" pid="1" pindex="${obj.defaultColorIdx}">`);
     lines.push('<mesh><vertices>');
+    let chunk = [];
     for (let i = 0; i < obj.verts.length; i += 3) {
-      lines.push(`<vertex x="${fmtNum(obj.verts[i])}" y="${fmtNum(obj.verts[i + 1])}" z="${fmtNum(obj.verts[i + 2])}"/>`);
+      chunk.push(`<vertex x="${fmtNum(obj.verts[i])}" y="${fmtNum(obj.verts[i + 1])}" z="${fmtNum(obj.verts[i + 2])}"/>`);
+      if (chunk.length >= 512) {
+        lines.push(chunk.join(''));
+        chunk = [];
+      }
+    }
+    if (chunk.length) {
+      lines.push(chunk.join(''));
+      chunk = [];
     }
     lines.push('</vertices><triangles>');
     const triCount = obj.tris.length / 3;
@@ -208,13 +243,15 @@ export async function export3MF(parts, opts = {}) {
       const v1 = obj.tris[t * 3];
       const v2 = obj.tris[t * 3 + 1];
       const v3 = obj.tris[t * 3 + 2];
-      if (obj.masks && obj.masks[t]) {
-        lines.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}" paint_color="${obj.masks[t]}"/>`);
-      } else if (obj.useBaseMat) {
-        lines.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}" pid="1" p1="${obj.faceColorIdx[t]}"/>`);
-      } else {
-        lines.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}"/>`);
+      const c = obj.faceColorIdx[t];
+      chunk.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}" pid="1" p1="${c}" p2="${c}" p3="${c}"/>`);
+      if (chunk.length >= 512) {
+        lines.push(chunk.join(''));
+        chunk = [];
       }
+    }
+    if (chunk.length) {
+      lines.push(chunk.join(''));
     }
     lines.push('</triangles></mesh></object>');
   }
@@ -246,7 +283,6 @@ export async function export3MF(parts, opts = {}) {
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n' +
     '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n' +
     '  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n' +
-    '  <Default Extension="config" ContentType="application/octet-stream"/>\n' +
     '</Types>');
 
   zip.file('_rels/.rels',
@@ -256,40 +292,6 @@ export async function export3MF(parts, opts = {}) {
     '</Relationships>');
 
   zip.file('3D/3dmodel.model', lines.join('\n'));
-
-  // Emit Bambu/Orca metadata so filament palette & extruders load natively
-  if (hasPaintMask || basePalette.length > 1) {
-    const projectSettings = {
-      filament_colour: basePalette.slice(0, 16),
-    };
-    zip.file('Metadata/project_settings.config', JSON.stringify(projectSettings, null, 2));
-
-    const settingsXml = ['<?xml version="1.0" encoding="UTF-8"?>', '<config>'];
-    const identity = '1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1';
-    if (assembly && objects.length > 1) {
-      settingsXml.push(`  <object id="${rootId}">`);
-      settingsXml.push('    <metadata key="name" value="Assembly"/>');
-      settingsXml.push(`    <metadata key="extruder" value="${objects[0]?.extruder || 1}"/>`);
-      for (let i = 0; i < objects.length; i++) {
-        const obj = objects[i];
-        settingsXml.push(`    <part id="${i + 1}" subtype="normal_part">`);
-        settingsXml.push(`      <metadata key="name" value="${escapeXml(obj.name)}"/>`);
-        settingsXml.push(`      <metadata key="matrix" value="${identity}"/>`);
-        settingsXml.push(`      <metadata key="extruder" value="${obj.extruder}"/>`);
-        settingsXml.push('    </part>');
-      }
-      settingsXml.push('  </object>');
-    } else {
-      for (const obj of objects) {
-        settingsXml.push(`  <object id="${obj.id}">`);
-        settingsXml.push(`    <metadata key="name" value="${escapeXml(obj.name)}"/>`);
-        settingsXml.push(`    <metadata key="extruder" value="${obj.extruder}"/>`);
-        settingsXml.push('  </object>');
-      }
-    }
-    settingsXml.push('</config>');
-    zip.file('Metadata/model_settings.config', settingsXml.join('\n'));
-  }
 
   onProgress('正在压缩生成 3MF...');
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 5 } });

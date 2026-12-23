@@ -608,6 +608,10 @@ export class Viewport3D {
     );
     this.raycaster.setFromCamera(ndc, this.camera);
     const ray = this.raycaster.ray.clone();
+    if (this.callbacks.preferPlaneClick?.() && this.callbacks.onPlaneClick) {
+      this.callbacks.onPlaneClick(ray);
+      return;
+    }
     const meshes = this.partsGroup.children.filter((c) => c.visible);
     const hits = this.raycaster.intersectObjects(meshes, false);
     if (hits.length && this.callbacks.onMeshClick) {
@@ -736,11 +740,12 @@ export class Viewport3D {
     group.position.copy(pos);
     group.quaternion.copy(quat);
 
+    // Translucent amber wireframe preview so user clearly distinguishes hover aim from placed solid green pins
     const geo = new THREE.CylinderGeometry(r, r, len, segs);
     const mat = new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
+      color: 0xfacc15,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.28,
       depthTest: false,
       depthWrite: false,
     });
@@ -748,19 +753,32 @@ export class Viewport3D {
     mesh.renderOrder = 45;
     group.add(mesh);
 
+    const edgesGeo = new THREE.EdgesGeometry(geo);
+    const edgesMat = new THREE.LineDashedMaterial({
+      color: 0xf59e0b,
+      dashSize: 1.5,
+      gapSize: 1.0,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const edges = new THREE.LineSegments(edgesGeo, edgesMat);
+    edges.computeLineDistances();
+    edges.renderOrder = 46;
+    group.add(edges);
+
     const haloR = Math.max(r * 1.9, 3.5);
-    const ringGeo = new THREE.RingGeometry(haloR * 0.78, haloR, 32);
+    const ringGeo = new THREE.RingGeometry(haloR * 0.84, haloR, 32);
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0xfacc15,
       side: THREE.DoubleSide,
       depthTest: false,
       depthWrite: false,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.85,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = Math.PI / 2;
-    ring.renderOrder = 46;
+    ring.renderOrder = 47;
     group.add(ring);
 
     this.hoverPinGroup.add(group);

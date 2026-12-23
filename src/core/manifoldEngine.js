@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import Module from 'manifold-3d';
-import { MeshBVH } from 'three-mesh-bvh';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
+
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
 let wasmModule = null;
 

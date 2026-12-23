@@ -182,14 +182,14 @@ export function evaluatePinAt(bvhA, bvhB, point, pinAxis, params = {}) {
   const orientedAxis = probe.reversed ? axis.clone().negate() : axis.clone();
   const { u, v } = orthonormalBasis(orientedAxis);
 
-  // Check perimeter wall thickness at 8 points around hole radius + proportional skin margin
-  // so neither small wrists nor giant 1000mm heads can ever break out the side wall!
-  const sideMargin = Math.max(0.5, Math.min(8.0, diameter * 0.16));
+  // Check perimeter wall thickness at 12 points around hole radius + proportional skin margin
+  // so neither small wrists nor giant heads can ever break out the side wall!
+  const sideMargin = Math.max(0.8, Math.min(4.0, diameter * 0.14));
   const checkR = hr + sideMargin;
   let minTA = probe.tA;
   let minTB = probe.tB;
-  for (let k = 0; k < 8; k++) {
-    const ang = (k / 8) * Math.PI * 2;
+  for (let k = 0; k < 12; k++) {
+    const ang = (k / 12) * Math.PI * 2;
     const off = point.clone()
       .addScaledVector(u, Math.cos(ang) * checkR)
       .addScaledVector(v, Math.sin(ang) * checkR);
@@ -197,12 +197,18 @@ export function evaluatePinAt(bvhA, bvhB, point, pinAxis, params = {}) {
     if (!sub.ok) {
       return { ok: false, reason: '离边缘过近，打孔易穿壁崩边' };
     }
-    minTA = Math.min(minTA, sub.tA);
-    minTB = Math.min(minTB, sub.tB);
+    // Use actual axial reach relative to the hole mouth plane so sloped/curved walls never punch through
+    const reachA = probe.aA - (sub.aA - sub.tA);
+    const reachB = (sub.aB + sub.tB) - probe.aB;
+    if (reachA <= 0 || reachB <= 0) {
+      return { ok: false, reason: '离边缘过近，打孔易穿壁崩边' };
+    }
+    minTA = Math.min(minTA, reachA);
+    minTB = Math.min(minTB, reachB);
   }
 
   // Keep proportional solid skin behind blind hole bottom (never punches through!)
-  const wallReserve = Math.min(10.0, Math.max(0.9, diameter * 0.22));
+  const wallReserve = Math.min(4.5, Math.max(1.0, diameter * 0.18));
   const wantHole = depth + depthTol;
   const holeA = Math.min(wantHole, Math.max(0, minTA - wallReserve));
   const holeB = Math.min(wantHole, Math.max(0, minTB - wallReserve));
@@ -247,60 +253,158 @@ export function evaluatePinAt(bvhA, bvhB, point, pinAxis, params = {}) {
 }
 
 function roundHalf(v) {
-  return Math.max(1.4, Math.round(v * 2) / 2);
+  return Math.max(1.5, Math.round(v * 2) / 2);
+}
+
+function pointToSegmentDist2D(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-10) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
 /**
- * Automatically compute proportional, non-piercing pin dimensions from BOTH the interface area
- * AND real 3D wall thickness along `pinAxis`.
- *   - Small 30mm mini -> ~Ø2.0mm pin
- *   - 200mm figure wrist -> ~Ø3-4mm pin
- *   - 800mm giant octopus head -> ~Ø30-50mm pin (never tiny Ø3mm, never punches through!)
+ * Estimate effective inscribed radius of the contact face.
+ * Prevents narrow/elongated cross-sections (e.g. 40x10mm neck/fin) from being over-estimated by area alone.
  */
-export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1) {
+function estimateContactEffRadius(info) {
+  const areaR = info.area > 1 ? Math.sqrt(info.area / Math.PI) : 0;
+  const hullR = info.hullRadius || areaR || 6;
+  const baseR = areaR > 1 ? Math.min(areaR, hullR) : Math.max(2, hullR * 0.7);
+
+  const hull = info.hull;
+  if (!hull || hull.length < 3) return baseR;
+
+  // Minimum half-span across 8 directions captures true narrow width of elongated shapes
+  let minHalfSpan = Infinity;
+  for (let k = 0; k < 8; k++) {
+    const ang = (k / 8) * Math.PI;
+    const cx = Math.cos(ang);
+    const cy = Math.sin(ang);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const [x, y] of hull) {
+      const p = x * cx + y * cy;
+      if (p < lo) lo = p;
+      if (p > hi) hi = p;
+    }
+    const half = (hi - lo) * 0.5;
+    if (half > 0.2 && half < minHalfSpan) minHalfSpan = half;
+  }
+
+  // Distance from centroid [0,0] to hull edges (approximate inscribed radius at center)
+  let minEdgeDist = Infinity;
+  for (let i = 0; i < hull.length; i++) {
+    const [ax, ay] = hull[i];
+    const [bx, by] = hull[(i + 1) % hull.length];
+    const d = pointToSegmentDist2D(0, 0, ax, ay, bx, by);
+    if (d < minEdgeDist) minEdgeDist = d;
+  }
+
+  let effR = Math.min(baseR, minHalfSpan);
+  if (minEdgeDist > 0.5 && Number.isFinite(minEdgeDist)) {
+    effR = Math.min(effR, minEdgeDist * 1.15);
+  }
+  return Math.max(1.5, effR);
+}
+
+/**
+ * Sample interior-first candidate points on a contact or fresh cut interface.
+ * Freshly cut `cutInfo.pts` only lie on the outer contour rim, so we synthesize interior rings first.
+ */
+function buildContactSamplePoints(info, maxBoundary = 24) {
+  const pts = [info.center.clone()];
+  const hull = info.hull || [];
+  if (hull.length >= 3 && info.u && info.v) {
+    const hStep = Math.max(1, Math.floor(hull.length / 24));
+    for (const scale of [0.22, 0.45, 0.68]) {
+      for (let i = 0; i < hull.length; i += hStep) {
+        const [x, y] = hull[i];
+        pts.push(info.center.clone().addScaledVector(info.u, x * scale).addScaledVector(info.v, y * scale));
+      }
+    }
+  }
+  const srcPts = info.pts || [];
+  if (srcPts.length) {
+    const step = Math.max(1, Math.floor(srcPts.length / maxBoundary));
+    for (let i = 0; i < srcPts.length; i += step) {
+      // Pull boundary points slightly inward toward centroid so they don't sit on outer skin
+      pts.push(srcPts[i].clone().lerp(info.center, 0.35));
+    }
+  }
+  return pts;
+}
+
+function estimateModelHeightMm(geoA, geoB, overrideHeightMm = null) {
+  if (overrideHeightMm && overrideHeightMm > 1) return overrideHeightMm;
+  const box = new THREE.Box3();
+  for (const g of [geoA, geoB]) {
+    if (!g) continue;
+    if (!g.boundingBox) g.computeBoundingBox();
+    if (g.boundingBox && !g.boundingBox.isEmpty()) box.union(g.boundingBox);
+  }
+  if (box.isEmpty()) return 150;
+  const sz = box.getSize(new THREE.Vector3());
+  return Math.max(sz.z, Math.max(sz.x, sz.y) * 0.6, 10);
+}
+
+/**
+ * Automatically compute sturdy, FDM-printable, non-piercing pin dimensions anchored to 150mm (15cm) model height,
+ * combining contact inscribed width AND real 3D wall thickness along `pinAxis`.
+ *   - Maximizes printable diameter & depth safely while guaranteeing zero side breakout and zero bottom punch-through.
+ *   - Asymmetric hole depths let thick sides carry deeper engagement while thin sides stay protected.
+ */
+export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1, opts = {}) {
   const bvhA = bvhOf(geoA);
   const bvhB = bvhOf(geoB);
   const axis = pinAxis.clone().normalize();
 
-  // Equivalent circular radius of the contact face (more robust than hullRadius on thin elongated joints)
-  const areaR = info.area > 1 ? Math.sqrt(info.area / Math.PI) : 0;
-  const effR = areaR > 1 ? Math.min(areaR, info.hullRadius || areaR) : Math.max(2, (info.hullRadius || 8) * 0.7);
+  const effR = estimateContactEffRadius(info);
+  const modelHeightMm = estimateModelHeightMm(geoA, geoB, opts.modelHeightMm);
+  const scale150 = Math.max(0.25, modelHeightMm / 150);
 
-  // Pick a solid anchor point (center first, else sample contact points) to measure true thickness
-  const testPts = [info.center.clone()];
-  const srcPts = info.pts || [];
-  const step = Math.max(1, Math.floor(srcPts.length / 16));
-  for (let i = 0; i < srcPts.length; i += step) testPts.push(srcPts[i]);
-
+  // Pick a solid interior anchor point (prefer center, then interior rings) to measure true wall thickness
+  const testPts = buildContactSamplePoints(info, 16);
   let anchor = info.center.clone();
   let bestThick = 0;
+  let bestTA = 0;
+  let bestTB = 0;
   for (const pt of testPts) {
     const pr = probeWallThickness(bvhA, bvhB, pt, axis);
     if (!pr.ok) continue;
     const minT = Math.min(pr.tA, pr.tB);
     if (minT > bestThick) {
       bestThick = minT;
+      bestTA = pr.tA;
+      bestTB = pr.tB;
       anchor = pt;
       if (pt === info.center && minT > 3) break;
     }
   }
 
-  // Fallback safe proportions if thickness probe failed completely
-  const countFactor = pinCount >= 3 ? 0.14 : (pinCount === 2 ? 0.19 : 0.28);
-  const safeMaxThickness = bestThick > 0 ? bestThick : effR * 1.2;
-  const skinReserve = Math.min(10.0, Math.max(1.0, safeMaxThickness * 0.16));
-  const maxSafeDepth = Math.max(1.5, safeMaxThickness - skinReserve);
+  // Target thick, sturdy, printable pins (~55% of cross-section diameter for 1 pin)
+  const countFactor = pinCount >= 3 ? 0.46 : (pinCount === 2 ? 0.65 : 1.10);
+  const maxThickSide = Math.max(bestTA, bestTB) || effR * 1.6;
 
-  // Target diameter proportional to cut radius, bounded by available depth so it never looks stubby or bursts out
-  let targetDiam = roundHalf(Math.min(effR * countFactor, maxSafeDepth * 1.05, effR * 0.65));
-  targetDiam = Math.max(1.6, Math.min(120, targetDiam));
+  // Caps anchored to 150mm standard (Ø <= 14.0mm, depth <= 18.0mm at 150mm; scales linearly for larger models)
+  const maxDiamCap = roundHalf(Math.max(5.0, Math.min(90, 14.0 * scale150)));
+  const maxDepthCap = roundHalf(Math.max(6.0, Math.min(120, 18.0 * scale150)));
 
-  // Verify with full 8-point perimeter + bottom wall check; step down until guaranteed zero punch-through!
+  let targetDiam = roundHalf(Math.max(2.0, Math.min(effR * countFactor, maxDiamCap)));
+
+  // Verify with full 12-point perimeter + axial bottom wall check; step down finely until zero punch-through!
   let chosen = null;
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++) {
     const sizeTol = targetDiam <= 12 ? 0.20 : (targetDiam <= 32 ? 0.30 : 0.40);
-    const targetDepth = roundHalf(Math.max(1.8, Math.min(targetDiam * 1.25, maxSafeDepth)));
-    const depthTol = +Math.min(0.8, Math.max(0.10, targetDepth * 0.03)).toFixed(2);
+    const skinReserve = Math.min(4.5, Math.max(1.0, targetDiam * 0.18));
+    const maxSafeLongSide = Math.max(2.0, maxThickSide - skinReserve - 0.15);
+    const desiredDepth = Math.max(targetDiam * 1.6, 6.0 * Math.min(1.5, scale150));
+    const targetDepth = roundHalf(Math.max(2.0, Math.min(desiredDepth, maxSafeLongSide, maxDepthCap)));
+    const depthTol = targetDepth <= 4.0
+      ? 0.10
+      : (targetDepth <= 12.0 ? 0.15 : +Math.min(0.8, targetDepth * 0.03).toFixed(2));
     const candidate = {
       pinDiameter: targetDiam,
       sizeTol,
@@ -308,12 +412,18 @@ export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1) {
       depthTol,
     };
     const ev = evaluatePinAt(bvhA, bvhB, anchor, axis, candidate);
-    if (ev.ok) {
+    let countOk = true;
+    if (ev.ok && pinCount >= 2) {
+      const planned = planPinsOnJoint(geoA, geoB, info, axis, { ...candidate, pinCount });
+      countOk = planned.plans.length >= Math.min(pinCount, 2);
+    }
+    if (ev.ok && countOk) {
       chosen = {
         ...candidate,
-        // Use actually clamped hole depth if wall limited it further
-        pinDepth: roundHalf(Math.max(1.5, Math.min(targetDepth, ev.holeA, ev.holeB) - depthTol)),
+        // Use the larger safe hole depth (floored to 0.5mm) so thick side gets full depth while thin side stays protected
+        pinDepth: Math.max(2.0, Math.floor(Math.min(targetDepth, Math.max(ev.holeA, ev.holeB) - depthTol) * 2) / 2),
         effR: +effR.toFixed(1),
+        modelHeightMm: +modelHeightMm.toFixed(1),
         minWall: +ev.minWall.toFixed(1),
         remainA: ev.remainA,
         remainB: ev.remainB,
@@ -322,20 +432,23 @@ export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1) {
       };
       break;
     }
-    targetDiam = roundHalf(targetDiam * 0.78);
-    if (targetDiam < 1.5) break;
+    const step = targetDiam <= 12 ? 0.5 : 1.0;
+    targetDiam = +Math.max(1.5, targetDiam - step).toFixed(1);
+    if (targetDiam < 1.5 || (attempt > 0 && targetDiam === 1.5 && !ev.ok && attempt > 1)) break;
   }
 
   if (chosen) return chosen;
 
-  const fallbackDiam = Math.max(1.6, roundHalf(Math.min(effR * 0.16, 4.0)));
-  const fallbackDepth = Math.max(1.5, roundHalf(Math.min(maxSafeDepth * 0.8, fallbackDiam * 1.2)));
+  const fallbackDiam = Math.max(1.5, roundHalf(Math.min(effR * 0.30, 4.0, maxDiamCap)));
+  const fallbackReserve = Math.min(4.5, Math.max(1.0, fallbackDiam * 0.18));
+  const fallbackDepth = Math.max(1.5, roundHalf(Math.min(Math.max(1.5, maxThickSide - fallbackReserve - 0.15), fallbackDiam * 1.5, maxDepthCap)));
   return {
     pinDiameter: fallbackDiam,
     sizeTol: 0.20,
     pinDepth: fallbackDepth,
     depthTol: 0.10,
     effR: +effR.toFixed(1),
+    modelHeightMm: +modelHeightMm.toFixed(1),
     minWall: +bestThick.toFixed(1),
     remainA: 0,
     remainB: 0,
@@ -371,16 +484,11 @@ export function planPinsOnJoint(geoA, geoB, info, pinAxis, params = {}) {
     return { plans, rejected };
   }
 
-  // Auto placement: sample center + contact cloud + hull interior
-  const rawPts = [info.center.clone()];
+  // Auto placement: sample center + interior rings of hull + inward-pulled contact cloud
+  const rawPts = buildContactSamplePoints(info, 48);
   const srcPts = info.pts || [];
-  const step = Math.max(1, Math.floor(srcPts.length / 72));
+  const step = Math.max(1, Math.floor(srcPts.length / 48));
   for (let i = 0; i < srcPts.length; i += step) rawPts.push(srcPts[i]);
-  for (const [x, y] of info.hull || []) {
-    for (const s of [0.3, 0.6]) {
-      rawPts.push(info.center.clone().addScaledVector(info.u, x * s).addScaledVector(info.v, y * s));
-    }
-  }
 
   const wantHole = (params.pinDepth ?? 5.0) + (params.depthTol ?? 0.1);
   const valid = [];
@@ -456,7 +564,9 @@ export function machinePinOnJoint(manA, manB, plan, params = {}, previousPins = 
         ? [[r * 0.72, aEnd], [r, endB]]
         : [[r * 0.74, aEnd], [r, aEnd + ch], [r, endB]];
     } else if (style === 'frustum') {
-      pinRings = [[r * 0.78, aEnd], [r, (aEnd + endB) * 0.5], [r * 0.78, endB]];
+      // Place widest frustum ring at the true mating interface midpoint (supports asymmetric hole depths)
+      const midZ = Math.min(endB - 0.3, Math.max(aEnd + 0.3, (probe.aA + probe.aB) * 0.5));
+      pinRings = [[r * 0.78, aEnd], [r, midZ], [r * 0.78, endB]];
     } else {
       pinRings = [[r * 0.74, aEnd], [r, aEnd + ch], [r, endB - ch], [r * 0.74, endB]];
     }

@@ -1,10 +1,16 @@
 # PinCraft 3D · 卯钉工坊
 
-> **v1.1.0** ｜ Three.js + manifold-3d (WASM) ｜ 纯本地浏览器运行，模型不上传任何服务器
+> **v1.2.0** ｜ Three.js + manifold-3d (WASM) ｜ 纯本地浏览器运行，模型不上传任何服务器
 
 纯前端运行的 3D 打印模型**智能切割、保色切平底面、全程扫掠可装配让位与多色销钉**工具。
 
 ![浅色模式主界面](docs/images/home-light.png)
+
+## v1.2.0 更新亮点
+
+- **修复导出 3MF 在 Bambu Studio / OrcaSlicer 中配色错乱**：统一改用标准 3MF Materials Extension `<m:colorgroup id="1">` 与逐面 `pid="1" p1="c" p2="c" p3="c"` 精确 RGB 索引编码；移除会与非 Bambu `Application` 冲突的裸 `paint_color`；无色销钉自动复用既有中性色槽（不额外增加 AMS 槽位）。
+- **修复切口法向颠倒导致的装配伪阻挡报错**：新增 `orientContactInfoForPair` 强制保证接触法向由 `A` 指向 `B`（拔出方向恒拉离主体），消除切下肢体后误报「装配检测到阻挡」的问题。
+- **优化自动销钉尺寸（更粗壮易打印、100% 防穿模）**：以 150mm 高度为基准放大单销占比（约占截面直径 55%，上限 Ø14mm / 单侧深 18mm），支持非对称孔深充分利用厚侧壁厚；外圈防穿模检测升级为 12 点周向 + 轴向端面实测，底壁恒留 ≥1.0mm 安全余量。
 
 ## v1.1.0 更新亮点
 
@@ -52,7 +58,7 @@ npm run dev
 ### 构建与测试
 ```bash
 npm run build   # 生产构建至 dist/
-npm test        # 运行核心几何与格式自动化测试（35 项）
+npm test        # 运行核心几何与格式自动化测试（44 项）
 ```
 
 ## 目录结构

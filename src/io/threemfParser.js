@@ -424,12 +424,13 @@ export async function parse3MF(buffer, onProgress = () => {}) {
           }
         }
       }
+      const matGroups = doc.matGroups.size > 0 ? doc.matGroups : rootDoc.matGroups;
       const geo = buildGeometryFrom3mfMesh(
         obj.mesh,
         palette,
         ext,
         finalMat,
-        doc.matGroups,
+        matGroups,
         obj.pid,
         obj.pindex,
       );
