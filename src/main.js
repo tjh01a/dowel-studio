@@ -674,11 +674,66 @@ function applyAutoPinSize(notify = false) {
   }
 }
 
+function undoCurrentJointAndStayStep2() {
+  if (!state.undoStack.length || state.busy) return;
+  const partAName = state.partA?.name || '';
+  const partBName = state.partB?.name || '';
+  const savedInfo = state.contactInfo;
+  const savedSubmode = state.submode;
+  const savedPlaceMode = state.placeMode;
+  const savedPinCount = state.pinCount;
+  const savedLocked = state.pinSizeLockedByUser;
+
+  undoLastAction();
+
+  // Re-bind the restored undrilled A/B parts and stay in Step 2 with user's edited parameters intact
+  const nextA = state.parts.find((m) => m.name === partAName) || null;
+  const nextB = state.parts.find((m) => m.name === partBName) || null;
+  if (nextA && nextB) {
+    state.submode = savedSubmode;
+    state.partA = nextA;
+    state.partB = nextB;
+    const rawInfo = savedInfo || analyzeContact(nextA, nextB, 1.2);
+    state.contactInfo = rawInfo ? orientContactInfoForPair(nextA, nextB, rawInfo) : null;
+    state.placeMode = savedPlaceMode;
+    state.pinCount = savedPinCount;
+    state.pinSizeLockedByUser = savedLocked;
+    state.jointMachined = false;
+    $('lbl-part-a').textContent = nextA.name;
+    $('lbl-part-b').textContent = nextB.name;
+    $('joint-result').classList.add('hidden');
+    $('btn-run-joint').disabled = false;
+    $('btn-run-joint').textContent = savedSubmode === 'cut' ? '一键打孔生成销钉' : '一键扫掠让位并加销钉';
+    // Restore cutQueue mesh references after undo recreated mesh instances
+    for (const q of state.cutQueue) {
+      if (q.meshA?.name === partAName) q.meshA = nextA;
+      if (q.meshB?.name === partBName) q.meshB = nextB;
+      if (q.meshA === nextA && q.meshB === nextB) q.machined = false;
+    }
+    renderCutQueueUI();
+    goToStep(2);
+    toast('已撤销本次打孔，现可按新尺寸直接预览并重新生成');
+  }
+}
+
 /* ==================== 实时销钉预览（第 2 步） ==================== */
 function refreshPinPreview() {
   const card = $('pin-live-card');
   if (!state.partA || !state.partB || !state.contactInfo) {
     viewport.clearGhostPins();
+    return;
+  }
+
+  if (state.jointMachined) {
+    viewport.clearGhostPins();
+    state.lastPreviewPlans = [];
+    card.classList.add('warn');
+    card.innerHTML =
+      'ℹ️ 当前切口<b>已完成打孔</b>，直接改参数会命中已有销孔。<br>' +
+      '如需修改直径/深度或重新布点，请先撤销本次打孔：' +
+      '<button id="btn-undo-remachine" class="mini-btn" style="margin-top:6px;width:100%;padding:6px 8px;">↩ 撤销本次打孔并按新参数重调</button>';
+    const btn = $('btn-undo-remachine');
+    if (btn) btn.onclick = undoCurrentJointAndStayStep2;
     return;
   }
 
@@ -718,10 +773,13 @@ function refreshPinPreview() {
       card.classList.remove('warn');
       const p0 = res.plans[0];
       const safeTag = p0.remainA >= 0.8 && p0.remainB >= 0.8 ? '防穿模 ✓' : '壁较薄!';
+      const balHint = p0.balanced || p0.shallow
+        ? `<br><span style="color:var(--text-muted);font-size:11px;">已自动平衡双侧孔深（${p0.thinSide} 侧此处壁薄，想更深可切「手动放置」点厚处或减小销径）</span>`
+        : '';
       card.innerHTML =
         `销钉 <b>Ø${params.pinDiameter.toFixed(1)}</b> → 孔 Ø${holeD}（单边 ${sideGap} mm）<br>` +
         `实测 <b>${res.plans.length}</b> 根：孔深 A <b>${p0.holeA.toFixed(1)}</b> / B <b>${p0.holeB.toFixed(1)}</b> · 销长 <b>${p0.pegLen.toFixed(1)}</b> mm<br>` +
-        `剩余壁厚：A <b>${p0.remainA}</b> / B <b>${p0.remainB}</b> mm · ${safeTag}`;
+        `剩余壁厚：A <b>${p0.remainA}</b> / B <b>${p0.remainB}</b> mm · ${safeTag}${balHint}`;
     }
   } catch (e) {
     viewport.clearGhostPins();

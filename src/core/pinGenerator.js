@@ -207,14 +207,23 @@ export function evaluatePinAt(bvhA, bvhB, point, pinAxis, params = {}) {
     minTB = Math.min(minTB, reachB);
   }
 
-  // Keep proportional solid skin behind blind hole bottom (never punches through!)
-  const wallReserve = Math.min(4.5, Math.max(1.0, diameter * 0.18));
+  // Keep solid skin behind blind hole bottom (never punches through, without wasting depth on large diameters)
+  const wallReserve = Math.min(2.0, Math.max(1.0, diameter * 0.08));
   const wantHole = depth + depthTol;
-  const holeA = Math.min(wantHole, Math.max(0, minTA - wallReserve));
-  const holeB = Math.min(wantHole, Math.max(0, minTB - wallReserve));
+  const rawHoleA = Math.min(wantHole, Math.max(0, minTA - wallReserve));
+  const rawHoleB = Math.min(wantHole, Math.max(0, minTB - wallReserve));
 
-  if (holeA < 1.0) return { ok: false, reason: `A 件此处壁厚不足（仅 ${minTA.toFixed(1)} mm，需留底壁 ${wallReserve.toFixed(1)} mm）` };
-  if (holeB < 1.0) return { ok: false, reason: `B 件此处壁厚不足（仅 ${minTB.toFixed(1)} mm，需留底壁 ${wallReserve.toFixed(1)} mm）` };
+  if (rawHoleA < 1.0) return { ok: false, reason: `A 件此处壁厚不足（仅 ${minTA.toFixed(1)} mm，需留底壁 ${wallReserve.toFixed(1)} mm）` };
+  if (rawHoleB < 1.0) return { ok: false, reason: `B 件此处壁厚不足（仅 ${minTB.toFixed(1)} mm，需留底壁 ${wallReserve.toFixed(1)} mm）` };
+
+  // Balance A/B hole depths so one thin side (e.g. forked tail root) never yields a lopsided 1.3mm vs 10.2mm pin
+  const thinHole = Math.min(rawHoleA, rawHoleB);
+  const maxThickHole = Math.max(thinHole * 1.5, thinHole + 2.0);
+  const holeA = Math.min(rawHoleA, maxThickHole);
+  const holeB = Math.min(rawHoleB, maxThickHole);
+  const balanced = holeA < rawHoleA - 1e-4 || holeB < rawHoleB - 1e-4;
+  const thinSide = rawHoleA <= rawHoleB ? 'A' : 'B';
+  const shallow = thinHole < 2.5;
 
   const endClear = Math.min(Math.max(depthTol, 0.08), 0.8);
   let aEnd, bEnd;
@@ -249,6 +258,9 @@ export function evaluatePinAt(bvhA, bvhB, point, pinAxis, params = {}) {
     remainA,
     remainB,
     limited: holeA < wantHole - 1e-4 || holeB < wantHole - 1e-4,
+    balanced,
+    thinSide,
+    shallow,
   };
 }
 
@@ -319,7 +331,7 @@ function buildContactSamplePoints(info, maxBoundary = 24) {
   const hull = info.hull || [];
   if (hull.length >= 3 && info.u && info.v) {
     const hStep = Math.max(1, Math.floor(hull.length / 24));
-    for (const scale of [0.22, 0.45, 0.68]) {
+    for (const scale of [0.2, 0.4, 0.6, 0.78]) {
       for (let i = 0; i < hull.length; i += hStep) {
         const [x, y] = hull[i];
         pts.push(info.center.clone().addScaledVector(info.u, x * scale).addScaledVector(info.v, y * scale));
@@ -365,8 +377,12 @@ export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1, opts
   const modelHeightMm = estimateModelHeightMm(geoA, geoB, opts.modelHeightMm);
   const scale150 = Math.max(0.25, modelHeightMm / 150);
 
-  // Pick a solid interior anchor point (prefer center, then interior rings) to measure true wall thickness
-  const testPts = buildContactSamplePoints(info, 16);
+  // Caps anchored to 150mm standard (Ø <= 14.0mm, depth <= 18.0mm at 150mm; scales linearly for larger models)
+  const maxDiamCap = roundHalf(Math.max(5.0, Math.min(90, 14.0 * scale150)));
+  const maxDepthCap = roundHalf(Math.max(6.0, Math.min(120, 18.0 * scale150)));
+
+  // Pick a solid interior anchor point maximizing min(tA, tB) (avoids shallow V-crotches between forked tails)
+  const testPts = buildContactSamplePoints(info, 24);
   let anchor = info.center.clone();
   let bestThick = 0;
   let bestTA = 0;
@@ -380,7 +396,7 @@ export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1, opts
       bestTA = pr.tA;
       bestTB = pr.tB;
       anchor = pt;
-      if (pt === info.center && minT > 3) break;
+      if (pt === info.center && minT >= maxDepthCap + 2) break;
     }
   }
 
@@ -388,17 +404,13 @@ export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1, opts
   const countFactor = pinCount >= 3 ? 0.46 : (pinCount === 2 ? 0.65 : 1.10);
   const maxThickSide = Math.max(bestTA, bestTB) || effR * 1.6;
 
-  // Caps anchored to 150mm standard (Ø <= 14.0mm, depth <= 18.0mm at 150mm; scales linearly for larger models)
-  const maxDiamCap = roundHalf(Math.max(5.0, Math.min(90, 14.0 * scale150)));
-  const maxDepthCap = roundHalf(Math.max(6.0, Math.min(120, 18.0 * scale150)));
-
   let targetDiam = roundHalf(Math.max(2.0, Math.min(effR * countFactor, maxDiamCap)));
 
   // Verify with full 12-point perimeter + axial bottom wall check; step down finely until zero punch-through!
   let chosen = null;
   for (let attempt = 0; attempt < 20; attempt++) {
     const sizeTol = targetDiam <= 12 ? 0.20 : (targetDiam <= 32 ? 0.30 : 0.40);
-    const skinReserve = Math.min(4.5, Math.max(1.0, targetDiam * 0.18));
+    const skinReserve = Math.min(2.0, Math.max(1.0, targetDiam * 0.08));
     const maxSafeLongSide = Math.max(2.0, maxThickSide - skinReserve - 0.15);
     const desiredDepth = Math.max(targetDiam * 1.6, 6.0 * Math.min(1.5, scale150));
     const targetDepth = roundHalf(Math.max(2.0, Math.min(desiredDepth, maxSafeLongSide, maxDepthCap)));
@@ -420,8 +432,8 @@ export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1, opts
     if (ev.ok && countOk) {
       chosen = {
         ...candidate,
-        // Use the larger safe hole depth (floored to 0.5mm) so thick side gets full depth while thin side stays protected
-        pinDepth: Math.max(2.0, Math.floor(Math.min(targetDepth, Math.max(ev.holeA, ev.holeB) - depthTol) * 2) / 2),
+        // Use the balanced hole depth (floored to 0.5mm) so UI matches real machined engagement
+        pinDepth: Math.max(1.5, Math.floor(Math.min(targetDepth, Math.max(ev.holeA, ev.holeB) - depthTol) * 2) / 2),
         effR: +effR.toFixed(1),
         modelHeightMm: +modelHeightMm.toFixed(1),
         minWall: +ev.minWall.toFixed(1),
@@ -440,7 +452,7 @@ export function computeAutoPinSize(geoA, geoB, info, pinAxis, pinCount = 1, opts
   if (chosen) return chosen;
 
   const fallbackDiam = Math.max(1.5, roundHalf(Math.min(effR * 0.30, 4.0, maxDiamCap)));
-  const fallbackReserve = Math.min(4.5, Math.max(1.0, fallbackDiam * 0.18));
+  const fallbackReserve = Math.min(2.0, Math.max(1.0, fallbackDiam * 0.08));
   const fallbackDepth = Math.max(1.5, roundHalf(Math.min(Math.max(1.5, maxThickSide - fallbackReserve - 0.15), fallbackDiam * 1.5, maxDepthCap)));
   return {
     pinDiameter: fallbackDiam,
@@ -497,9 +509,10 @@ export function planPinsOnJoint(geoA, geoB, info, pinAxis, params = {}) {
     if (valid.some((c) => c.point.distanceToSquared(pt) < 0.6)) continue;
     const ev = evaluatePinAt(bvhA, bvhB, pt, pinAxis, params);
     if (ev.ok) {
-      // Cap wall thickness benefit so deep torso/limb thickness doesn't pull pin to the joint rim
-      const wallScore = Math.min(ev.minWall, wantHole + 2.5) * 0.5;
-      ev.score = wallScore - pt.distanceTo(info.center) * 0.8;
+      // Prioritize balanced depth on the thinner side so forked/curved roots avoid thin V-valleys
+      const minHole = Math.min(ev.holeA, ev.holeB);
+      const totalHole = Math.min(ev.holeA + ev.holeB, wantHole * 2);
+      ev.score = minHole * 3.5 + totalHole * 0.4 - pt.distanceTo(info.center) * 0.25;
       valid.push(ev);
     } else if (rejected.length < 3) {
       rejected.push(ev.reason);

@@ -7,7 +7,7 @@ import { bakeMaterialColorsToGeometry } from '../src/core/colorSystem.js';
 import { analyzeContact, generateJointAssembly, verifyAssembly } from '../src/core/assemblySolver.js';
 import { computeLiveCrossSection, cutMeshAndJoinery, layoutDowelsBesideModel, previewContourCut, computeAllCutContoursWorld, sliceByPlaneKeepOptions, orientContactInfoForPair } from '../src/core/stlCutter.js';
 import { fitCutterFromRing, planeFromScreenLine } from '../src/core/smartCutter.js';
-import { computeAutoPinSize, evaluatePinAt } from '../src/core/pinGenerator.js';
+import { computeAutoPinSize, evaluatePinAt, planPinsOnJoint } from '../src/core/pinGenerator.js';
 import { parse3MF } from '../src/io/threemfParser.js';
 import { export3MF } from '../src/io/modelExporter.js';
 import { loadModelFiles } from '../src/io/modelLoader.js';
@@ -624,6 +624,74 @@ console.log('\n=== 测试 9：用户实测三项 Bug 专项回归测试 ===');
     parsedOut.palette.length === 4 &&
     octPalette.every((hex) => parsedOut.palette.includes(hex)),
     `palette=${parsedOut.palette.join(',')}`);
+}
+
+/* ==========================================================================
+   TEST 10: 多尾分叉切口（双侧孔深自动平衡 + 自动避开薄 V 谷 + 10mm 大销可放）
+   ========================================================================== */
+console.log('\n=== 测试 10：双侧孔深平衡 / 自动避薄 V 谷 / 10mm 大销 ===');
+{
+  // 10A: Thin A (2.4mm) vs Thick B (18mm) -> must balance holeB instead of 1.3mm vs 10.2mm!
+  const thinA = manToMesh(M.cylinder(2.4, 12, 12, 48, false).translate([0, 0, -2.4]), 'thin_tail');
+  const thickB = manToMesh(M.cylinder(18, 12, 12, 48, false).translate([0, 0, 0]), 'thick_body');
+  const evBal = evaluatePinAt(
+    thinA.geometry.boundsTree || (await import('../src/core/manifoldEngine.js')).bvhOf(thinA.geometry),
+    thickB.geometry.boundsTree || (await import('../src/core/manifoldEngine.js')).bvhOf(thickB.geometry),
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, 1),
+    { pinDiameter: 6.0, pinDepth: 10.0, sizeTol: 0.2, depthTol: 0.15 },
+  );
+  assert('10A 薄尾(2.4mm)配厚身(18mm)：双侧孔深自动平衡（不再出现 1.3 vs 10.2）',
+    evBal.ok && evBal.balanced && evBal.holeB <= Math.max(evBal.holeA * 1.5, evBal.holeA + 2.0) + 0.05 && evBal.remainA >= 1.0 && evBal.remainB >= 1.0,
+    `holeA=${evBal.holeA.toFixed(2)}, holeB=${evBal.holeB.toFixed(2)}, remain=${evBal.remainA}/${evBal.remainB}`);
+
+  // 10B: Forked tail root — thin center V-valley (2.4mm) + thick side tail stem (12mm at x=+6)
+  const basePlate = M.cylinder(2.4, 13, 13, 48, false).translate([0, 0, -2.4]);
+  const sideStem = M.cylinder(12, 5.5, 5.5, 36, false).translate([6, 0, -12]);
+  const forkedA = manToMesh(M.union([basePlate, sideStem]), 'forked_tail');
+  basePlate.delete(); sideStem.delete();
+  const solidB = manToMesh(M.cylinder(18, 13, 13, 48, false).translate([0, 0, 0]), 'solid_body');
+  const hullPts = [];
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    hullPts.push([Math.cos(a) * 13, Math.sin(a) * 13]);
+  }
+  const forkedInfo = {
+    center: new THREE.Vector3(0, 0, 0),
+    normal: new THREE.Vector3(0, 0, 1),
+    u: new THREE.Vector3(1, 0, 0),
+    v: new THREE.Vector3(0, 1, 0),
+    hull: hullPts,
+    hullRadius: 13,
+    area: Math.PI * 13 * 13,
+    pts: hullPts.map(([x, y]) => new THREE.Vector3(x, y, 0)),
+  };
+  const planned = planPinsOnJoint(forkedA.geometry, solidB.geometry, forkedInfo, new THREE.Vector3(0, 0, 1), {
+    pinType: 'dowel',
+    pinDiameter: 5.0,
+    pinDepth: 8.0,
+    sizeTol: 0.2,
+    depthTol: 0.15,
+    pinCount: 1,
+  });
+  const p0 = planned.plans[0];
+  assert('10B 仿六尾分叉切口：自动避开中心薄谷，选到偏心厚尾根（holeA >= 5mm）',
+    !!p0 && p0.holeA >= 5.0 && p0.point.x > 2.0 && p0.remainA >= 1.0 && p0.remainB >= 1.0,
+    p0 ? `posX=${p0.point.x.toFixed(1)}, holeA=${p0.holeA.toFixed(1)}, holeB=${p0.holeB.toFixed(1)}` : 'no plan');
+
+  // 10C: 10mm (1cm) pin on 397mm² (r=11.2mm) undrilled solid cut fits cleanly!
+  const c10A = manToMesh(M.cylinder(12, 11.2, 11.2, 48, false).translate([0, 0, -12]), 'c10_a');
+  const c10B = manToMesh(M.cylinder(18, 11.2, 11.2, 48, false).translate([0, 0, 0]), 'c10_b');
+  const ev10 = evaluatePinAt(
+    (await import('../src/core/manifoldEngine.js')).bvhOf(c10A.geometry),
+    (await import('../src/core/manifoldEngine.js')).bvhOf(c10B.geometry),
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, 1),
+    { pinDiameter: 10.0, pinDepth: 10.0, sizeTol: 0.2, depthTol: 0.15 },
+  );
+  assert('10C 397mm² 切口未打孔状态下可顺利放下 10mm (1cm) 大销钉',
+    ev10.ok && ev10.holeA >= 9.5 && ev10.holeB >= 9.5 && ev10.remainA >= 1.0 && ev10.remainB >= 1.0,
+    `holeA=${ev10.holeA?.toFixed(1)}, holeB=${ev10.holeB?.toFixed(1)}, remain=${ev10.remainA}/${ev10.remainB}`);
 }
 
 console.log(`\n测试汇总：${passed} 通过 / ${failed} 失败`);
