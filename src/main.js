@@ -31,6 +31,7 @@ const state = {
   submode: 'joint',     // 'joint' | 'cut'
   srcName: 'model',
   palette: [],
+  bambuSource: null,
   parts: [],            // THREE.Mesh[]
   dowels: [],           // THREE.Mesh[]
   partA: null,
@@ -1063,6 +1064,7 @@ async function handleFilesImport(fileList) {
 
     state.srcName = files[0].name.replace(/\.[^.]+$/, '');
     state.palette = res.palette || [];
+    state.bambuSource = res.bambuSource || null;
 
     for (const p of res.parts) {
       const mesh = createPartMesh(p.name, p.geometry);
@@ -1433,6 +1435,7 @@ async function handleExport3MF() {
   try {
     const bytes = await export3MF(collectExportParts(), {
       paletteHex: state.palette,
+      bambuSource: state.bambuSource,
       assembly: true,
       onProgress: (m) => { $('loading-desc').textContent = m; },
     });

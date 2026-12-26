@@ -63,6 +63,7 @@ export async function loadModelFiles(files, onProgress = () => {}, opts = {}) {
   const parts = [];
   const diagnostics = [];
   let palette = [];
+  let bambuSource = null;
   let unitFixed = false;
 
   for (let i = 0; i < files.length; i++) {
@@ -103,6 +104,7 @@ export async function loadModelFiles(files, onProgress = () => {}, opts = {}) {
         const res = await parse3MF(buf, (m) => onProgress(m, (i + 0.6) / files.length));
         list = res.parts;
         if (res.palette?.length) palette = res.palette;
+        if (res.bambuSource && !bambuSource) bambuSource = res.bambuSource;
         if (res.unitFixed) unitFixed = true;
       } else if (ext === 'glb' || ext === 'gltf') {
         const gltf = await new Promise((resolve, reject) => {
@@ -208,6 +210,7 @@ export async function loadModelFiles(files, onProgress = () => {}, opts = {}) {
   return {
     parts,
     palette,
+    bambuSource,
     unitFixed,
     scaleFactor,
     scaledToHeightMm,

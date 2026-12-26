@@ -98,17 +98,23 @@ function pickNeutralSlotIndex(paletteLinear) {
 
 /**
  * Export parts as a multi-color 3MF Uint8Array compatible with Bambu Studio / OrcaSlicer / Snapmaker Orca.
- * Uses the standard 3MF Materials Extension `<m:colorgroup id="1">` with explicit per-triangle RGB color indices
- * (`pid="1" p1="c" p2="c" p3="c"`), which preserves exact colors without relying on proprietary Bambu headers
- * or bare `paint_color` slot numbers.
+ * Dual-mode automatic export:
+ *   1) Native Bambu Studio 3MF (when `bambuSource` + `paint_color` masks exist): preserves original
+ *      `BambuStudio` header, complete `Metadata/project_settings.config`, `Metadata/model_settings.config`,
+ *      and per-face `paint_color` masks so Bambu Studio opens directly with ZERO color-matching popup!
+ *   2) Standard 3MF Materials Extension `<m:colorgroup id="1">` (for GLB/FBX/OBJ/STL/non-Bambu 3MF):
+ *      encodes exact per-triangle RGB colors (`pid="1" p1="c" p2="c" p3="c"`).
  */
 export async function export3MF(parts, opts = {}) {
   const {
     paletteHex = [],
+    bambuSource = null,
     assembly = true,
     onProgress = () => {},
   } = opts;
 
+  const hasPaintMask = parts.some((p) => p.geometry?.userData?.faceMaskId);
+  const useBambuNative = !!(bambuSource?.projectSettingsText && hasPaintMask);
   const hasVertexColor = parts.some((p) => p.geometry?.attributes?.color);
 
   // Build palette: use existing palette if provided, else auto-quantize from vertex colors
@@ -148,17 +154,35 @@ export async function export3MF(parts, opts = {}) {
     const maskTable = geo.userData?.maskTable || [''];
     const baseEx = geo.userData?.baseExtruder;
 
-    const faceColorIdx = new Uint16Array(triCount);
-    const counts = new Uint32Array(basePalette.length);
+    let masks = null;
+    if (useBambuNative && maskId) {
+      masks = new Array(triCount);
+      for (let i = 0; i < triCount; i++) {
+        masks[i] = maskTable[maskId[keep[i]]] || '';
+      }
+    }
 
-    for (let i = 0; i < triCount; i++) {
-      const srcTri = keep[i];
-      let cIdx = neutralIdx - 1;
-      const maskStr = maskId ? (maskTable[maskId[srcTri]] || '') : '';
-      if (maskStr) {
-        const f = decodePaintIndex(maskStr);
-        if (f >= 1 && f <= basePalette.length) {
-          cIdx = f - 1;
+    const faceColorIdx = useBambuNative ? null : new Uint16Array(triCount);
+    const counts = useBambuNative ? null : new Uint32Array(basePalette.length);
+
+    if (!useBambuNative) {
+      for (let i = 0; i < triCount; i++) {
+        const srcTri = keep[i];
+        let cIdx = neutralIdx - 1;
+        const maskStr = maskId ? (maskTable[maskId[srcTri]] || '') : '';
+        if (maskStr) {
+          const f = decodePaintIndex(maskStr);
+          if (f >= 1 && f <= basePalette.length) {
+            cIdx = f - 1;
+          } else if (colAttr) {
+            const i0 = (srcIdx ? srcIdx[srcTri * 3] : srcTri * 3) * 3;
+            const i1 = (srcIdx ? srcIdx[srcTri * 3 + 1] : srcTri * 3 + 1) * 3;
+            const i2 = (srcIdx ? srcIdx[srcTri * 3 + 2] : srcTri * 3 + 2) * 3;
+            const r = (colAttr[i0] + colAttr[i1] + colAttr[i2]) / 3;
+            const g = (colAttr[i0 + 1] + colAttr[i1 + 1] + colAttr[i2 + 1]) / 3;
+            const b = (colAttr[i0 + 2] + colAttr[i1 + 2] + colAttr[i2 + 2]) / 3;
+            cIdx = nearestPaletteIndex(r, g, b, paletteLinear, nearestCache);
+          }
         } else if (colAttr) {
           const i0 = (srcIdx ? srcIdx[srcTri * 3] : srcTri * 3) * 3;
           const i1 = (srcIdx ? srcIdx[srcTri * 3 + 1] : srcTri * 3 + 1) * 3;
@@ -167,63 +191,83 @@ export async function export3MF(parts, opts = {}) {
           const g = (colAttr[i0 + 1] + colAttr[i1 + 1] + colAttr[i2 + 1]) / 3;
           const b = (colAttr[i0 + 2] + colAttr[i1 + 2] + colAttr[i2 + 2]) / 3;
           cIdx = nearestPaletteIndex(r, g, b, paletteLinear, nearestCache);
+        } else if (baseEx >= 1 && baseEx <= basePalette.length) {
+          cIdx = baseEx - 1;
+        } else {
+          cIdx = neutralIdx - 1;
         }
-      } else if (colAttr) {
-        const i0 = (srcIdx ? srcIdx[srcTri * 3] : srcTri * 3) * 3;
-        const i1 = (srcIdx ? srcIdx[srcTri * 3 + 1] : srcTri * 3 + 1) * 3;
-        const i2 = (srcIdx ? srcIdx[srcTri * 3 + 2] : srcTri * 3 + 2) * 3;
-        const r = (colAttr[i0] + colAttr[i1] + colAttr[i2]) / 3;
-        const g = (colAttr[i0 + 1] + colAttr[i1 + 1] + colAttr[i2 + 1]) / 3;
-        const b = (colAttr[i0 + 2] + colAttr[i1 + 2] + colAttr[i2 + 2]) / 3;
-        cIdx = nearestPaletteIndex(r, g, b, paletteLinear, nearestCache);
-      } else if (baseEx >= 1 && baseEx <= basePalette.length) {
-        cIdx = baseEx - 1;
-      } else {
-        cIdx = neutralIdx - 1;
+        faceColorIdx[i] = cIdx;
+        counts[cIdx]++;
       }
-      faceColorIdx[i] = cIdx;
-      counts[cIdx]++;
     }
 
     let defaultColorIdx = 0;
-    let maxCount = -1;
-    for (let i = 0; i < counts.length; i++) {
-      if (counts[i] > maxCount) {
-        maxCount = counts[i];
-        defaultColorIdx = i;
+    if (counts) {
+      let maxCount = -1;
+      for (let i = 0; i < counts.length; i++) {
+        if (counts[i] > maxCount) {
+          maxCount = counts[i];
+          defaultColorIdx = i;
+        }
       }
     }
 
+    let extruder = baseEx || neutralIdx;
+    if (masks) {
+      const firstMask = masks.find((s) => s);
+      if (!baseEx && firstMask) extruder = decodePaintIndex(firstMask) || neutralIdx;
+    }
+    extruder = Math.max(1, Math.min(basePalette.length, extruder));
+
     objects.push({
-      id: objects.length + 2,
+      id: useBambuNative ? objects.length + 1 : objects.length + 2,
       name: part.name,
       verts,
       tris,
+      triCount,
+      masks,
       faceColorIdx,
       defaultColorIdx,
+      extruder,
     });
   }
 
   const lines = [];
   lines.push('<?xml version="1.0" encoding="UTF-8"?>');
-  lines.push(
-    '<model unit="millimeter" xml:lang="en-US"' +
-    ' xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"' +
-    ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">',
-  );
-  lines.push('<metadata name="Application">PinCraft 3D</metadata>');
+  if (useBambuNative) {
+    lines.push(
+      '<model unit="millimeter" xml:lang="en-US"' +
+      ' xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"' +
+      ' xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">',
+    );
+    lines.push(`<metadata name="Application">${escapeXml(bambuSource.application)}</metadata>`);
+    lines.push(`<metadata name="BambuStudio:3mfVersion">${escapeXml(bambuSource.version || '1')}</metadata>`);
+  } else {
+    lines.push(
+      '<model unit="millimeter" xml:lang="en-US"' +
+      ' xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"' +
+      ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">',
+    );
+    lines.push('<metadata name="Application">PinCraft 3D</metadata>');
+  }
   lines.push('<resources>');
 
-  // Standard 3MF Materials Extension <m:colorgroup>: recognized with exact RGB colors by Bambu Studio / OrcaSlicer
-  lines.push('<m:colorgroup id="1">');
-  for (let i = 0; i < basePalette.length; i++) {
-    const hex = basePalette[i].replace('#', '').slice(0, 6).padEnd(6, '0').toUpperCase();
-    lines.push(`<m:color color="#${hex}FF"/>`);
+  if (!useBambuNative) {
+    // Standard 3MF Materials Extension <m:colorgroup>: recognized with exact RGB colors by Bambu Studio / OrcaSlicer
+    lines.push('<m:colorgroup id="1">');
+    for (let i = 0; i < basePalette.length; i++) {
+      const hex = basePalette[i].replace('#', '').slice(0, 6).padEnd(6, '0').toUpperCase();
+      lines.push(`<m:color color="#${hex}FF"/>`);
+    }
+    lines.push('</m:colorgroup>');
   }
-  lines.push('</m:colorgroup>');
 
   for (const obj of objects) {
-    lines.push(`<object id="${obj.id}" name="${escapeXml(obj.name)}" type="model" pid="1" pindex="${obj.defaultColorIdx}">`);
+    if (useBambuNative) {
+      lines.push(`<object id="${obj.id}" name="${escapeXml(obj.name)}" type="model">`);
+    } else {
+      lines.push(`<object id="${obj.id}" name="${escapeXml(obj.name)}" type="model" pid="1" pindex="${obj.defaultColorIdx}">`);
+    }
     lines.push('<mesh><vertices>');
     let chunk = [];
     for (let i = 0; i < obj.verts.length; i += 3) {
@@ -238,13 +282,20 @@ export async function export3MF(parts, opts = {}) {
       chunk = [];
     }
     lines.push('</vertices><triangles>');
-    const triCount = obj.tris.length / 3;
+    const triCount = obj.triCount;
     for (let t = 0; t < triCount; t++) {
       const v1 = obj.tris[t * 3];
       const v2 = obj.tris[t * 3 + 1];
       const v3 = obj.tris[t * 3 + 2];
-      const c = obj.faceColorIdx[t];
-      chunk.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}" pid="1" p1="${c}" p2="${c}" p3="${c}"/>`);
+      if (useBambuNative) {
+        const m = obj.masks ? obj.masks[t] : '';
+        chunk.push(m
+          ? `<triangle v1="${v1}" v2="${v2}" v3="${v3}" paint_color="${m}"/>`
+          : `<triangle v1="${v1}" v2="${v2}" v3="${v3}"/>`);
+      } else {
+        const c = obj.faceColorIdx[t];
+        chunk.push(`<triangle v1="${v1}" v2="${v2}" v3="${v3}" pid="1" p1="${c}" p2="${c}" p3="${c}"/>`);
+      }
       if (chunk.length >= 512) {
         lines.push(chunk.join(''));
         chunk = [];
@@ -256,19 +307,26 @@ export async function export3MF(parts, opts = {}) {
     lines.push('</triangles></mesh></object>');
   }
 
-  const rootId = objects.length + 2;
-  if (assembly && objects.length > 1) {
-    lines.push(`<object id="${rootId}" name="Assembly" type="model"><components>`);
+  const wrapRoot = useBambuNative ? (objects.length >= 1) : (assembly && objects.length > 1);
+  const rootId = useBambuNative ? objects.length + 1 : objects.length + 2;
+  const rootName = objects.length === 1 ? objects[0].name : 'Assembly';
+
+  if (wrapRoot) {
+    lines.push(`<object id="${rootId}" name="${escapeXml(rootName)}" type="model"><components>`);
     for (const obj of objects) {
-      lines.push(`<component objectid="${obj.id}"/>`);
+      lines.push(`<component objectid="${obj.id}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`);
     }
     lines.push('</components></object>');
   }
 
   lines.push('</resources>');
   lines.push('<build>');
-  if (assembly && objects.length > 1) {
-    lines.push(`<item objectid="${rootId}"/>`);
+  if (wrapRoot) {
+    if (useBambuNative) {
+      lines.push(`<item objectid="${rootId}" transform="1 0 0 0 1 0 0 0 1 128 128 0" printable="1"/>`);
+    } else {
+      lines.push(`<item objectid="${rootId}"/>`);
+    }
   } else {
     for (const obj of objects) {
       lines.push(`<item objectid="${obj.id}"/>`);
@@ -292,6 +350,40 @@ export async function export3MF(parts, opts = {}) {
     '</Relationships>');
 
   zip.file('3D/3dmodel.model', lines.join('\n'));
+
+  if (useBambuNative) {
+    zip.file('Metadata/project_settings.config', bambuSource.projectSettingsText);
+
+    const totalFaces = objects.reduce((s, o) => s + o.triCount, 0);
+    const identity = '1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1';
+    const ms = ['<?xml version="1.0" encoding="UTF-8"?>', '<config>'];
+    ms.push(`  <object id="${rootId}">`);
+    ms.push(`    <metadata key="name" value="${escapeXml(rootName)}"/>`);
+    ms.push(`    <metadata key="extruder" value="${objects[0]?.extruder || 1}"/>`);
+    ms.push(`    <metadata face_count="${totalFaces}"/>`);
+    for (const obj of objects) {
+      ms.push(`    <part id="${obj.id}" subtype="normal_part">`);
+      ms.push(`      <metadata key="name" value="${escapeXml(obj.name)}"/>`);
+      ms.push(`      <metadata key="matrix" value="${identity}"/>`);
+      ms.push(`      <metadata key="extruder" value="${obj.extruder}"/>`);
+      ms.push(`      <mesh_stat face_count="${obj.triCount}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>`);
+      ms.push('    </part>');
+    }
+    ms.push('  </object>');
+    ms.push('  <plate>');
+    ms.push('    <metadata key="plater_id" value="1"/>');
+    ms.push('    <metadata key="plater_name" value=""/>');
+    ms.push('    <metadata key="locked" value="false"/>');
+    ms.push('    <metadata key="filament_map_mode" value="Auto For Flush"/>');
+    ms.push('    <model_instance>');
+    ms.push(`      <metadata key="object_id" value="${rootId}"/>`);
+    ms.push('      <metadata key="instance_id" value="0"/>');
+    ms.push('      <metadata key="identify_id" value="1"/>');
+    ms.push('    </model_instance>');
+    ms.push('  </plate>');
+    ms.push('</config>');
+    zip.file('Metadata/model_settings.config', ms.join('\n'));
+  }
 
   onProgress('正在压缩生成 3MF...');
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 5 } });

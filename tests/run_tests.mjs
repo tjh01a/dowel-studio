@@ -694,5 +694,76 @@ console.log('\n=== 测试 10：双侧孔深平衡 / 自动避薄 V 谷 / 10mm �
     `holeA=${ev10.holeA?.toFixed(1)}, holeB=${ev10.holeB?.toFixed(1)}, remain=${ev10.remainA}/${ev10.remainB}`);
 }
 
+/* ==========================================================================
+   TEST 11: Bambu 原生 3MF 双模式导出（保留原生项目配置免二次配色匹配）
+   ========================================================================== */
+console.log('\n=== 测试 11：Bambu 原生 3MF 无弹窗直出往返测试 ===');
+{
+  const fakeProjectSettings = JSON.stringify({
+    filament_colour: ['#A6A9AA', '#000000', '#D6001C', '#F277C6'],
+    printer_model: 'Bambu Lab A2L',
+    version: '02.09.02.65',
+  }, null, 2);
+  const srcZip = new JSZip();
+  srcZip.file('3D/3dmodel.model', `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">
+  <metadata name="Application">BambuStudio-02.09.02.65</metadata>
+  <metadata name="BambuStudio:3mfVersion">1</metadata>
+  <resources>
+    <object id="1" name="snail" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="0" y="0" z="0"/><vertex x="20" y="0" z="0"/><vertex x="20" y="20" z="0"/><vertex x="0" y="20" z="0"/>
+          <vertex x="0" y="0" z="20"/><vertex x="20" y="0" z="20"/><vertex x="20" y="20" z="20"/><vertex x="0" y="20" z="20"/>
+        </vertices>
+        <triangles>
+          <triangle v1="0" v2="2" v3="1" paint_color="4"/><triangle v1="0" v2="3" v3="2" paint_color="4"/>
+          <triangle v1="4" v2="5" v3="6" paint_color="1C"/><triangle v1="4" v2="6" v3="7" paint_color="1C"/>
+          <triangle v1="0" v2="1" v3="5" paint_color="8"/><triangle v1="0" v2="5" v3="4" paint_color="8"/>
+          <triangle v1="2" v2="3" v3="7" paint_color="0C"/><triangle v1="2" v2="7" v3="6" paint_color="0C"/>
+          <triangle v1="1" v2="2" v3="6" paint_color="4"/><triangle v1="1" v2="6" v3="5" paint_color="4"/>
+          <triangle v1="3" v2="0" v3="4" paint_color="1C"/><triangle v1="3" v2="4" v3="7" paint_color="1C"/>
+        </triangles>
+      </mesh>
+    </object>
+  </resources>
+  <build><item objectid="1"/></build>
+</model>`);
+  srcZip.file('Metadata/project_settings.config', fakeProjectSettings);
+  const srcBuf = await srcZip.generateAsync({ type: 'arraybuffer' });
+
+  const parsed = await parse3MF(srcBuf);
+  assert('11A 解析 Bambu 原生 3MF 时提取 bambuSource 元数据',
+    !!parsed.bambuSource && parsed.bambuSource.application === 'BambuStudio-02.09.02.65' && parsed.bambuSource.projectSettingsText.includes('Bambu Lab A2L'));
+
+  const snailMesh = new THREE.Mesh(parsed.parts[0].geometry);
+  const trimmed = sliceByPlaneKeepOptions(
+    snailMesh,
+    { center: new THREE.Vector3(10, 10, 2), normal: new THREE.Vector3(0, 0, 1) },
+    { keepUpper: true, keepLower: false, upperToBed: true },
+  );
+  const exported = await export3MF([{ name: 'snail', geometry: trimmed.upperGeo }], {
+    paletteHex: parsed.palette,
+    bambuSource: parsed.bambuSource,
+  });
+  const outZip = await JSZip.loadAsync(exported);
+  const outXml = await outZip.file('3D/3dmodel.model').async('string');
+  const outPs = await outZip.file('Metadata/project_settings.config')?.async('string');
+  const outMs = await outZip.file('Metadata/model_settings.config')?.async('string');
+
+  assert('11B Bambu 原生源导出保留 BambuStudio 头、完整 project_settings 与 paint_color（免二次配色匹配）',
+    outXml.includes('<metadata name="Application">BambuStudio-02.09.02.65</metadata>') &&
+    outXml.includes('<metadata name="BambuStudio:3mfVersion">1</metadata>') &&
+    outXml.includes('paint_color=') &&
+    !outXml.includes('<m:colorgroup') &&
+    outPs === fakeProjectSettings &&
+    !!outMs && outMs.includes('<plate>'));
+
+  const reparsed = await parse3MF(exported.buffer);
+  assert('11C Bambu 原生导出再回读：4色耗材与 paint_color 完整无损',
+    reparsed.palette.length === 4 && !!reparsed.parts[0].geometry.userData.faceMaskId && !!reparsed.bambuSource,
+    `palette=${reparsed.palette.join(',')}`);
+}
+
 console.log(`\n测试汇总：${passed} 通过 / ${failed} 失败`);
 if (failed > 0) process.exit(1);

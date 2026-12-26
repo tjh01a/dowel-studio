@@ -26,6 +26,28 @@ function modelUnitOf(xml) {
   return UNIT_MM[m[1].toLowerCase()] || 1;
 }
 
+async function readBambuSource(zip, rootXml) {
+  try {
+    const appMatch = rootXml.match(/<metadata\s+name="Application">([^<]+)<\/metadata>/i);
+    const verMatch = rootXml.match(/<metadata\s+name="BambuStudio:3mfVersion">([^<]+)<\/metadata>/i);
+    const application = appMatch ? appMatch[1].trim() : '';
+    const version = verMatch ? verMatch[1].trim() : '';
+    const isBambuApp = /^BambuStudio/i.test(application) || !!verMatch;
+    if (!isBambuApp) return null;
+    const psFile = zip.file('Metadata/project_settings.config');
+    if (!psFile) return null;
+    const projectSettingsText = await psFile.async('string');
+    if (!projectSettingsText || !projectSettingsText.includes('filament_colour')) return null;
+    return {
+      application: application || 'BambuStudio-02.00.01.50',
+      version: version || '1',
+      projectSettingsText,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function readFilamentPalette(zip) {
   try {
     const f = zip.file('Metadata/project_settings.config');
@@ -364,6 +386,7 @@ export async function parse3MF(buffer, onProgress = () => {}) {
     const xml = await file.async('string');
     const doc = {
       path: norm,
+      xml,
       objects: scanObjects(xml),
       matGroups: scanColorResources(xml),
       unitScale: modelUnitOf(xml),
@@ -376,6 +399,7 @@ export async function parse3MF(buffer, onProgress = () => {}) {
   const rootDoc = await loadModelDoc(rootPath);
   const palette = await readFilamentPalette(zip);
   const extruders = await readObjectExtruders(zip);
+  const bambuSource = await readBambuSource(zip, rootDoc.xml || '');
 
   // Fallback palette from basematerials / colorgroups if project_settings.config has none
   if (!palette.length) {
@@ -453,6 +477,7 @@ export async function parse3MF(buffer, onProgress = () => {}) {
   return {
     parts,
     palette,
+    bambuSource,
     unitFixed: true,
     unitScale: 1,
   };

@@ -1,10 +1,14 @@
 # PinCraft 3D · 卯钉工坊
 
-> **v1.2.2** ｜ Three.js + manifold-3d (WASM) ｜ 纯本地浏览器运行，模型不上传任何服务器
+> **v1.2.3** ｜ Three.js + manifold-3d (WASM) ｜ 纯本地浏览器运行，模型不上传任何服务器
 
 纯前端运行的 3D 打印模型**智能切割、保色切平底面、全程扫掠可装配让位与多色销钉**工具。
 
 ![浅色模式主界面](docs/images/home-light.png)
+
+## v1.2.3 更新亮点
+
+- **Bambu Studio 原生 3MF 无弹窗直出**：导入 Bambu Studio 原生 3MF 时自动保留原 `BambuStudio` 版本头与完整 `Metadata/project_settings.config`，切割/切平底面/加销钉导出后原样写回 + 保留 `paint_color` 与 `model_settings.config`，在 Bambu Studio 打开**免弹出「简化颜色 / 耗材匹配」向导**；GLB / FBX / 非 Bambu 3MF 继续走标准 `<m:colorgroup>` 精确 RGB 导出。
 
 ## v1.2.2 更新亮点
 
@@ -63,7 +67,7 @@ npm run dev
 ### 构建与测试
 ```bash
 npm run build   # 生产构建至 dist/
-npm test        # 运行核心几何与格式自动化测试（47 项）
+npm test        # 运行核心几何与格式自动化测试（50 项）
 ```
 
 ## 目录结构
